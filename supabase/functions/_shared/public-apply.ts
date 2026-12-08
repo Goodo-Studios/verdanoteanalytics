@@ -1,4 +1,5 @@
-// Public creator and actor application forms, behind the `public-apply` function.
+// Public creator, actor and crew application forms, behind the `public-apply` function.
+// The crew form has no files; its submit is submitCrew and writes one crew_applications row.
 //
 // begin       makes a draft (one per form fill) and returns its id
 // upload_url  checks size and type, then makes a signed upload address for one file inside
@@ -14,7 +15,9 @@ import { jsonResponse, rateHit, tooMany } from "./public-link.ts";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
-export type ApplyKind = "creator" | "actor";
+export type ApplyKind = "creator" | "actor" | "crew";
+/** The forms that take files. The crew form has none. */
+export type FileKind = Exclude<ApplyKind, "crew">;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXT: Record<string, string> = {
@@ -23,7 +26,7 @@ const EXT: Record<string, string> = {
 };
 export const HONEYPOT_FIELD = "company_website";
 
-const BUCKETS: Record<ApplyKind, { headshot: string; video: string }> = {
+const BUCKETS: Record<FileKind, { headshot: string; video: string }> = {
   creator: { headshot: "creator-application-headshots", video: "creator-application-videos" },
   actor: { headshot: "actor-application-headshots", video: "actor-application-videos" },
 };
@@ -43,7 +46,7 @@ export async function begin(db: Db, kind: ApplyKind, ip: string): Promise<Respon
   return jsonResponse({ draft_id: data });
 }
 
-export async function uploadUrl(db: Db, kind: ApplyKind, ip: string, body: Record<string, unknown>): Promise<Response> {
+export async function uploadUrl(db: Db, kind: FileKind, ip: string, body: Record<string, unknown>): Promise<Response> {
   const draftId = str(body.draft_id);
   const fileKind = str(body.file_kind);
   const mime = str(body.mime)?.toLowerCase() ?? "";
@@ -76,7 +79,7 @@ async function filesIn(db: Db, bucket: string, folder: string): Promise<Set<stri
   return new Set((Array.isArray(data) ? data : []).map((o: { name?: string }) => `${folder}/${o.name}`));
 }
 
-export async function submit(db: Db, kind: ApplyKind, ip: string, body: Record<string, unknown>): Promise<Response> {
+export async function submit(db: Db, kind: FileKind, ip: string, body: Record<string, unknown>): Promise<Response> {
   const draftId = str(body.draft_id);
   if (!draftId || !UUID.test(draftId)) return jsonResponse({ error: "invalid" }, 400);
   // The hidden field: a person never fills it in. A bot gets the same thank you and nothing is written.
@@ -100,6 +103,26 @@ export async function submit(db: Db, kind: ApplyKind, ip: string, body: Record<s
   if (error || typeof data !== "string") return jsonResponse({ error: "server_error" }, 500);
   if (data === "ok") return jsonResponse({ ok: true });
   if (data === "too_fast") return jsonResponse({ ok: true });
+  if (data === "not_found") return jsonResponse({ error: "not_found" }, 404);
+  if (data === "expired" || data === "used") return jsonResponse({ error: "expired" }, 410);
+  if (data === "too_many") return tooMany(3600);
+  if (data.startsWith("invalid:")) return jsonResponse({ error: "invalid", field: data.slice(8) }, 400);
+  return jsonResponse({ error: "server_error" }, 500);
+}
+
+/** The crew form: no files, so no folder checks. Same hidden field, limits and answers as submit. */
+export async function submitCrew(db: Db, ip: string, body: Record<string, unknown>): Promise<Response> {
+  const draftId = str(body.draft_id);
+  if (!draftId || !UUID.test(draftId)) return jsonResponse({ error: "invalid" }, 400);
+  const trap = body[HONEYPOT_FIELD];
+  if (trap !== undefined && trap !== null && String(trap).trim() !== "") return jsonResponse({ ok: true });
+  if (!(await rateHit(db, `apply-submit:${ip}`, 6, 3600))) return tooMany(3600);
+  const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? (body.payload as Record<string, unknown>) : null;
+  if (!payload) return jsonResponse({ error: "invalid", field: "payload" }, 400);
+
+  const { data, error } = await db.rpc("public_crew_application_submit", { p_draft_id: draftId, p_ip_hash: ip, p_payload: payload });
+  if (error || typeof data !== "string") return jsonResponse({ error: "server_error" }, 500);
+  if (data === "ok" || data === "too_fast") return jsonResponse({ ok: true });
   if (data === "not_found") return jsonResponse({ error: "not_found" }, 404);
   if (data === "expired" || data === "used") return jsonResponse({ error: "expired" }, 410);
   if (data === "too_many") return tooMany(3600);
