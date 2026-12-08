@@ -34,7 +34,8 @@ revoke all on table public.crew_applications from public, anon, authenticated;
 grant select on table public.crew_applications to authenticated;
 create policy "Staff read crew_applications" on public.crew_applications
   for select to authenticated
-  using (public.has_role(auth.uid(), 'builder'::public.app_role) or public.has_role(auth.uid(), 'employee'::public.app_role));
+  using ((select public.has_role((select auth.uid()), 'builder'::public.app_role))
+         or (select public.has_role((select auth.uid()), 'employee'::public.app_role)));
 
 -- Drafts may now be crew drafts.
 alter table public.public_application_drafts drop constraint if exists public_application_drafts_kind_check;
