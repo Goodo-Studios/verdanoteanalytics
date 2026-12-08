@@ -1,6 +1,8 @@
-// public-apply: the creator and actor application forms (P8 part 3). Open to anyone by design.
+// public-apply: the creator, actor and crew application forms (P8 part 3). Open to anyone by design.
 //
-//   POST { kind: creator | actor, action: begin | upload_url | submit, ... }
+//   POST { kind: creator | actor | crew, action: begin | upload_url | submit, ... }
+//
+// The crew form has no files: upload_url is refused for kind crew before any database call.
 //
 // Access class "public", gate "form" in supabase/function-access.json. There is no token, so:
 //   - a draft id from `begin` is needed for uploads and the submit (two hours, used once);
@@ -13,7 +15,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { checkRequestLimits, clientKey, jsonResponse, readJsonBody } from "../_shared/public-link.ts";
-import { begin, submit, uploadUrl, type ApplyKind } from "../_shared/public-apply.ts";
+import { begin, submit, submitCrew, uploadUrl, type ApplyKind } from "../_shared/public-apply.ts";
 
 const MAX_BODY = 32 * 1024;
 
@@ -30,9 +32,10 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
   if (!parsed.ok) return jsonResponse({ error: parsed.status === 413 ? "too_large" : "bad_request" }, parsed.status);
   const body = parsed.body;
 
-  const kind = body.kind === "creator" || body.kind === "actor" ? (body.kind as ApplyKind) : null;
+  const kind = body.kind === "creator" || body.kind === "actor" || body.kind === "crew" ? (body.kind as ApplyKind) : null;
   const action = typeof body.action === "string" ? body.action : "";
   if (!kind || !["begin", "upload_url", "submit"].includes(action)) return jsonResponse({ error: "bad_request" }, 400);
+  if (kind === "crew" && action === "upload_url") return jsonResponse({ error: "bad_request" }, 400);
 
   const ip = await clientKey(req);
   const limited = await checkRequestLimits(db, ip, null, action !== "begin");
@@ -40,6 +43,7 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
 
   try {
     if (action === "begin") return await begin(db, kind, ip);
+    if (kind === "crew") return await submitCrew(db, ip, body);
     if (action === "upload_url") return await uploadUrl(db, kind, ip, body);
     return await submit(db, kind, ip, body);
   } catch {

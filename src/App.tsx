@@ -71,6 +71,7 @@ const PublicBoardPage = lazy(() => import("./features/public-links/PublicBoardPa
 const PublicLocationBoardPage = lazy(() => import("./features/public-links/PublicLocationBoardPage"));
 const PublicCallSheetPage = lazy(() => import("./features/public-links/PublicCallSheetPage"));
 const PublicApplyPage = lazy(() => import("./features/public-links/PublicApplyPage"));
+const PublicCrewApplyPage = lazy(() => import("./features/public-links/PublicCrewApplyPage"));
 const BookmarkletReceiver = lazy(() => import("./pages/BookmarkletReceiver"));
 // Mobile capture surfaces (vault-mobile-capture). Un-prefixed and lazy: both are
 // opened cold from a phone — the Android share sheet (US-003) and an iOS
@@ -314,6 +315,11 @@ const App = () => {
                   <Route path="/actorapply" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicApplyPage kind="actor" />
+                    </Suspense>
+                  } />
+                  <Route path="/crewapply" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicCrewApplyPage />
                     </Suspense>
                   } />
                   <Route path="/apply" element={<Navigate to="/creatorapply" replace />} />

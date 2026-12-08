@@ -40,6 +40,9 @@ const BUCKETS: Record<string, { bucket: string; folder: "headshot" | "video" }[]
     { bucket: "actor-application-headshots", folder: "headshot" },
     { bucket: "actor-application-videos", folder: "video" },
   ],
+  // Crew forms have no files. An abandoned crew draft has nothing to delete and is only marked
+  // cleaned, so it stops coming back as a candidate and the draft tidy-up can remove it.
+  crew: [],
 };
 const ALL_BUCKETS = Object.values(BUCKETS).flat();
 
