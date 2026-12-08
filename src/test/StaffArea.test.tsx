@@ -63,6 +63,7 @@ vi.mock("@/features/dashboard/ApprovalBoardsPage", () => pageMock("approval-boar
 vi.mock("@/features/dashboard/LocationsPage", () => pageMock("locations"));
 vi.mock("@/features/dashboard/PropsPage", () => pageMock("props"));
 vi.mock("@/features/dashboard/CrewPage", () => pageMock("crew"));
+vi.mock("@/features/dashboard/CrewApplicationsPage", () => pageMock("crew-applications"));
 vi.mock("@/features/dashboard/ShipmentsPage", () => pageMock("shipments"));
 vi.mock("@/features/dashboard/ProductionCalendarPage", () => pageMock("production-calendar"));
 vi.mock("@/features/dashboard/CastingPage", () => pageMock("casting"));
@@ -208,7 +209,7 @@ const STAFF_PAGES: Array<{ path: string; marker: string; builderOnly?: boolean; 
 
 /** The marker each tab's page renders in these tests. A tab whose page has no marker fails below. */
 const PAGE_MARKER: Record<string, string> = {
-  productionCalendar: "production-calendar", callSheets: "call-sheets", casting: "casting", crew: "crew", locations: "locations",
+  productionCalendar: "production-calendar", callSheets: "call-sheets", casting: "casting", crew: "crew", crewApplications: "crew-applications", locations: "locations",
   props: "props", shipments: "shipments", creators: "creators", actors: "actors", applications: "applications",
   creatorPipeline: "creator-pipeline", actorApplications: "applications", approvalBoards: "approval-boards", overview: "overview",
   agencyDashboard: "agency", creatives: "creatives", creativeLibrary: "creative-library", analytics: "analytics", matrix: "matrix",

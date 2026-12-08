@@ -246,7 +246,7 @@
     "public-apply": {
       "class": "public",
       "gate": "form",
-      "note": "Public creator and actor application forms. No login and no token: a draft id (two hours, used once) is needed for uploads and the submit. Per-address limits on drafts, uploads and submissions, 32 KB body cap, a hidden field and a minimum fill time, signed upload addresses made server-side inside one application's folder with size and type checked first, writes only the application and application video tables through service-only functions. A repeat of a pending email is dropped silently. Nothing is emailed."
+      "note": "Public creator, actor and crew application forms (crew has no files and upload_url is refused for it; it writes crew_applications only). No login and no token: a draft id (two hours, used once) is needed for uploads and the submit. Per-address limits on drafts, uploads and submissions, 32 KB body cap, a hidden field and a minimum fill time, signed upload addresses made server-side inside one application's folder with size and type checked first, writes only the application and application video tables through service-only functions. A repeat of a pending email is dropped silently. Nothing is emailed."
     },
     "portfolio": {
       "class": "public",

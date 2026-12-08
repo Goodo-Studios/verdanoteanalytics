@@ -33,6 +33,7 @@ function fakeDb(o: Opts = {}) {
       if (name === "public_application_begin") return Promise.resolve({ data: o.beginResult === undefined ? DRAFT : o.beginResult, error: null });
       if (name === "public_application_reserve_file") return Promise.resolve({ data: o.reserve ?? { status: "ok", bucket: "creator-application-videos" }, error: null });
       if (name === "public_application_submit") return Promise.resolve({ data: o.submitResult ?? "ok", error: null });
+      if (name === "public_crew_application_submit") return Promise.resolve({ data: o.submitResult ?? "ok", error: null });
       return Promise.resolve({ data: null, error: { message: "unexpected" } });
     },
     storage: {
@@ -169,4 +170,56 @@ Deno.test("a rate limit database error fails closed", async () => {
   const db = fakeDb();
   db.rpc = () => Promise.resolve({ data: null, error: { message: "down" } });
   assertEquals((await mod.handler(req({ kind: "creator", action: "begin" }), db)).status, 429);
+});
+
+// The crew form: no files.
+const CREW = { name: "Casey", email: "casey@example.test", phone: "555 010 2000", city: "Austin", positions: ["Gaffer"], rates: "$650/day" };
+
+Deno.test("crew: begin makes a crew draft", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ kind: "crew", action: "begin" }), db);
+  assertEquals(res.status, 200);
+  assertEquals(db.calls.find((c) => c.name === "public_application_begin")!.args.p_kind, "crew");
+});
+
+Deno.test("crew: upload_url is refused before any database call", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ kind: "crew", action: "upload_url", draft_id: DRAFT, file_kind: "video", size: 1, mime: "video/mp4" }), db);
+  assertEquals(res.status, 400);
+  assertEquals(db.calls.length, 0);
+});
+
+Deno.test("crew: submit calls the crew function and lists no storage", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT, payload: CREW }), db);
+  assertEquals(res.status, 200);
+  const call = db.calls.find((c) => c.name === "public_crew_application_submit")!;
+  assertEquals(call.args.p_draft_id, DRAFT);
+  assertEquals((call.args.p_payload as Record<string, unknown>).city, "Austin");
+  assert(!db.calls.some((c) => c.name === "public_application_submit"));
+  assertEquals(db.listed, []);
+});
+
+Deno.test("crew: the hidden field gets a thank you and writes nothing", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT, payload: CREW, company_website: "spam" }), db);
+  assertEquals(res.status, 200);
+  assert(!db.calls.some((c) => c.name === "public_crew_application_submit"));
+});
+
+Deno.test("crew: database answers map to plain statuses", async () => {
+  const cases: [string, number][] = [["too_fast", 200], ["not_found", 404], ["expired", 410], ["used", 410], ["too_many", 429], ["invalid:phone", 400]];
+  for (const [r, code] of cases) {
+    const res = await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT, payload: CREW }), fakeDb({ submitResult: r }));
+    assertEquals(res.status, code, r);
+    if (r === "invalid:phone") assertEquals((await res.json()).field, "phone");
+  }
+});
+
+Deno.test("crew: limits, bad draft id, missing payload", async () => {
+  const db = fakeDb({ limited: ["apply-submit:"] });
+  assertEquals((await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT, payload: CREW }), db)).status, 429);
+  assert(!db.calls.some((c) => c.name === "public_crew_application_submit"));
+  assertEquals((await mod.handler(req({ kind: "crew", action: "submit", draft_id: "x", payload: CREW }), fakeDb())).status, 400);
+  assertEquals((await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT }), fakeDb())).status, 400);
 });

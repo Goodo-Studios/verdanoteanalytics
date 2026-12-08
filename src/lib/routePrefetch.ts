@@ -69,6 +69,7 @@ export const routeImports = {
   locations: () => import("@/features/dashboard/LocationsPage"),
   props: () => import("@/features/dashboard/PropsPage"),
   crew: () => import("@/features/dashboard/CrewPage"),
+  crewApplications: () => import("@/features/dashboard/CrewApplicationsPage"),
   shipments: () => import("@/features/dashboard/ShipmentsPage"),
   productionCalendar: () => import("@/features/dashboard/ProductionCalendarPage"),
   casting: () => import("@/features/dashboard/CastingPage"),

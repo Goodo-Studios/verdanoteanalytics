@@ -54,6 +54,7 @@ export const SECTIONS: SectionDef[] = [
       { slug: "actors", label: "Actors", page: "actors", legacy: ["/actors", "/talent/actors"] },
       { slug: "actor-applications", label: "Actor applications", page: "actorApplications", legacy: [] },
       { slug: "crew", label: "Crew", page: "crew", legacy: ["/crew"] },
+      { slug: "crew-applications", label: "Crew applications", page: "crewApplications", legacy: [] },
       { slug: "locations", label: "Locations", page: "locations", legacy: ["/locations"] },
       { slug: "props", label: "Props", page: "props", legacy: ["/props"] },
       { slug: "shipments", label: "Shipments", page: "shipments", legacy: ["/shipments"] },

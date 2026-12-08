@@ -10,6 +10,7 @@ Disallow: /locations-board/
 Disallow: /call-sheet/
 Disallow: /creatorapply
 Disallow: /actorapply
+Disallow: /crewapply
 Disallow: /apply
 
 User-agent: Bingbot
@@ -24,6 +25,7 @@ Disallow: /locations-board/
 Disallow: /call-sheet/
 Disallow: /creatorapply
 Disallow: /actorapply
+Disallow: /crewapply
 Disallow: /apply
 
 User-agent: Twitterbot
@@ -38,6 +40,7 @@ Disallow: /locations-board/
 Disallow: /call-sheet/
 Disallow: /creatorapply
 Disallow: /actorapply
+Disallow: /crewapply
 Disallow: /apply
 
 User-agent: facebookexternalhit
@@ -52,6 +55,7 @@ Disallow: /locations-board/
 Disallow: /call-sheet/
 Disallow: /creatorapply
 Disallow: /actorapply
+Disallow: /crewapply
 Disallow: /apply
 
 User-agent: *
@@ -66,4 +70,5 @@ Disallow: /locations-board/
 Disallow: /call-sheet/
 Disallow: /creatorapply
 Disallow: /actorapply
+Disallow: /crewapply
 Disallow: /apply

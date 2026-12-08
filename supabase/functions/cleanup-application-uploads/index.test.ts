@@ -176,3 +176,11 @@ Deno.test("the answer carries counts only, never file names", async () => {
   assertFalse(text.includes("secret-name"));
   assertFalse(text.includes(D1));
 });
+
+Deno.test("an abandoned crew draft has no files: nothing is listed or removed, and it is marked cleaned", async () => {
+  const s = makeStore({ enabled: true, candidates: [{ draft_id: D1, kind: "crew" }] });
+  const out = await (await run(s.store, { dry_run: false })).json();
+  assertEquals(out.drafts_examined, 1);
+  assertEquals(s.removed, []);
+  assertEquals(s.marked, [D1]);
+});
