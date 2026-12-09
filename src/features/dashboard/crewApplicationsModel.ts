@@ -37,10 +37,28 @@ export interface CrewApplication {
   positions: string[];
   rates: string;
   notes: string | null;
+  gear: string | null;
+  experience: string | null;
+  experience_link: string | null;
   submitted_at: string;
 }
 
-export const CREW_APPLICATION_COLUMNS = "id, name, email, phone, city, positions, rates, notes, submitted_at";
+export const CREW_APPLICATION_COLUMNS = "id, name, email, phone, city, positions, rates, notes, gear, experience, experience_link, submitted_at";
+
+/** The longest link the database stores. */
+export const MAX_EXPERIENCE_LINK = 500;
+
+/** The link as an http(s) URL that is safe to put in an href, or null. Matches the database check. */
+export function safeHttpLink(raw: string | null | undefined): string | null {
+  const s = (raw ?? "").trim();
+  if (!s || s.length > MAX_EXPERIENCE_LINK || !/^https?:\/\/\S+\.\S+$/i.test(s)) return null;
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" || u.protocol === "https:" ? s : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface CrewApplicationFilters {
   search: string;
@@ -49,12 +67,12 @@ export interface CrewApplicationFilters {
 
 export const DEFAULT_CREW_APPLICATION_FILTERS: CrewApplicationFilters = { search: "", position: "" };
 
-/** Newest first, matching the search over name, email, phone, city, rates and notes, and the position. */
+/** Newest first, matching the search over name, email, phone, city, rates, notes, gear and experience, and the position. */
 export function filterCrewApplications(rows: CrewApplication[], f: CrewApplicationFilters): CrewApplication[] {
   const q = f.search.trim().toLowerCase();
   return rows
     .filter((r) => !f.position || r.positions.includes(f.position))
-    .filter((r) => !q || [r.name, r.email, r.phone, r.city, r.rates, r.notes, r.positions.join(" ")].filter(Boolean).join(" ").toLowerCase().includes(q))
+    .filter((r) => !q || [r.name, r.email, r.phone, r.city, r.rates, r.notes, r.gear, r.experience, r.positions.join(" ")].filter(Boolean).join(" ").toLowerCase().includes(q))
     .sort((a, b) => b.submitted_at.localeCompare(a.submitted_at));
 }
 
@@ -76,7 +94,12 @@ export function isOnCrewList(a: CrewApplication, emails: Set<string>): boolean {
 
 /** The crew_members row an application becomes: positions as the role, rates as rate notes. */
 export function applicationToCrewArgs(a: CrewApplication): CrewArgs {
-  const notes = [`Applied ${formatApplied(a.submitted_at)} from ${a.city}.`, a.notes].filter(Boolean).join(" ");
+  const notes = [
+    `Applied ${formatApplied(a.submitted_at)} from ${a.city}.`,
+    a.notes,
+    a.gear ? `Gear: ${a.gear}` : null,
+    safeHttpLink(a.experience_link) ? `Work: ${safeHttpLink(a.experience_link)}` : null,
+  ].filter(Boolean).join(" ");
   return {
     p_name: a.name.trim(),
     p_role: a.positions.join(", ").slice(0, 200) || "Crew",
@@ -104,10 +127,15 @@ export interface CrewApplyForm {
   positions: string[];
   other: string;
   rates: string;
+  gear: string;
+  experience: string;
+  experienceLink: string;
   notes: string;
 }
 
-export const EMPTY_CREW_APPLY_FORM: CrewApplyForm = { name: "", email: "", phone: "", city: "", positions: [], other: "", rates: "", notes: "" };
+export const EMPTY_CREW_APPLY_FORM: CrewApplyForm = {
+  name: "", email: "", phone: "", city: "", positions: [], other: "", rates: "", gear: "", experience: "", experienceLink: "", notes: "",
+};
 
 /** The positions to send: the ticked ones plus any typed in "Other", comma separated, no repeats. */
 export function chosenPositions(f: CrewApplyForm): string[] {
@@ -123,8 +151,11 @@ export function crewApplyProblem(f: CrewApplyForm): string | null {
   if (!f.city.trim()) return "Please add the city you are based in.";
   if (chosenPositions(f).length === 0) return "Please choose at least one position.";
   if (!f.rates.trim()) return "Please add your rates.";
+  if (f.experienceLink.trim() && !safeHttpLink(f.experienceLink)) return LINK_PROBLEM;
   return null;
 }
+
+const LINK_PROBLEM = "Please check the link. It should start with https://";
 
 /** The database names a field it refused; this is the sentence for it. */
 export function crewFieldProblem(field: string | undefined): string {
@@ -135,6 +166,7 @@ export function crewFieldProblem(field: string | undefined): string {
     case "city": return "Please add the city you are based in.";
     case "positions": return "Please choose at least one position.";
     case "rates": return "Please add your rates.";
+    case "experience_link": return LINK_PROBLEM;
     default: return "Please check your answers and try again.";
   }
 }
@@ -147,6 +179,9 @@ export function crewApplyPayload(f: CrewApplyForm): Record<string, unknown> {
     city: f.city.trim(),
     positions: chosenPositions(f),
     rates: f.rates.trim(),
+    gear: f.gear.trim() || null,
+    experience: f.experience.trim() || null,
+    experience_link: f.experienceLink.trim() || null,
     notes: f.notes.trim() || null,
   };
 }

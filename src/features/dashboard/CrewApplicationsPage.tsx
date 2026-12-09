@@ -17,6 +17,7 @@ import {
   formatApplied,
   isOnCrewList,
   positionOptions,
+  safeHttpLink,
   type CrewApplication,
   type CrewApplicationFilters,
 } from "./crewApplicationsModel";
@@ -94,6 +95,25 @@ export default function CrewApplicationsPage() {
     },
     { key: "positions", header: "Positions", cell: (a) => a.positions.join(", ") },
     { key: "rates", header: "Rates", cell: (a) => a.rates },
+    {
+      key: "experience",
+      header: "Gear & experience",
+      cell: (a) => {
+        const link = safeHttpLink(a.experience_link);
+        if (!a.gear && !a.experience && !link) return <span className="text-xs text-muted-foreground">None given</span>;
+        return (
+          <div className="max-w-xs space-y-1 text-xs">
+            {a.gear && <div className="whitespace-pre-line"><span className="font-medium">Gear: </span>{a.gear}</div>}
+            {a.experience && <div className="whitespace-pre-line"><span className="font-medium">Experience: </span>{a.experience}</div>}
+            {link && (
+              <a href={link} target="_blank" rel="noopener noreferrer nofollow" className="block break-all text-primary underline">
+                {link}
+              </a>
+            )}
+          </div>
+        );
+      },
+    },
     {
       key: "contact",
       header: "Contact",

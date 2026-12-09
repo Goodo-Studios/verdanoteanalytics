@@ -34,11 +34,12 @@ import {
   crewApplyProblem,
   EMPTY_CREW_APPLY_FORM,
   filterCrewApplications,
+  safeHttpLink,
 } from "@/features/dashboard/crewApplicationsModel";
 
 const app = (id: string, name: string, extra: Partial<CrewApplication> = {}): CrewApplication => ({
   id, name, email: `${id}@example.test`, phone: "555-010-2000", city: "Austin, TX", positions: ["Gaffer"], rates: "$650/day",
-  notes: null, submitted_at: "2026-12-01T00:00:00Z", ...extra,
+  notes: null, gear: null, experience: null, experience_link: null, submitted_at: "2026-12-01T00:00:00Z", ...extra,
 });
 
 beforeEach(() => {
@@ -58,6 +59,18 @@ describe("crew application helpers", () => {
     expect(crewApplyProblem({ ...good, positions: [] })).toMatch(/position/);
     expect(crewApplyProblem({ ...good, positions: [], other: "Drone pilot" })).toBeNull();
     expect(crewApplyProblem({ ...good, rates: " " })).toMatch(/rates/);
+    expect(crewApplyProblem({ ...good, experienceLink: "https://example.test/reel" })).toBeNull();
+    expect(crewApplyProblem({ ...good, experienceLink: "my reel" })).toMatch(/link/);
+    expect(crewApplyProblem({ ...good, experienceLink: "javascript:alert(1)" })).toMatch(/link/);
+  });
+
+  it("only treats http(s) links as links", () => {
+    expect(safeHttpLink(" https://imdb.example/name/1 ")).toBe("https://imdb.example/name/1");
+    expect(safeHttpLink("http://reel.example/x")).toBe("http://reel.example/x");
+    expect(safeHttpLink("javascript:alert(1)//x.y")).toBeNull();
+    expect(safeHttpLink("data:text/html,hi.there")).toBeNull();
+    expect(safeHttpLink("")).toBeNull();
+    expect(safeHttpLink(null)).toBeNull();
   });
 
   it("merges ticked and typed positions without repeats", () => {
@@ -72,10 +85,12 @@ describe("crew application helpers", () => {
   });
 
   it("turns an application into a crew member", () => {
-    const args = applicationToCrewArgs(app("a", " Casey ", { positions: ["Gaffer", "Grip"], notes: "Has a truck" }));
+    const args = applicationToCrewArgs(app("a", " Casey ", { positions: ["Gaffer", "Grip"], notes: "Has a truck", gear: "Aputure 600d", experience_link: "https://reel.example/casey" }));
     expect(args).toMatchObject({ p_name: "Casey", p_role: "Gaffer, Grip", p_rate_notes: "$650/day", p_phone: "555-010-2000", p_email: "a@example.test" });
     expect(args.p_notes).toContain("Austin, TX");
     expect(args.p_notes).toContain("Has a truck");
+    expect(args.p_notes).toContain("Gear: Aputure 600d");
+    expect(args.p_notes).toContain("Work: https://reel.example/casey");
   });
 });
 
@@ -103,8 +118,36 @@ describe("the public crew form", () => {
     expect(sent).toMatchObject({ kind: "crew", action: "submit", draft_id: "d1", company_website: "" });
     expect(sent.payload).toEqual({
       name: "Casey Crew", email: "casey@example.test", phone: "555 010 2000", city: "Austin, TX",
-      positions: ["Gaffer", "Hair and makeup (MUA)", "Drone pilot"], rates: "$650 / 10 hr day", notes: null,
+      positions: ["Gaffer", "Hair and makeup (MUA)", "Drone pilot"], rates: "$650 / 10 hr day",
+      gear: null, experience: null, experience_link: null, notes: null,
     });
+  });
+
+  it("sends gear, experience and the work link", async () => {
+    callApply.mockImplementation((body: { action: string }) => Promise.resolve(body.action === "begin" ? { ok: true, data: { draft_id: "d1" } } : { ok: true, data: { ok: true } }));
+    render(<PublicCrewApplyPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send my application" })).toBeEnabled());
+    fill();
+    expect(screen.getByLabelText(/^Any gear you own/)).toHaveAttribute("placeholder", "Camera bodies, lenses, lights, audio, grip");
+    fireEvent.change(screen.getByLabelText(/^Any gear you own/), { target: { value: "Aputure 600d, two C-stands" } });
+    fireEvent.change(screen.getByLabelText(/^Previous experience/), { target: { value: "5 years gaffing commercials" } });
+    fireEvent.change(screen.getByLabelText(/^Portfolio, résumé, IMDb or reel link/), { target: { value: " https://reel.example/casey " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send my application" }));
+    expect(await screen.findByText(/We got your application/)).toBeInTheDocument();
+    expect(callApply.mock.calls[1][0].payload).toMatchObject({
+      gear: "Aputure 600d, two C-stands", experience: "5 years gaffing commercials", experience_link: "https://reel.example/casey",
+    });
+  });
+
+  it("stops a link that is not a web address", async () => {
+    callApply.mockResolvedValue({ ok: true, data: { draft_id: "d1" } });
+    render(<PublicCrewApplyPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send my application" })).toBeEnabled());
+    fill();
+    fireEvent.change(screen.getByLabelText(/^Portfolio, résumé, IMDb or reel link/), { target: { value: "my reel" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send my application" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("check the link");
+    expect(callApply).toHaveBeenCalledTimes(1);
   });
 
   it("stops a missing answer before sending", async () => {
@@ -147,6 +190,25 @@ describe("the staff crew applications page", () => {
     await waitFor(() => expect(createCrewMember).toHaveBeenCalledWith(expect.objectContaining({ p_name: "Casey Crew", p_role: "Gaffer, Grip" })));
     expect(await screen.findByRole("status")).toHaveTextContent("Added Casey Crew");
     expect(loadCrewApplications).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows gear, experience and a safe work link on each application", async () => {
+    loadCrewApplications.mockResolvedValue({
+      rows: [
+        app("g1", "Casey Crew", { gear: "Aputure 600d", experience: "5 years gaffing", experience_link: "https://reel.example/casey" }),
+        app("g2", "Bad Link", { experience_link: "javascript:alert(1)//x.y", submitted_at: "2026-11-01T00:00:00Z" }),
+      ],
+      crew: [],
+    });
+    render(<MemoryRouter><CrewApplicationsPage /></MemoryRouter>);
+    await screen.findByRole("table", { name: "Crew applications" });
+    const casey = screen.getByTestId("crew-application-g1");
+    expect(casey).toHaveTextContent("Gear: Aputure 600d");
+    expect(casey).toHaveTextContent("Experience: 5 years gaffing");
+    expect(within(casey).getByRole("link", { name: "https://reel.example/casey" })).toHaveAttribute("href", "https://reel.example/casey");
+    const bad = screen.getByTestId("crew-application-g2");
+    expect(within(bad).queryByRole("link", { name: /javascript/ })).toBeNull();
+    expect(bad).toHaveTextContent("None given");
   });
 
   it("filters by position", async () => {

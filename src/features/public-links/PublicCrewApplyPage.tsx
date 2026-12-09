@@ -56,7 +56,7 @@ export default function PublicCrewApplyPage() {
     };
   }, []);
 
-  const set = (k: "name" | "email" | "phone" | "city" | "other" | "rates" | "notes") =>
+  const set = (k: "name" | "email" | "phone" | "city" | "other" | "rates" | "gear" | "experience" | "experienceLink" | "notes") =>
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF((p) => ({ ...p, [k]: e.target.value }));
   const toggle = (position: string, on: boolean) =>
     setF((p) => ({ ...p, positions: on ? [...p.positions, position] : p.positions.filter((x) => x !== position) }));
@@ -117,7 +117,16 @@ export default function PublicCrewApplyPage() {
         </fieldset>
         <Field label="Other positions (optional)" hint="Separate with commas."><input className={INPUT} value={f.other} onChange={set("other")} maxLength={300} /></Field>
         <Field label="Rates" hint="Day rate, half day, kit fees, overtime. Whatever applies to you."><textarea className={AREA} rows={3} value={f.rates} onChange={set("rates")} maxLength={1000} /></Field>
-        <Field label="Anything else? (optional)" hint="A reel, portfolio or website link, gear you own, union status."><textarea className={AREA} rows={3} value={f.notes} onChange={set("notes")} maxLength={2000} /></Field>
+        <Field label="Any gear you own (optional)">
+          <textarea className={AREA} rows={3} value={f.gear} onChange={set("gear")} maxLength={2000} placeholder="Camera bodies, lenses, lights, audio, grip" />
+        </Field>
+        <Field label="Previous experience / résumé (optional)" hint="Recent jobs, clients or productions you have worked on.">
+          <textarea className={AREA} rows={4} value={f.experience} onChange={set("experience")} maxLength={4000} />
+        </Field>
+        <Field label="Portfolio, résumé, IMDb or reel link (optional)">
+          <input className={INPUT} type="url" inputMode="url" value={f.experienceLink} onChange={set("experienceLink")} maxLength={500} placeholder="https://" autoComplete="url" />
+        </Field>
+        <Field label="Anything else? (optional)" hint="Union status, availability, anything we should know."><textarea className={AREA} rows={3} value={f.notes} onChange={set("notes")} maxLength={2000} /></Field>
         <div aria-live="polite" className="mt-4 min-h-5 text-sm">{message && <span role="alert" className="text-destructive">{message}</span>}</div>
         <Button type="submit" size="lg" className="mt-2 h-12 w-full" disabled={busy || !draft}>{busy ? "Sending" : "Send my application"}</Button>
       </form>
