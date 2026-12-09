@@ -1,9 +1,9 @@
--- Crew application form (migration 20261217040001). Run with the local stack:  supabase test db
--- Everything is made up. now() does not move inside a transaction, so the tests set a draft's
+-- Crew application form (migrations 20261217040001 and 20261217050001). Run with the local stack:
+-- supabase test db. Everything is made up. now() does not move inside a transaction, so the tests set a draft's
 -- created_at back by hand when the three second minimum fill time should have passed.
 
 BEGIN;
-SELECT plan(26);
+SELECT plan(30);
 
 INSERT INTO auth.users (id, email) VALUES
   ('c4e00000-0000-4000-8000-000000000001', 'crew-client@example.test'),
@@ -21,7 +21,8 @@ SELECT is(public.public_application_begin('creator', 'crew-ip-x') IS NOT NULL, t
 
 CREATE TEMP TABLE p AS SELECT jsonb_build_object(
   'name', ' Casey Crew ', 'email', 'CASEY@Example.test', 'phone', '(555) 010-2000', 'city', 'Austin, TX',
-  'positions', jsonb_build_array('Gaffer', 'Camera operator', 'Gaffer', '  '), 'rates', '$650 / 10 hr day', 'notes', 'Own a grip truck') AS good;
+  'positions', jsonb_build_array('Gaffer', 'Camera operator', 'Gaffer', '  '), 'rates', '$650 / 10 hr day', 'notes', 'Own a grip truck',
+  'gear', 'Aputure 600d, two C-stands', 'experience', '5 years gaffing commercials', 'experience_link', ' https://example.test/reel ') AS good;
 GRANT SELECT ON p TO PUBLIC;
 
 SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good FROM p)), 'too_fast', 'a submit within three seconds of opening is dropped');
@@ -35,12 +36,16 @@ SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a'
 SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good || '{"positions":[]}'::jsonb FROM p)), 'invalid:positions', 'at least one position is required');
 SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good || '{"positions":"Gaffer"}'::jsonb FROM p)), 'invalid:positions', 'positions must be a list');
 SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good || '{"rates":"  "}'::jsonb FROM p)), 'invalid:rates', 'rates are required');
+SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good || '{"experience_link":"javascript:alert(1)"}'::jsonb FROM p)), 'invalid:experience_link', 'a javascript: link is refused');
+SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good || '{"experience_link":"my reel"}'::jsonb FROM p)), 'invalid:experience_link', 'a link must be an http(s) URL');
 SELECT is((SELECT count(*)::int FROM public.crew_applications), 0, 'refused submits wrote nothing');
 
 -- a good submit
 SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good FROM p)), 'ok', 'a good crew application is accepted');
 SELECT is((SELECT name || '|' || email || '|' || city FROM public.crew_applications WHERE id = (SELECT d FROM ids)), 'Casey Crew|casey@example.test|Austin, TX', 'name trimmed, email lowercased');
 SELECT is((SELECT array_length(positions, 1) FROM public.crew_applications WHERE id = (SELECT d FROM ids)), 2, 'duplicate and blank positions are dropped');
+SELECT is((SELECT gear || '|' || experience || '|' || experience_link FROM public.crew_applications WHERE id = (SELECT d FROM ids)),
+  'Aputure 600d, two C-stands|5 years gaffing commercials|https://example.test/reel', 'gear, experience and the trimmed link are stored');
 SELECT is(public.public_crew_application_submit((SELECT d FROM ids), 'crew-ip-a', (SELECT good FROM p)), 'used', 'the same draft cannot submit twice');
 
 -- kinds do not cross
@@ -54,7 +59,8 @@ SELECT is(public.public_application_submit('actor', (SELECT d FROM ids), 'crew-i
 CREATE TEMP TABLE ids3 AS SELECT public.public_application_begin('crew', 'crew-ip-c') AS d;
 GRANT SELECT ON ids3 TO PUBLIC;
 UPDATE public.public_application_drafts SET created_at = now() - interval '1 minute' WHERE id = (SELECT d FROM ids3);
-SELECT is(public.public_crew_application_submit((SELECT d FROM ids3), 'crew-ip-c', (SELECT good || '{"rates":"$700 / day"}'::jsonb FROM p)), 'ok', 'a repeat email says ok');
+SELECT is(public.public_crew_application_submit((SELECT d FROM ids3), 'crew-ip-c', (SELECT good - 'gear' - 'experience' || '{"rates":"$700 / day", "experience_link":""}'::jsonb FROM p)), 'ok', 'a repeat email says ok, and the new fields are optional');
+SELECT is((SELECT (gear IS NULL AND experience IS NULL AND experience_link IS NULL) FROM public.crew_applications WHERE id = (SELECT d FROM ids3)), true, 'left-out gear, experience and link are stored empty');
 SELECT is((SELECT count(*)::int FROM public.crew_applications WHERE email = 'casey@example.test'), 2, 'and is stored');
 
 -- expiry
