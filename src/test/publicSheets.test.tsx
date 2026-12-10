@@ -2,7 +2,7 @@
  * The pages opened from a location link and a call sheet link (no login, view only).
  * States: valid, wrong token, revoked, expired, rate limited, error, and retry.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PublicLocationBoardPage from "@/features/public-links/PublicLocationBoardPage";
@@ -17,7 +17,7 @@ const BOARD = {
 const SHEET = {
   call_time: "08:00:00", wrap_time_estimate: "5 pm", general_notes: "Bring ID", shoot_date: "2026-12-01", shoot_location: "Loft", client_name: "Glow Co",
   talent: [{ name: "Ada", phone: "555-0100", email: null }],
-  location: { name: "Loft", neighborhood: null, parking_instructions: "Street", wifi_name: "net", wifi_password: "pw", entry_instructions: "Side door", contact_name: "Host", contact_email: null },
+  location: { name: "Loft", address: "12 Elm St", entry_instructions: "Side door", parking_instructions: "Street", wifi: "net / guestpass", contact: "Host", nearest_hospital: null },
   schedule: [{ id: "b1", label: "Setup", start_time: "08:00:00", end_time: "09:00:00", location: null, notes: null, talent: [{ name: "Ada" }], crew: [{ id: "c1", name: "Bo" }] }],
   crew: [{ id: "c1", name: "Bo", role: "DP", phone: "555-0101", email: null }],
 };
@@ -74,10 +74,19 @@ describe("public call sheet page", () => {
     fetchMock.mockImplementation(() => reply(200, SHEET));
     renderAt("/call-sheet/tok");
     expect(await screen.findByRole("heading", { level: 1, name: "Call sheet for Glow Co" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "The day" }).textContent).toContain("08:00");
-    expect(screen.getByRole("region", { name: "Location" }).textContent).toContain("Side door");
+    expect(screen.getByRole("region", { name: "The day" }).textContent).toContain("8:00 AM");
+    // Typed on the sheet (Chloe, 2026-12-09): each filled box prints under its label, empty ones do not.
+    const location = screen.getByRole("region", { name: "Location" }).textContent ?? "";
+    expect(location).toContain("Entry / accessSide door");
+    expect(location).toContain("Address12 Elm St");
+    expect(location).not.toContain("Nearest hospital");
     expect(screen.getByRole("region", { name: "Schedule" }).textContent).toContain("Setup");
-    expect(screen.getByRole("region", { name: "Crew" }).textContent).toContain("Bo (DP) · 555-0101");
+    // Traditional tables: one row per person with role, name, own call time, phone, email.
+    const boRow = within(screen.getByRole("region", { name: "Crew" })).getByText("Bo").closest("tr");
+    expect(boRow?.textContent).toContain("DP");
+    expect(boRow?.textContent).toContain("8:00 AM");
+    expect(boRow?.textContent).toContain("555-0101");
+    expect(screen.getAllByRole("columnheader", { name: "Phone" }).length).toBe(2);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ type: "call-sheet", action: "get", token: "tok" });
   });
   it.each([

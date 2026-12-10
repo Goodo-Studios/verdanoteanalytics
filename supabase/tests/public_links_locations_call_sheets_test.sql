@@ -3,7 +3,7 @@
 -- Everything is made up.
 
 BEGIN;
-SELECT plan(29);
+SELECT plan(31);
 
 INSERT INTO auth.users (id, email) VALUES
   ('a8200000-0000-4000-8000-000000000002', 'pl2-employee@example.test'),
@@ -58,6 +58,10 @@ SELECT is(public.public_location_board_get(NULL) ->> 'status', 'not_found', 'no 
 SELECT is((SELECT open_count FROM public.public_link_registry WHERE link_id = 'a8200000-0000-4000-8000-0000000000b1'), 3, 'opens are counted');
 
 -- call sheet
+-- Location boxes are typed on the sheet (20261218060001); the Locations row is not read.
+UPDATE public.call_sheets SET location_name = 'PL2 Typed place', entry_instructions = 'Gate code typed on the sheet' WHERE id = 'a8200000-0000-4000-8000-0000000000b4';
+SELECT is(public.public_call_sheet_get(public.public_link_hash('pl2SheetLive00000000000000000000000000000000004'), false) #>> '{location,name}', 'PL2 Typed place', 'the location comes from the call sheet, not the Locations list');
+SELECT is((public.public_call_sheet_get(public.public_link_hash('pl2SheetLive00000000000000000000000000000000004'), false) #> '{location}') ?| ARRAY['neighborhood','wifi_password','contact_email'], false, 'no Locations list fields on the call sheet');
 SELECT is(public.public_call_sheet_get(public.public_link_hash('pl2SheetLive00000000000000000000000000000000004')) ->> 'status', 'ok', 'a live call sheet token opens it');
 SELECT is(public.public_call_sheet_get(public.public_link_hash('pl2SheetLive00000000000000000000000000000000004'), false) #>> '{crew,0,name}', 'PL2 Crew', 'the crew is listed');
 SELECT is(public.public_call_sheet_get(public.public_link_hash('pl2SheetLive00000000000000000000000000000000004'), false) #>> '{talent,0,name}', 'PL2 Actor', 'the talent on the shoot is listed');

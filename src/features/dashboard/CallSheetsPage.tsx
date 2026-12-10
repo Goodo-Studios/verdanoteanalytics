@@ -14,12 +14,14 @@ import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, TextField,
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam } from "./api";
 import { describeOpens } from "@/features/public-links/linkStats";
-import { createCallSheet, loadCallSheets, removeTalentLine, saveTalentLine, setCallSheetRevoked, updateCallSheet, type CallSheetsData } from "./callSheetsApi";
+import { createCallSheet, loadCallSheets, removeTalentLine, saveTalentLine, setCallSheetLocation, setCallSheetRevoked, updateCallSheet, type CallSheetsData } from "./callSheetsApi";
 import {
   EMPTY_SHEET_FORM,
+  LOCATION_FIELDS,
   callSheetUrl,
   currentSheet,
   entryToForm,
+  formToLocationArgs,
   formToSheetArgs,
   formToTalentArgs,
   sheetToForm,
@@ -62,6 +64,19 @@ function SheetEditor({ initial, title, busy, crew, onSave, onCancel }: {
         <TextField label="Wrap estimate" placeholder="About 5 PM" value={form.wrap_time_estimate} onChange={(e) => set({ wrap_time_estimate: e.target.value })} />
         <TextareaField label="General notes" className="sm:col-span-3" rows={3} value={form.general_notes} onChange={(e) => set({ general_notes: e.target.value })} />
       </div>
+      {/* Typed here, not pulled from Locations (Chloe, 2026-12-09). Empty boxes do not print. */}
+      <fieldset className="space-y-2">
+        <legend className="text-xs font-medium">Location (prints on the call sheet; leave a box empty to hide it)</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {LOCATION_FIELDS.map((f) =>
+            f.multiline ? (
+              <TextareaField key={f.key} label={f.label} rows={2} value={form[f.key]} onChange={(e) => set({ [f.key]: e.target.value })} />
+            ) : (
+              <TextField key={f.key} label={f.label} value={form[f.key]} onChange={(e) => set({ [f.key]: e.target.value })} />
+            ),
+          )}
+        </div>
+      </fieldset>
       <fieldset className="text-xs">
         <legend className="font-medium">Crew on this call sheet</legend>
         {offered.length === 0 ? <p className="text-muted-foreground">No active crew. Add people on the Crew page.</p> : (
@@ -160,12 +175,15 @@ export default function CallSheetsPage() {
       setError(e instanceof Error ? e.message : "Check the form.");
       return;
     }
+    const location = formToLocationArgs(form);
     void run(async () => {
       if (sheet) {
         await updateCallSheet(sheet.id, args);
+        await setCallSheetLocation(sheet.id, location);
         return `Call sheet saved for ${clientName(s)} on ${formatDay(s.shoot_date)}.`;
       }
-      await createCallSheet(s.id, args);
+      const id = await createCallSheet(s.id, args);
+      await setCallSheetLocation(id, location);
       return `Call sheet made for ${clientName(s)} on ${formatDay(s.shoot_date)}.`;
     }).then((ok) => { if (ok) setEditingSheet(null); });
   };

@@ -49,16 +49,16 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
     shoot_location: str(data.shoot_location),
     client_name: str(data.client_name) ?? "",
     talent: arr(data.talent).map((t) => ({ name: str(t.name), phone: str(t.phone), email: str(t.email) })),
+    // Typed on the call sheet (migration 20261218060001), not read from Locations.
     location: loc
       ? {
           name: str(loc.name),
-          neighborhood: str(loc.neighborhood),
-          parking_instructions: str(loc.parking_instructions),
-          wifi_name: str(loc.wifi_name),
-          wifi_password: str(loc.wifi_password),
+          address: str(loc.address),
           entry_instructions: str(loc.entry_instructions),
-          contact_name: str(loc.contact_name),
-          contact_email: str(loc.contact_email),
+          parking_instructions: str(loc.parking_instructions),
+          wifi: str(loc.wifi),
+          contact: str(loc.contact),
+          nearest_hospital: str(loc.nearest_hospital),
         }
       : null,
     schedule: arr(data.schedule).map((b) => ({
