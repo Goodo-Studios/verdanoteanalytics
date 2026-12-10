@@ -9,10 +9,10 @@ import { DashboardError, db, unwrap, unwrapOne } from "./api";
 import { generateBoardToken } from "./approvalBoardsModel";
 import { loadLinkStats } from "./approvalBoardsApi";
 import type { LinkStat } from "@/features/public-links/linkStats";
-import type { CrewOption, SheetArgs, SheetShoot, ShootCasting, TalentArgs } from "./callSheetsModel";
+import type { CrewOption, LocationArgs, SheetArgs, SheetShoot, ShootCasting, TalentArgs } from "./callSheetsModel";
 
 const SHOOT_COLUMNS =
-  "id, client_slug, shoot_date, location, location_id, notes, call_sheets(id, shoot_id, token, call_time, wrap_time_estimate, general_notes, revoked, created_at, updated_at, call_sheet_crew(crew_member_id), call_sheet_talent_entries(actor_assignment_id, call_time, wardrobe, talent_notes, rate_note, internal_note, updated_at))";
+  "id, client_slug, shoot_date, location, location_id, notes, call_sheets(id, shoot_id, token, call_time, wrap_time_estimate, general_notes, location_name, location_address, entry_instructions, parking_instructions, wifi, location_contact, nearest_hospital, revoked, created_at, updated_at, call_sheet_crew(crew_member_id), call_sheet_talent_entries(actor_assignment_id, call_time, wardrobe, talent_notes, rate_note, internal_note, updated_at))";
 
 export interface CallSheetsData {
   shoots: SheetShoot[];
@@ -53,6 +53,11 @@ export async function createCallSheet(shootId: string, a: SheetArgs): Promise<st
 /** Replaces the call time, wrap estimate, notes and the crew list. */
 export async function updateCallSheet(id: string, a: SheetArgs): Promise<void> {
   await unwrap(db.rpc("update_call_sheet", { p_id: id, ...a }));
+}
+
+/** Writes the location boxes typed on the sheet (migration 20261218060001). A null clears its box. */
+export async function setCallSheetLocation(id: string, a: LocationArgs): Promise<void> {
+  await unwrap(db.rpc("set_call_sheet_location", { p_id: id, ...a }));
 }
 
 export async function setCallSheetRevoked(id: string, revoked: boolean): Promise<void> {
