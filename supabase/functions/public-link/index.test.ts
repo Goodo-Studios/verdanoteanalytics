@@ -271,6 +271,9 @@ Deno.test("call sheet: explicit keys only, no private notes or rates", async () 
   const body = JSON.parse(text);
   assertEquals(body.crew[0].phone, "555-0101");
   assertEquals(body.schedule[0].talent[0], { name: "Ada" });
+  // The location is typed on the sheet (20261218060001): exactly these seven keys pass through.
+  assertEquals(Object.keys(body.location).sort(), ["address", "contact", "entry_instructions", "name", "nearest_hospital", "parking_instructions", "wifi"]);
+  assertEquals(body.location.name, "Loft");
 });
 
 Deno.test("location and call sheet: unknown, revoked, expired, wrong token shape", async () => {

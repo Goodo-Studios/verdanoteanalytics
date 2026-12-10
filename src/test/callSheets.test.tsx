@@ -24,7 +24,7 @@ const { FakeDashboardError } = vi.hoisted(() => ({
   },
 }));
 const api = vi.hoisted(() => ({
-  loadCallSheets: vi.fn(), createCallSheet: vi.fn(), updateCallSheet: vi.fn(), setCallSheetRevoked: vi.fn(), saveTalentLine: vi.fn(), removeTalentLine: vi.fn(),
+  loadCallSheets: vi.fn(), createCallSheet: vi.fn(), updateCallSheet: vi.fn(), setCallSheetLocation: vi.fn(), setCallSheetRevoked: vi.fn(), saveTalentLine: vi.fn(), removeTalentLine: vi.fn(),
 }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
@@ -46,6 +46,7 @@ import {
 
 const sheet = (id: string, extra: Partial<CallSheet> = {}): CallSheet => ({
   id, shoot_id: "s1", token: `tok-${id}`, call_time: "08:30:00", wrap_time_estimate: "About 5 PM", general_notes: "Park on the street.", revoked: false,
+  location_name: "Loft", location_address: null, entry_instructions: "Side gate", parking_instructions: null, wifi: "Loft net / pass", location_contact: null, nearest_hospital: null,
   created_at: "2026-11-01T00:00:00Z", updated_at: "2026-11-01T00:00:00Z", call_sheet_crew: [{ crew_member_id: "c1" }], call_sheet_talent_entries: [], ...extra,
 });
 const shoot = (id: string, date: string, extra: Partial<SheetShoot> = {}): SheetShoot => ({
@@ -138,8 +139,15 @@ describe("call sheets page", () => {
     fireEvent.click(within(card).getByText("Make a call sheet"));
     fireEvent.change(within(card).getByLabelText("Call time"), { target: { value: "07:00" } });
     fireEvent.click(within(card).getByLabelText(/Demo Grip/));
+    fireEvent.change(within(card).getByLabelText("Address"), { target: { value: " 12 Elm St " } });
+    fireEvent.change(within(card).getByLabelText("Entry / access"), { target: { value: "Lockbox on the gate" } });
     fireEvent.click(within(card).getByText("Save call sheet"));
     await waitFor(() => expect(api.createCallSheet).toHaveBeenCalledWith("s2", { p_call_time: "07:00", p_wrap_time_estimate: null, p_general_notes: null, p_crew_member_ids: ["c2"] }));
+    // The typed location boxes go to the new sheet by id; blank boxes are sent as null so they clear.
+    await waitFor(() => expect(api.setCallSheetLocation).toHaveBeenCalledWith("new", {
+      p_location_name: null, p_location_address: "12 Elm St", p_entry_instructions: "Lockbox on the gate",
+      p_parking_instructions: null, p_wifi: null, p_location_contact: null, p_nearest_hospital: null,
+    }));
     expect(await screen.findByText(/Call sheet made for Demo Pine/)).toBeTruthy();
   });
 
@@ -150,6 +158,7 @@ describe("call sheets page", () => {
     fireEvent.change(within(card).getByLabelText("Wrap estimate"), { target: { value: "6 PM" } });
     fireEvent.click(within(card).getByText("Save call sheet"));
     await waitFor(() => expect(api.updateCallSheet).toHaveBeenCalledWith("cs1", { p_call_time: "08:30", p_wrap_time_estimate: "6 PM", p_general_notes: "Park on the street.", p_crew_member_ids: ["c1"] }));
+    await waitFor(() => expect(api.setCallSheetLocation).toHaveBeenCalledWith("cs1", expect.objectContaining({ p_wifi: "Loft net / pass" })));
     fireEvent.click(await within(await screen.findByTestId("call-sheet-shoot-s1")).findByText("Revoke link"));
     await answerConfirm("Revoke");
     await waitFor(() => expect(api.setCallSheetRevoked).toHaveBeenCalledWith("cs1", true));

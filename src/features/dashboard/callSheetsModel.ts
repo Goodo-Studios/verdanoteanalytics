@@ -24,6 +24,14 @@ export interface CallSheet {
   call_time: string | null;
   wrap_time_estimate: string | null;
   general_notes: string | null;
+  /** Location details typed on the sheet (migration 20261218060001). */
+  location_name: string | null;
+  location_address: string | null;
+  entry_instructions: string | null;
+  parking_instructions: string | null;
+  wifi: string | null;
+  location_contact: string | null;
+  nearest_hospital: string | null;
   revoked: boolean;
   created_at: string;
   updated_at: string;
@@ -102,14 +110,34 @@ export function talentLines(sheet: CallSheet | null, shootId: string, castings: 
   return lines;
 }
 
-export interface SheetForm {
+/**
+ * The location boxes on a call sheet, typed by staff (Chloe, 2026-12-09: "no
+ * point in pulling info in from the locations since we aren't able to connect
+ * it to Airbnb. Just have the sections where I can put entry, address, etc.").
+ * Keys match the call_sheets columns; labels match the public page.
+ */
+export const LOCATION_FIELDS = [
+  { key: "location_name", label: "Location name", multiline: false },
+  { key: "location_address", label: "Address", multiline: true },
+  { key: "entry_instructions", label: "Entry / access", multiline: true },
+  { key: "parking_instructions", label: "Parking", multiline: true },
+  { key: "wifi", label: "Wi-Fi", multiline: false },
+  { key: "location_contact", label: "On-site contact", multiline: false },
+  { key: "nearest_hospital", label: "Nearest hospital", multiline: true },
+] as const;
+
+export type LocationKey = (typeof LOCATION_FIELDS)[number]["key"];
+
+export interface SheetForm extends Record<LocationKey, string> {
   call_time: string;
   wrap_time_estimate: string;
   general_notes: string;
   crew: string[];
 }
 
-export const EMPTY_SHEET_FORM: SheetForm = { call_time: "", wrap_time_estimate: "", general_notes: "", crew: [] };
+const EMPTY_LOCATION = Object.fromEntries(LOCATION_FIELDS.map((f) => [f.key, ""])) as Record<LocationKey, string>;
+
+export const EMPTY_SHEET_FORM: SheetForm = { call_time: "", wrap_time_estimate: "", general_notes: "", crew: [], ...EMPTY_LOCATION };
 
 export function sheetToForm(c: CallSheet): SheetForm {
   return {
@@ -117,7 +145,15 @@ export function sheetToForm(c: CallSheet): SheetForm {
     wrap_time_estimate: c.wrap_time_estimate ?? "",
     general_notes: c.general_notes ?? "",
     crew: c.call_sheet_crew.map((x) => x.crew_member_id),
+    ...(Object.fromEntries(LOCATION_FIELDS.map((f) => [f.key, c[f.key] ?? ""])) as Record<LocationKey, string>),
   };
+}
+
+export type LocationArgs = Record<`p_${LocationKey}`, string | null>;
+
+/** The set_call_sheet_location arguments: trimmed, blank becomes null (which clears the column). */
+export function formToLocationArgs(f: SheetForm): LocationArgs {
+  return Object.fromEntries(LOCATION_FIELDS.map((x) => [`p_${x.key}`, f[x.key].trim() || null])) as LocationArgs;
 }
 
 export interface SheetArgs {
