@@ -17,7 +17,7 @@ import { fontMenu, withBrandBrief, type BrandContext } from "./brandBrief";
 import { decomposeUpload, generateAd, type AdBuildResult } from "./engine/decompose";
 import { exportPng, fontFileToDataUrl } from "./engine/export";
 import { canRedo, canUndo, createHistory, pushHistory, redo, undo, type History } from "./engine/history";
-import { adaptLayersForAspect, extractNativeSvgTextNodes, pinNativeTextFonts, updateNativeSvgTextNode } from "./engine/render";
+import { adaptLayersForAspect, extractNativeSvgTextNodes, pinNativeTextFonts, updateNativeSvgTextNode, type NativeFontChoice } from "./engine/render";
 import { createTextLayer } from "./engine/text";
 import { ASPECTS, DEFAULT_FONT_STACK, type Aspect, type Composition, type Layer, type NativeSvgLayer, type ReferenceImage, type TextLayer } from "./engine/types";
 import { makeGeminiCall } from "./geminiClient";
@@ -37,10 +37,9 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
-/** Headline-like vector layers take the display font; other vector text the body font. */
-function nativeLayerFamily(name: string, brand: BrandContext | null): string | null {
-  if (!brand) return null;
-  return /headline|title|brand|hero ?text|header/i.test(name) ? brand.headlineFamily : brand.bodyFamily;
+/** Vector text by size: headline-size text takes the display font, the rest the body font. */
+function nativeFontChoice(brand: BrandContext | null): NativeFontChoice | null {
+  return brand ? { headline: brand.headlineFamily, body: brand.bodyFamily } : null;
 }
 
 /**
@@ -53,7 +52,7 @@ function cleanResult(r: AdBuildResult, brand: BrandContext | null): AdBuildResul
     nativeSvgDefs: sanitizeSvgFragment(r.nativeSvgDefs),
     layers: r.layers.map((l) =>
       l.kind === "native-svg-node"
-        ? pinNativeTextFonts({ ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) }, nativeLayerFamily(l.name, brand))
+        ? pinNativeTextFonts({ ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) }, nativeFontChoice(brand))
         : l,
     ),
   };
