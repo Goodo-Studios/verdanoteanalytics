@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import {
+  adaptLayersForAspect,
+  buildCompositionSvg,
+  extractNativeSvgTextNodes,
+  updateNativeSvgTextNode,
+} from "../render";
+import { createTextLayer } from "../text";
+import { DEFAULT_FONT_STACK, type Composition, type Layer, type NativeSvgLayer } from "../types";
+
+function comp(layers: Layer[], extra: Partial<Composition> = {}): Composition {
+  return { aspect: "1:1", bgDataUrl: null, bgFallbackColor: "#F3EFE6", layers, nativeSvgDefs: "", ...extra };
+}
+
+function parseSvg(svg: string): Document {
+  const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+  expect(doc.querySelector("parsererror")).toBeNull();
+  return doc;
+}
+
+describe("buildCompositionSvg", () => {
+  it("exports a well-formed SVG at the aspect size with the layer text", () => {
+    const layer = createTextLayer({ text: "Big Sale\nToday" }, "4:5");
+    const svg = buildCompositionSvg(comp([layer], { aspect: "4:5" }), { forExport: true });
+    expect(svg.startsWith("<?xml")).toBe(true);
+    const doc = parseSvg(svg);
+    const root = doc.documentElement;
+    expect(root.getAttribute("width")).toBe("1080");
+    expect(root.getAttribute("height")).toBe("1350");
+    expect(doc.getElementById(layer.id)).not.toBeNull();
+    expect(root.textContent).toContain("Big Sale");
+    expect(root.textContent).toContain("Today");
+    expect(svg).toContain('fill="#F3EFE6"');
+  });
+
+  it("uses the layer's font family followed by the default stack", () => {
+    const layer = createTextLayer({ text: "Hello", fontFamily: "Brand Sans" });
+    const doc = parseSvg(buildCompositionSvg(comp([layer]), { forExport: true }));
+    const text = doc.querySelector("text");
+    expect(text?.getAttribute("font-family")).toBe(`"Brand Sans", ${DEFAULT_FONT_STACK}`);
+  });
+
+  it("uses the family on highlighted and button text too", () => {
+    const hl = createTextLayer({ text: "Your [wallet]", fontFamily: "Brand Sans" });
+    const btn = createTextLayer({ text: "SHOP", hasFill: true, fontFamily: "Brand Sans" });
+    const doc = parseSvg(buildCompositionSvg(comp([hl, btn]), { forExport: true }));
+    const families = Array.from(doc.querySelectorAll("text")).map((t) => t.getAttribute("font-family"));
+    expect(families.length).toBe(3);
+    families.forEach((f) => expect(f).toBe(`"Brand Sans", ${DEFAULT_FONT_STACK}`));
+    expect(doc.querySelectorAll("rect").length).toBeGreaterThanOrEqual(3); // bg + highlight + button
+  });
+
+  it("embeds one @font-face per font in <defs>", () => {
+    const layer = createTextLayer({ text: "Hi", fontFamily: "Brand Sans" });
+    const svg = buildCompositionSvg(comp([layer]), {
+      forExport: true,
+      embeddedFonts: [
+        { family: "Brand Sans", weight: "700", style: "normal", dataUrl: "data:font/woff2;base64,AAAA" },
+        { family: "Brand Sans", weight: "400", style: "italic", dataUrl: "data:font/woff2;base64,BBBB" },
+      ],
+    });
+    const doc = parseSvg(svg);
+    const style = doc.querySelector("defs style");
+    expect(style).not.toBeNull();
+    const css = style?.textContent || "";
+    expect(css.match(/@font-face/g)?.length).toBe(2);
+    expect(css).toContain('font-family: "Brand Sans"');
+    expect(css).toContain("src: url(data:font/woff2;base64,AAAA)");
+    expect(css).toContain("font-weight: 700");
+    expect(css).toContain("font-style: italic");
+  });
+
+  it("emits no <style> without embedded fonts", () => {
+    expect(buildCompositionSvg(comp([]), { forExport: true })).not.toContain("<style");
+  });
+
+  it("escapes < and & in text", () => {
+    const plain = createTextLayer({ text: "Tom & Jerry <3" });
+    const hl = createTextLayer({ text: "a < b & [c & d]" });
+    const svg = buildCompositionSvg(comp([plain, hl]), { forExport: true });
+    expect(svg).toContain("Tom &amp; Jerry &lt;3");
+    expect(svg).not.toContain("Tom & Jerry");
+    const doc = parseSvg(svg);
+    expect(doc.documentElement.textContent).toContain("Tom & Jerry <3");
+    expect(doc.documentElement.textContent).toContain("c & d");
+  });
+
+  it("skips hidden layers and returns inner markup when not exporting", () => {
+    const shown = createTextLayer({ text: "Shown" });
+    const hidden = { ...createTextLayer({ text: "Hidden" }), visible: false };
+    const inner = buildCompositionSvg(comp([shown, hidden]));
+    expect(inner.startsWith("<defs>")).toBe(true);
+    expect(inner).toContain(`data-layer-id="${shown.id}"`);
+    expect(inner).toContain("Shown");
+    expect(inner).not.toContain("Hidden");
+  });
+
+  it("draws the background image and leaves it out in checkerboard mode", () => {
+    const c = comp([], { bgDataUrl: "data:image/png;base64,QQ==" });
+    expect(buildCompositionSvg(c, { forExport: true })).toContain('href="data:image/png;base64,QQ=="');
+    expect(buildCompositionSvg(c, { forExport: true, checkerboard: true })).not.toContain("<image");
+  });
+});
+
+describe("adaptLayersForAspect", () => {
+  it("scales y by the height ratio and leaves x alone", () => {
+    const layer = createTextLayer({ x: 300, y: 540 }, "1:1");
+    const [moved] = adaptLayersForAspect([layer], "1:1", "9:16");
+    expect(moved.y).toBe(Math.round(540 * (1920 / 1080)));
+    expect(moved.x).toBe(300);
+    expect(layer.y).toBe(540);
+  });
+
+  it("returns copies when the aspect is unchanged", () => {
+    const layer = createTextLayer({ y: 100 });
+    const [same] = adaptLayersForAspect([layer], "4:5", "4:5");
+    expect(same).toEqual(layer);
+    expect(same).not.toBe(layer);
+  });
+});
+
+describe("native SVG text nodes", () => {
+  const layer: NativeSvgLayer = {
+    id: "n1",
+    name: "Headline",
+    kind: "native-svg-node",
+    rawNodeSvg:
+      '<g id="headline"><text font-size="64" fill="#ff0000">Hello</text><text style="font-size: 20px; fill: #00ff00"><tspan>World</tspan></text></g>',
+    sourceViewBox: { x: 0, y: 0, width: 1080, height: 1080 },
+    width: 1080,
+    height: 1080,
+    x: 540,
+    y: 540,
+    scale: 1,
+    rotation: 0,
+    opacity: 1,
+    visible: true,
+  };
+
+  it("reads text, size and fill", () => {
+    expect(extractNativeSvgTextNodes(layer.rawNodeSvg)).toEqual([
+      { index: 0, text: "Hello", fontSize: 64, fill: "#FF0000" },
+      { index: 1, text: "World", fontSize: 20, fill: "#00FF00" },
+    ]);
+  });
+
+  it("updates a node and returns a new layer", () => {
+    const next = updateNativeSvgTextNode(layer, 1, { text: "Earth", fontSize: 30, fill: "#0000FF" });
+    expect(next).not.toBe(layer);
+    expect(extractNativeSvgTextNodes(next.rawNodeSvg)[1]).toEqual({
+      index: 1,
+      text: "Earth",
+      fontSize: 30,
+      fill: "#0000FF",
+    });
+    expect(layer.rawNodeSvg).toContain("World");
+  });
+
+  it("returns the same layer for a missing node", () => {
+    expect(updateNativeSvgTextNode(layer, 9, { text: "x" })).toBe(layer);
+  });
+});

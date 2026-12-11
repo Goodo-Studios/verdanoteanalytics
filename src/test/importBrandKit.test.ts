@@ -49,6 +49,18 @@ describe("import-brand-kit helpers", () => {
     ]);
   });
 
+  it("matches a kit name to the file family that extends it (Mikado -> MikadoLP)", () => {
+    expect(imp.aliasFamily("Mikado", ["MikadoLP", "Inter"])).toBe("MikadoLP");
+    expect(imp.aliasFamily("Inter", ["MikadoLP", "Inter"])).toBe("Inter");
+    expect(imp.aliasFamily("Poppins", ["MikadoLP", "Inter"])).toBe("Poppins");
+    const kit = { typography: { scale: { h1: { font: "Mikado", weight: "700" }, h2: { font: "Mikado", weight: "600" } } } };
+    const fonts = [
+      { family: "MikadoLP", weight: "600", style: "normal", storage_path: "a/fonts/m6.otf" },
+      { family: "MikadoLP", weight: "800", style: "normal", storage_path: "a/fonts/m8.otf" },
+    ];
+    expect(imp.missingFonts(kit, fonts)).toEqual([{ family: "MikadoLP", weight: "700", note: "No MikadoLP 700 file saved; not substituted." }]);
+  });
+
   it("keeps named colors once and skips the frequency palette", () => {
     expect(imp.kitColors(bearabyLike)).toEqual([
       { name: "Primary text", hex: "#003057" },

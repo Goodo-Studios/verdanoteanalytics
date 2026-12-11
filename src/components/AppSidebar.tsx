@@ -23,6 +23,7 @@ import {
   Clock,
   CheckCircle2,
   Download,
+  ImagePlus,
 } from "lucide-react";
 import { STAFF_NAV, type StaffNavId } from "@/lib/sections";
 import { GoodoOsMark } from "@/components/GoodoOsMark";
@@ -56,12 +57,13 @@ const STAFF_ICONS: Record<StaffNavId, typeof LayoutGrid> = {
   knowledge: BookOpen,
   growth: TrendingUp,
   tools: Wrench,
+  "ad-studio": ImagePlus,
   time: Clock,
   admin: ShieldCheck,
 };
 
 /**
- * Staff menu: eleven items. Everything except Home and Clients is a page with tabs (see
+ * Staff menu: twelve items. Everything except Home and Clients is a page with tabs (see
  * src/lib/sections.ts). Admin shows for builders and employees; the tabs inside it that are
  * builder only stay hidden from employees. Growth Dashboard is a builder only item.
  */

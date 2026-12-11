@@ -1,0 +1,517 @@
+/**
+ * Ad Studio (project verdanote-ad-studio, US-005 and US-006). Staff only.
+ *
+ * Pick a client, add reference images and a brief, generate a static ad, split it into editable
+ * layers, edit and export 1:1, 4:5 or 9:16 PNGs. Generation runs on the server through
+ * ad-studio-generate (the Gemini key never reaches the browser). Picking a client loads its brand
+ * kit: its fonts are registered from private storage, listed first in the font menu and used for
+ * new and recognized text; its colors become swatches and go into the brief.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { loadedFacesFor } from "@/lib/brand-fonts";
+import type { BrandKitSummary } from "@/lib/brandKits";
+import { AdCanvas } from "./AdCanvas";
+import { fontMenu, withBrandBrief, type BrandContext } from "./brandBrief";
+import { decomposeUpload, generateAd, type AdBuildResult } from "./engine/decompose";
+import { exportPng, fontFileToDataUrl } from "./engine/export";
+import { canRedo, canUndo, createHistory, pushHistory, redo, undo, type History } from "./engine/history";
+import { adaptLayersForAspect } from "./engine/render";
+import { createTextLayer } from "./engine/text";
+import { ASPECTS, DEFAULT_FONT_STACK, type Aspect, type Composition, type Layer, type ReferenceImage, type TextLayer } from "./engine/types";
+import { makeGeminiCall } from "./geminiClient";
+import { sanitizeSvgFragment } from "./sanitizeSvg";
+import { useBrandKit, useBrandKitAccounts } from "./useBrandKit";
+
+const EMPTY: Composition = { aspect: "1:1", bgDataUrl: null, bgFallbackColor: "#F3EFE6", layers: [], nativeSvgDefs: "" };
+const ASPECT_LIST: Aspect[] = ["1:1", "4:5", "9:16"];
+const FONT_MIME: Record<string, string> = { otf: "font/otf", ttf: "font/ttf", woff: "font/woff", woff2: "font/woff2" };
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error ?? new Error("Could not read the file"));
+    r.readAsDataURL(file);
+  });
+}
+
+function cleanResult(r: AdBuildResult): AdBuildResult {
+  return {
+    ...r,
+    nativeSvgDefs: sanitizeSvgFragment(r.nativeSvgDefs),
+    layers: r.layers.map((l) => (l.kind === "native-svg-node" ? { ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) } : l)),
+  };
+}
+
+export interface ExportedAd {
+  blob: Blob;
+  aspect: Aspect;
+  width: number;
+  height: number;
+  fileName: string;
+}
+
+export default function AdStudioPage({ onExported }: { onExported?: (ad: ExportedAd, brand: BrandContext | null) => void }) {
+  const { accounts, error: accountsError } = useBrandKitAccounts();
+  const [account, setAccount] = useState<BrandKitSummary | null>(null);
+  const { brand, loading: brandLoading, error: brandError, failedFonts } = useBrandKit(account);
+
+  const [composition, setComposition] = useState<Composition>(EMPTY);
+  const [history, setHistory] = useState<History>(() => createHistory(EMPTY));
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [refs, setRefs] = useState<ReferenceImage[]>([]);
+  const [brief, setBrief] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const refInput = useRef<HTMLInputElement>(null);
+  const uploadInput = useRef<HTMLInputElement>(null);
+
+  const call = useMemo(() => makeGeminiCall(account?.account_id ?? null), [account]);
+  const selected = composition.layers.find((l) => l.id === selectedId) ?? null;
+  const fonts = useMemo(() => fontMenu(brand), [brand]);
+  const primaryColor = brand?.kit.colors[0]?.hex;
+
+  const commit = useCallback((next: Composition) => {
+    setComposition(next);
+    setHistory((h) => pushHistory(h, next));
+  }, []);
+
+  const patchLayer = useCallback((id: string, patch: Partial<Layer>, record = true) => {
+    setComposition((c) => {
+      const next = { ...c, layers: c.layers.map((l) => (l.id === id ? ({ ...l, ...patch } as Layer) : l)) };
+      if (record) setHistory((h) => pushHistory(h, next));
+      return next;
+    });
+  }, []);
+
+  const recordCurrent = useCallback(() => setComposition((c) => (setHistory((h) => pushHistory(h, c)), c)), []);
+
+  const textDefaults = useMemo(
+    () => (brand ? { headlineFamily: brand.headlineFamily, fontFamily: brand.bodyFamily, textColor: primaryColor } : undefined),
+    [brand, primaryColor],
+  );
+
+  const applyResult = (r: AdBuildResult) => {
+    const clean = cleanResult(r);
+    commit({ ...composition, bgDataUrl: clean.bgDataUrl, layers: clean.layers, nativeSvgDefs: clean.nativeSvgDefs });
+    setSelectedId(clean.selectedId);
+    setStatus(clean.summary);
+  };
+
+  const run = async (label: string, work: () => Promise<void>) => {
+    setBusy(true);
+    setStatus(label);
+    try {
+      await work();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setStatus(`Failed: ${msg}`);
+      toast.error(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onGenerate = () =>
+    run("Generating…", async () => {
+      const result = await generateAd({
+        call,
+        aspect: composition.aspect,
+        brief: withBrandBrief(brief || "A clean, scroll-stopping product static.", brand),
+        refs,
+        textDefaults,
+        onStatus: setStatus,
+      });
+      applyResult(result);
+    });
+
+  const onUploadFlat = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const dataUrl = await readAsDataUrl(file);
+    await run("Splitting into layers…", async () => {
+      applyResult(await decomposeUpload({ call, aspect: composition.aspect, dataUrl, mimeType: file.type, textDefaults, onStatus: setStatus }));
+    });
+  };
+
+  const onAddRefs = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith("image/"));
+    e.target.value = "";
+    const added = await Promise.all(
+      files.map(async (f) => ({ id: crypto.randomUUID(), name: f.name, mimeType: f.type, dataUrl: await readAsDataUrl(f) })),
+    );
+    setRefs((r) => [...r, ...added].slice(0, 6));
+  };
+
+  const addText = () => {
+    const layer = createTextLayer(
+      {
+        name: "Headline",
+        text: "Your headline here",
+        fontFamily: brand?.headlineFamily || DEFAULT_FONT_STACK,
+        ...(primaryColor ? { textColor: primaryColor } : {}),
+      },
+      composition.aspect,
+    );
+    commit({ ...composition, layers: [...composition.layers, layer] });
+    setSelectedId(layer.id);
+  };
+
+  const deleteLayer = useCallback(
+    (id: string) => {
+      setComposition((c) => {
+        const next = { ...c, layers: c.layers.filter((l) => l.id !== id) };
+        setHistory((h) => pushHistory(h, next));
+        return next;
+      });
+      setSelectedId((s) => (s === id ? null : s));
+    },
+    [],
+  );
+
+  const moveLayer = (id: string, dir: 1 | -1) => {
+    const i = composition.layers.findIndex((l) => l.id === id);
+    const j = i + dir;
+    if (i < 0 || j < 0 || j >= composition.layers.length) return;
+    const layers = [...composition.layers];
+    [layers[i], layers[j]] = [layers[j], layers[i]];
+    commit({ ...composition, layers });
+  };
+
+  const setAspect = (aspect: Aspect) => {
+    if (aspect === composition.aspect) return;
+    commit({ ...composition, aspect, layers: adaptLayersForAspect(composition.layers, composition.aspect, aspect) });
+  };
+
+  const onUndo = useCallback(() => {
+    setHistory((h) => {
+      const r = undo(h);
+      if (r.snapshot) setComposition(r.snapshot);
+      return r.history;
+    });
+  }, []);
+  const onRedo = useCallback(() => {
+    setHistory((h) => {
+      const r = redo(h);
+      if (r.snapshot) setComposition(r.snapshot);
+      return r.history;
+    });
+  }, []);
+
+  // Keyboard: delete, nudge, undo/redo. Ignored while typing in a field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) onRedo();
+        else onUndo();
+        return;
+      }
+      if (!selectedId) return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        deleteLayer(selectedId);
+        return;
+      }
+      const step = e.shiftKey ? 10 : 1;
+      const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+      if (d) {
+        e.preventDefault();
+        const l = composition.layers.find((x) => x.id === selectedId);
+        if (l) patchLayer(selectedId, { x: l.x + d[0], y: l.y + d[1] });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedId, composition.layers, deleteLayer, onUndo, onRedo, patchLayer]);
+
+  const onExport = () =>
+    run("Exporting…", async () => {
+      const used = new Set(composition.layers.flatMap((l) => (l.kind === "text" ? [l.fontFamily] : [])));
+      const faces = await loadedFacesFor(used);
+      const embeddedFonts = faces.map((f) => {
+        const ext = (f.storagePath.split(".").pop() ?? "").toLowerCase();
+        return { family: f.family, weight: f.weight, style: f.style, dataUrl: fontFileToDataUrl(f.data, FONT_MIME[ext] ?? "font/otf") };
+      });
+      const blob = await exportPng(composition, { embeddedFonts });
+      const dim = ASPECTS[composition.aspect];
+      const fileName = `${(account?.name ?? "ad").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${composition.aspect.replace(":", "x")}.png`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      a.dataset.testid = "ad-export-link";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      setStatus(`Exported ${fileName}`);
+      onExported?.({ blob, aspect: composition.aspect, width: dim.width, height: dim.height, fileName }, brand);
+    });
+
+  const text = selected?.kind === "text" ? (selected as TextLayer) : null;
+
+  return (
+    <div className="mx-auto max-w-[1400px] space-y-4 p-4 md:p-6" data-testid="ad-studio">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">Ad Studio</h1>
+          <p className="text-sm text-muted-foreground">Generate a static, split it into layers, edit it in the client's brand and export.</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm">
+          <span className="text-muted-foreground">Client</span>
+          <select
+            data-testid="ad-studio-client"
+            aria-label="Client"
+            className="h-9 rounded-full border bg-background px-3"
+            value={account?.account_id ?? ""}
+            onChange={(e) => setAccount(accounts.find((a) => a.account_id === e.target.value) ?? null)}
+          >
+            <option value="">No client</option>
+            {accounts.map((a) => (
+              <option key={a.account_id} value={a.account_id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {accountsError && <p className="text-sm text-destructive">Could not load the clients: {accountsError}</p>}
+
+      {account && (
+        <div className="rounded-md border p-3 text-sm" data-testid="ad-studio-brand" data-state={brandLoading ? "loading" : brand ? "loaded" : "none"}>
+          {brandLoading && <span>Loading {account.name}'s brand kit…</span>}
+          {brandError && <span className="text-destructive">{brandError}</span>}
+          {brand && (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <span className="font-medium">{brand.clientName} brand kit</span>
+              <span className="flex items-center gap-1">
+                {brand.kit.colors.map((c) => (
+                  <span key={c.hex} title={`${c.name} ${c.hex}`} className="inline-block h-5 w-5 rounded-full border" style={{ background: c.hex }} />
+                ))}
+              </span>
+              <span className="text-muted-foreground">Fonts: {brand.families.join(", ") || "none"}</span>
+              {brand.kit.missing_fonts.length > 0 && (
+                <span className="text-amber-700" data-testid="ad-studio-missing-fonts">
+                  Missing: {brand.kit.missing_fonts.map((m) => `${m.family} ${m.weight}`).join(", ")}
+                </span>
+              )}
+              {failedFonts.length > 0 && (
+                <span className="text-destructive">Could not load: {failedFonts.map((f) => `${f.font.family} ${f.font.weight}`).join(", ")}</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)_300px]">
+        {/* Left: inputs */}
+        <div className="space-y-4">
+          <section className="space-y-2 rounded-md border p-3">
+            <h2 className="text-sm font-semibold">Reference images</h2>
+            <input ref={refInput} type="file" accept="image/*" multiple className="hidden" onChange={onAddRefs} data-testid="ad-studio-ref-input" />
+            <div className="flex flex-wrap gap-2">
+              {refs.map((r) => (
+                <div key={r.id} className="relative">
+                  <img src={r.dataUrl} alt={r.name} className="h-16 w-16 rounded object-cover" />
+                  <button
+                    type="button"
+                    aria-label={`Remove ${r.name}`}
+                    className="absolute -right-1 -top-1 h-5 w-5 rounded-full bg-background text-xs shadow"
+                    onClick={() => setRefs((x) => x.filter((y) => y.id !== r.id))}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+            <Button variant="outline" size="sm" onClick={() => refInput.current?.click()} disabled={refs.length >= 6}>
+              Add images
+            </Button>
+          </section>
+          <section className="space-y-2 rounded-md border p-3">
+            <h2 className="text-sm font-semibold">Brief</h2>
+            <textarea
+              data-testid="ad-studio-brief"
+              className="min-h-[120px] w-full rounded-md border bg-background p-2 text-sm"
+              placeholder="What should the ad say and show?"
+              value={brief}
+              onChange={(e) => setBrief(e.target.value)}
+            />
+            {brand && <p className="text-xs text-muted-foreground">The brand colors and fonts are added to the brief.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={onGenerate} disabled={busy} data-testid="ad-studio-generate">
+                Generate
+              </Button>
+              <input ref={uploadInput} type="file" accept="image/*" className="hidden" onChange={onUploadFlat} />
+              <Button variant="outline" onClick={() => uploadInput.current?.click()} disabled={busy}>
+                Split an ad
+              </Button>
+            </div>
+          </section>
+          {status && (
+            <p className="text-sm text-muted-foreground" data-testid="ad-studio-status" aria-live="polite">
+              {status}
+            </p>
+          )}
+        </div>
+
+        {/* Middle: canvas */}
+        <div className="flex flex-col items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {ASPECT_LIST.map((a) => (
+              <Button key={a} size="sm" variant={composition.aspect === a ? "default" : "outline"} onClick={() => setAspect(a)} data-testid={`ad-aspect-${a.replace(":", "x")}`}>
+                {a}
+              </Button>
+            ))}
+            <Button size="sm" variant="outline" onClick={addText} data-testid="ad-studio-add-text">
+              Add text
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onUndo} disabled={!canUndo(history)}>
+              Undo
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onRedo} disabled={!canRedo(history)}>
+              Redo
+            </Button>
+            <Button size="sm" onClick={onExport} disabled={busy} data-testid="ad-studio-export">
+              Export PNG
+            </Button>
+          </div>
+          <AdCanvas
+            composition={composition}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onChange={(id, patch) => patchLayer(id, patch, false)}
+            onCommit={recordCurrent}
+          />
+        </div>
+
+        {/* Right: layers and inspector */}
+        <div className="space-y-4">
+          <section className="rounded-md border p-3">
+            <h2 className="mb-2 text-sm font-semibold">Layers</h2>
+            {composition.layers.length === 0 && <p className="text-sm text-muted-foreground">No layers yet.</p>}
+            <ul className="space-y-1" data-testid="ad-studio-layers">
+              {[...composition.layers].reverse().map((l) => (
+                <li
+                  key={l.id}
+                  className={`flex items-center gap-1 rounded px-2 py-1 text-sm ${l.id === selectedId ? "bg-accent" : ""}`}
+                >
+                  <button type="button" className="flex-1 truncate text-left" onClick={() => setSelectedId(l.id)}>
+                    {l.name}
+                    <span className="ml-1 text-xs text-muted-foreground">{l.kind === "text" ? "text" : l.kind === "rgba" ? "image" : "vector"}</span>
+                  </button>
+                  <button type="button" aria-label={`${l.visible ? "Hide" : "Show"} ${l.name}`} className="px-1 text-xs" onClick={() => patchLayer(l.id, { visible: !l.visible })}>
+                    {l.visible ? "Hide" : "Show"}
+                  </button>
+                  <button type="button" aria-label={`Move ${l.name} up`} className="px-1" onClick={() => moveLayer(l.id, 1)}>
+                    ↑
+                  </button>
+                  <button type="button" aria-label={`Move ${l.name} down`} className="px-1" onClick={() => moveLayer(l.id, -1)}>
+                    ↓
+                  </button>
+                  <button type="button" aria-label={`Delete ${l.name}`} className="px-1 text-destructive" onClick={() => deleteLayer(l.id)}>
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          {text && (
+            <section className="space-y-3 rounded-md border p-3 text-sm" data-testid="ad-studio-inspector">
+              <h2 className="font-semibold">Text</h2>
+              <textarea
+                aria-label="Text"
+                className="min-h-[80px] w-full rounded-md border bg-background p-2"
+                value={text.text}
+                onChange={(e) => patchLayer(text.id, { text: e.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">Put words in [brackets] to give them a highlight box. New line for a new line.</p>
+              <label className="block">
+                <span className="text-muted-foreground">Font</span>
+                <select
+                  aria-label="Font"
+                  data-testid="ad-studio-font"
+                  className="mt-1 h-9 w-full rounded-full border bg-background px-3"
+                  value={text.fontFamily}
+                  onChange={(e) => patchLayer(text.id, { fontFamily: e.target.value })}
+                >
+                  {!fonts.some((f) => f.value === text.fontFamily) && <option value={text.fontFamily}>{text.fontFamily}</option>}
+                  {fonts.map((f) => (
+                    <option key={f.value} value={f.value}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label>
+                  <span className="text-muted-foreground">Size</span>
+                  <input aria-label="Size" type="number" min={8} max={400} className="mt-1 h-9 w-full rounded-md border bg-background px-2" value={text.fontSize} onChange={(e) => patchLayer(text.id, { fontSize: Number(e.target.value) || text.fontSize })} />
+                </label>
+                <label>
+                  <span className="text-muted-foreground">Weight</span>
+                  <select aria-label="Weight" className="mt-1 h-9 w-full rounded-full border bg-background px-2" value={text.fontWeight} onChange={(e) => patchLayer(text.id, { fontWeight: Number(e.target.value) })}>
+                    {[300, 400, 500, 600, 700, 800, 900].map((w) => (
+                      <option key={w} value={w}>
+                        {w}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="flex gap-1">
+                {(["left", "center", "right"] as const).map((a) => (
+                  <Button key={a} size="sm" variant={text.align === a ? "default" : "outline"} onClick={() => patchLayer(text.id, { align: a })}>
+                    {a}
+                  </Button>
+                ))}
+              </div>
+              <ColorControl label="Text color" value={text.textColor} brand={brand} onChange={(v) => patchLayer(text.id, { textColor: v })} />
+              <ColorControl label="Highlight color" value={text.highlightColor} brand={brand} onChange={(v) => patchLayer(text.id, { highlightColor: v })} />
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={text.hasFill} onChange={(e) => patchLayer(text.id, { hasFill: e.target.checked })} />
+                Button fill
+              </label>
+              {text.hasFill && <ColorControl label="Fill color" value={text.fillColor} brand={brand} onChange={(v) => patchLayer(text.id, { fillColor: v })} />}
+            </section>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ColorControl({ label, value, brand, onChange }: { label: string; value: string; brand: BrandContext | null; onChange: (v: string) => void }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between">
+        <span className="text-muted-foreground">{label}</span>
+        <input aria-label={label} type="color" value={/^#[0-9a-f]{6}$/i.test(value) ? value : "#000000"} onChange={(e) => onChange(e.target.value)} />
+      </div>
+      {brand && brand.kit.colors.length > 0 && (
+        <div className="flex flex-wrap gap-1" data-testid="brand-swatches">
+          {brand.kit.colors.map((c) => (
+            <button
+              key={c.hex}
+              type="button"
+              data-testid="brand-swatch"
+              data-hex={c.hex}
+              title={`${c.name} ${c.hex}`}
+              aria-label={`${label}: ${c.name}`}
+              className={`h-6 w-6 rounded-full border ${value.toLowerCase() === c.hex.toLowerCase() ? "ring-2 ring-sky-500" : ""}`}
+              style={{ background: c.hex }}
+              onClick={() => onChange(c.hex)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

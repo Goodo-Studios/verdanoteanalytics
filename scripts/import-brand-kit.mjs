@@ -24,6 +24,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const PROD_REF = "gwyxaqoaldnaavkjqquv";
 const FONT_EXT = { ".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2" };
@@ -105,10 +106,26 @@ function covers(fileWeight, w) {
   return fileWeight === w;
 }
 
+/**
+ * The file family a kit name refers to: the same name, or a file family that extends it
+ * ("Mikado" in the scale, "MikadoLP" on the store CDN). Unchanged when nothing matches.
+ */
+export function aliasFamily(name, fileFamilies) {
+  if (!name) return name;
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const n = norm(name);
+  const exact = fileFamilies.find((f) => norm(f) === n);
+  if (exact) return exact;
+  const ext = fileFamilies.filter((f) => norm(f).startsWith(n) || n.startsWith(norm(f)));
+  return ext.length === 1 ? ext[0] : name;
+}
+
 /** Weights in use that no file covers. */
 export function missingFonts(kit, fonts) {
   const out = [];
-  for (const [family, weights] of usedWeights(kit)) {
+  const fileFamilies = [...new Set(fonts.map((f) => f.family))];
+  for (const [kitFamily, weights] of usedWeights(kit)) {
+    const family = aliasFamily(kitFamily, fileFamilies);
     const files = fonts.filter((f) => f.family === family);
     for (const w of [...weights].sort()) {
       if (!files.some((f) => covers(f.weight, w))) {
@@ -277,6 +294,11 @@ export async function main(argv = process.argv.slice(2)) {
       problems.push(`Could not download ${fam} ${s.weight} from ${s.src}: ${e.message}`);
     }
   }
+  // Roles by file family, so a display font named "Mikado" in the kit marks the MikadoLP files.
+  const fileFamilies = [...new Set(fonts.map((f) => f.family))];
+  const displayFile = aliasFamily(display, fileFamilies);
+  const bodyFile = aliasFamily(body, fileFamilies);
+  for (const f of fonts) f.role = f.family === displayFile ? "display" : f.family === bodyFile ? "body" : "other";
   const missing = missingFonts(kit, fonts);
 
   let logoPath = null;
@@ -337,7 +359,8 @@ export async function main(argv = process.argv.slice(2)) {
   return { account: acct, fonts, missing, logoPath, problems };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// pathToFileURL encodes spaces and other characters the same way import.meta.url does.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e) => {
     console.error(e.message);
     process.exit(1);
