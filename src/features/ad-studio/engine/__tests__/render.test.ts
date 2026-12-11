@@ -59,6 +59,17 @@ describe("buildCompositionSvg", () => {
     expect(edited[1].fontFamily.startsWith('"Bearaby Gilroy"')).toBe(true);
   });
 
+  it("gives headline-size vector text the display font and smaller text the body font", () => {
+    const layer = {
+      id: "n2", name: "Layer Hero Typography", kind: "native-svg-node" as const, x: 540, y: 675, scale: 1, rotation: 0, opacity: 1, visible: true,
+      rawNodeSvg: '<g><text font-size="88">Sleep deeper</text><text style="font-size:28px">Free shipping</text></g>',
+      sourceViewBox: { x: 0, y: 0, width: 1080, height: 1350 }, width: 1080, height: 1350,
+    };
+    const nodes = extractNativeSvgTextNodes(pinNativeTextFonts(layer, { headline: "Bearaby Goudy", body: "Bearaby Gilroy" }).rawNodeSvg);
+    expect(nodes[0].fontFamily.startsWith('"Bearaby Goudy"')).toBe(true);
+    expect(nodes[1].fontFamily.startsWith('"Bearaby Gilroy"')).toBe(true);
+  });
+
   it("also sets the font in an inline style, so page CSS cannot override it", () => {
     const layer = createTextLayer({ text: "Hello", fontFamily: "Brand Sans", fontWeight: 700, fontSize: 64 });
     const doc = parseSvg(buildCompositionSvg(comp([layer]), { forExport: true }));

@@ -281,18 +281,36 @@ export function updateNativeSvgTextNode(
   return { ...layer, rawNodeSvg };
 }
 
+/** Brand fonts for vector text: headline-size text (in canvas pixels) gets `headline`, the rest `body`. */
+export interface NativeFontChoice {
+  headline: string;
+  body: string;
+  /** Font size at or above which a node counts as headline text. Default 56 (on a 1080 wide canvas). */
+  headlineMinSize?: number;
+}
+
 /**
- * Pin the font of every <text> in a native layer. With a family, every node gets it (the brand
- * font); without one, each node keeps its own family, written so page CSS cannot replace it.
+ * Pin the font of every <text> in a native layer. With a choice, each node gets the brand font by
+ * its size (a single family applies to every node); without one, each node keeps its own family.
+ * Either way the font is written so page CSS cannot replace it. Sizes are the node's own
+ * font-size, which the layer's viewBox scales the same way for every node.
  */
-export function pinNativeTextFonts(layer: NativeSvgLayer, family?: string | null): NativeSvgLayer {
+export function pinNativeTextFonts(layer: NativeSvgLayer, choice?: NativeFontChoice | string | null): NativeSvgLayer {
   const doc = parseFragment(layer.rawNodeSvg || "");
   if (!doc) return layer;
   const nodes = Array.from(doc.querySelectorAll("text"));
   if (nodes.length === 0) return layer;
+  const scale = layer.sourceViewBox?.width ? (layer.width || layer.sourceViewBox.width) / layer.sourceViewBox.width : 1;
   for (const el of nodes) {
-    const own = (el.getAttribute("style") || "").match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim() || el.getAttribute("font-family") || "";
-    const chosen = family || own;
+    const style = el.getAttribute("style") || "";
+    const own = style.match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim() || el.getAttribute("font-family") || "";
+    let chosen = own;
+    if (typeof choice === "string" && choice) chosen = choice;
+    else if (choice && typeof choice === "object") {
+      const raw = parseFloat(style.match(/font-size\s*:\s*([\d.]+)/i)?.[1] || el.getAttribute("font-size") || "32");
+      const size = (Number.isFinite(raw) ? raw : 32) * scale;
+      chosen = size >= (choice.headlineMinSize ?? 56) ? choice.headline : choice.body;
+    }
     if (chosen) setTextFont(el, chosen);
   }
   const serializer = new XMLSerializer();
