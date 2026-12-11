@@ -77,10 +77,19 @@ export interface ExportedAd {
   fileName: string;
 }
 
-export default function AdStudioPage({ onExported }: { onExported?: (ad: ExportedAd, brand: BrandContext | null) => void }) {
+export default function AdStudioPage({
+  onExported,
+  onClientChange,
+}: {
+  onExported?: (ad: ExportedAd, brand: BrandContext | null) => void | Promise<void>;
+  onClientChange?: (client: { accountId: string; name: string } | null) => void;
+}) {
   const { accounts, error: accountsError } = useBrandKitAccounts();
   const [account, setAccount] = useState<BrandKitSummary | null>(null);
   const { brand, loading: brandLoading, error: brandError, failedFonts } = useBrandKit(account);
+  useEffect(() => {
+    onClientChange?.(account ? { accountId: account.account_id, name: account.name } : null);
+  }, [account, onClientChange]);
 
   const [composition, setComposition] = useState<Composition>(EMPTY);
   const [history, setHistory] = useState<History>(() => createHistory(EMPTY));
@@ -320,8 +329,8 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
-      setStatus(`Exported ${fileName}`);
-      onExported?.({ blob, aspect: composition.aspect, width: dim.width, height: dim.height, fileName }, brand);
+      await onExported?.({ blob, aspect: composition.aspect, width: dim.width, height: dim.height, fileName }, brand);
+      setStatus(brand ? `Exported ${fileName} and saved it to ${brand.clientName}'s history` : `Exported ${fileName}`);
     });
 
   const text = selected?.kind === "text" ? (selected as TextLayer) : null;

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { SyncStatusBanner } from "@/components/SyncStatusBanner";
 import { MediaRefreshBanner } from "@/components/MediaRefreshBanner";
-import { Loader2, User, Settings as SettingsIcon, Shield, FileOutput, Tags, Building2, Activity, LayoutGrid } from "lucide-react";
+import { Loader2, User, Settings as SettingsIcon, Shield, FileOutput, Tags, Building2, Activity, LayoutGrid, Palette } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { hubPath } from "@/lib/clientHub";
 import { useRolePrefix } from "@/hooks/useRolePath";
@@ -40,8 +40,9 @@ import { useSettingsPageState } from "@/hooks/useSettingsPageState";
 import { useIsSyncing } from "@/hooks/useIsSyncing";
 import { useAuth } from "@/contexts/AuthContext";
 import { useClientPreview } from "@/hooks/useClientPreviewMode";
+import { BrandKitSettings } from "@/features/ad-studio/BrandKitSettings";
 
-type Tab = "profile" | "account" | "naming" | "taxonomy" | "export" | "admin" | "health";
+type Tab = "profile" | "account" | "brand" | "naming" | "taxonomy" | "export" | "admin" | "health";
 
 const SettingsPage = () => {
   const userState = useUserSettingsPageState();
@@ -66,6 +67,8 @@ const SettingsPage = () => {
 
   if (effectiveIsBuilder || effectiveIsEmployee) {
     tabs.push({ key: "account", label: "Account", icon: <SettingsIcon className="h-3.5 w-3.5" /> });
+    // Ad Studio brand kit (US-007): staff only; effectiveIsEmployee is false in client preview.
+    tabs.push({ key: "brand", label: "Brand", icon: <Palette className="h-3.5 w-3.5" /> });
   }
   if (effectiveIsBuilder) {
     tabs.push({ key: "naming", label: "Naming", icon: <Tags className="h-3.5 w-3.5" /> });
@@ -151,6 +154,32 @@ const SettingsPage = () => {
             onChangePassword={userState.handleChangePassword}
           />
           {effectiveIsBuilder && <AgencyHomeToggle />}
+        </div>
+      )}
+
+      {/* Brand Tab: the client's Ad Studio brand kit (staff only, never in client preview) */}
+      {safeActiveTab === "brand" && (effectiveIsBuilder || effectiveIsEmployee) && !effectiveIsClient && (
+        <div className="space-y-6" data-testid="settings-brand-tab">
+          <div className="glass-panel flex flex-wrap items-center gap-3 p-4">
+            <label htmlFor="brand-account" className="font-body text-[13px] text-slate">Client ad account</label>
+            <select
+              id="brand-account"
+              data-testid="brand-account-select"
+              className="h-9 rounded-full border bg-background px-3 text-[13px]"
+              value={accountState.account?.id ?? ""}
+              onChange={(e) => accountState.setSelectedAccountId(e.target.value || null)}
+            >
+              <option value="">Pick an account</option>
+              {accountState.accounts.map((acc: { id: string; name: string }) => (
+                <option key={acc.id} value={acc.id}>{acc.name}</option>
+              ))}
+            </select>
+          </div>
+          {accountState.account ? (
+            <BrandKitSettings key={accountState.account.id} accountId={accountState.account.id} accountName={accountState.account.name} />
+          ) : (
+            <p className="font-body text-[13px] text-slate">Pick a client's ad account to see and edit its brand kit.</p>
+          )}
         </div>
       )}
 
