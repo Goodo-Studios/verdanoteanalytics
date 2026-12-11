@@ -348,3 +348,50 @@ export function pinNativeTextFonts(
     .join("");
   return { ...layer, rawNodeSvg };
 }
+
+/**
+ * Copy text that a layer draws through <use href="#id"> (with the text kept in <defs>) into the
+ * layer itself, so the brand font, size measuring and the text inspector reach it. Only uses whose
+ * target is or contains a <text> are inlined; other uses (shapes, gradients) stay as they are.
+ */
+export function inlineTextUses(layer: NativeSvgLayer, defsMarkup: string | null | undefined): NativeSvgLayer {
+  if (!defsMarkup || !/<use\b/i.test(layer.rawNodeSvg || "")) return layer;
+  const defs = parseFragment(defsMarkup);
+  const doc = parseFragment(layer.rawNodeSvg || "");
+  if (!defs || !doc) return layer;
+  const byId = new Map<string, Element>();
+  for (const el of Array.from(defs.documentElement.querySelectorAll("[id]"))) byId.set(el.getAttribute("id") as string, el);
+  let changed = false;
+  for (const use of Array.from(doc.querySelectorAll("use"))) {
+    const ref = (use.getAttribute("href") || use.getAttributeNS("http://www.w3.org/1999/xlink", "href") || use.getAttribute("xlink:href") || "").trim();
+    if (!ref.startsWith("#")) continue;
+    const target = byId.get(ref.slice(1));
+    if (!target || !(target.tagName.toLowerCase() === "text" || target.querySelector("text"))) continue;
+    const g = doc.createElementNS("http://www.w3.org/2000/svg", "g");
+    const x = parseFloat(use.getAttribute("x") || "0") || 0;
+    const y = parseFloat(use.getAttribute("y") || "0") || 0;
+    const transform = [use.getAttribute("transform") || "", x || y ? `translate(${x} ${y})` : ""].filter(Boolean).join(" ");
+    if (transform) g.setAttribute("transform", transform);
+    for (const attr of ["class", "style", "fill", "opacity", "font-family", "font-size", "font-weight"]) {
+      const v = use.getAttribute(attr);
+      if (v !== null) g.setAttribute(attr, v);
+    }
+    const source = target.tagName.toLowerCase() === "symbol" ? Array.from(target.childNodes) : [target];
+    for (const node of source) {
+      const copy = doc.importNode(node, true) as Element;
+      if (copy.nodeType === 1) {
+        copy.removeAttribute("id");
+        copy.querySelectorAll?.("[id]").forEach((el) => el.removeAttribute("id"));
+      }
+      g.appendChild(copy);
+    }
+    use.replaceWith(g);
+    changed = true;
+  }
+  if (!changed) return layer;
+  const serializer = new XMLSerializer();
+  const rawNodeSvg = Array.from(doc.documentElement.childNodes)
+    .map((n) => serializer.serializeToString(n))
+    .join("");
+  return { ...layer, rawNodeSvg };
+}

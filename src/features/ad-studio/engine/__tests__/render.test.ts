@@ -4,6 +4,7 @@ import {
   buildCompositionSvg,
   classFontSizes,
   extractNativeSvgTextNodes,
+  inlineTextUses,
   pinNativeTextFonts,
   updateNativeSvgTextNode,
 } from "../render";
@@ -69,6 +70,27 @@ describe("buildCompositionSvg", () => {
     const nodes = extractNativeSvgTextNodes(pinNativeTextFonts(layer, { headline: "Bearaby Goudy", body: "Bearaby Gilroy" }).rawNodeSvg);
     expect(nodes[0].fontFamily.startsWith('"Bearaby Goudy"')).toBe(true);
     expect(nodes[1].fontFamily.startsWith('"Bearaby Gilroy"')).toBe(true);
+  });
+
+  it("inlines text a layer draws through <use> from <defs>, so it can be styled and edited", () => {
+    const defs = '<text id="hl" font-size="80" font-family="Goudy Bookletter 1911">Sleep deeper tonight.</text><linearGradient id="g1"/>';
+    const layer = {
+      id: "n4", name: "Layer Hero Copy", kind: "native-svg-node" as const, x: 540, y: 675, scale: 1, rotation: 0, opacity: 1, visible: true,
+      rawNodeSvg: '<g><use href="#hl" x="540" y="254"/><rect fill="url(#g1)" width="10" height="10"/><text font-size="21">Hand-knit</text></g>',
+      sourceViewBox: { x: 0, y: 0, width: 1080, height: 1350 }, width: 1080, height: 1350,
+    };
+    const inlined = inlineTextUses(layer, defs);
+    expect(inlined.rawNodeSvg).not.toContain("<use");
+    expect(inlined.rawNodeSvg).toContain('translate(540 254)');
+    expect(inlined.rawNodeSvg).not.toContain('id="hl"');
+    const nodes = extractNativeSvgTextNodes(inlined.rawNodeSvg);
+    expect(nodes.map((n) => n.text)).toEqual(["Sleep deeper tonight.", "Hand-knit"]);
+    const pinned = extractNativeSvgTextNodes(pinNativeTextFonts(inlined, { headline: "Bearaby Goudy", body: "Bearaby Gilroy" }).rawNodeSvg);
+    expect(pinned[0].fontFamily.startsWith('"Bearaby Goudy"')).toBe(true);
+    expect(pinned[1].fontFamily.startsWith('"Bearaby Gilroy"')).toBe(true);
+    // A layer with no text uses is returned unchanged.
+    const plain = { ...layer, rawNodeSvg: '<g><use href="#g1"/></g>' };
+    expect(inlineTextUses(plain, defs)).toBe(plain);
   });
 
   it("reads headline size from the model's class rules", () => {

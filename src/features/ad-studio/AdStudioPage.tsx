@@ -17,7 +17,14 @@ import { fontMenu, withBrandBrief, type BrandContext } from "./brandBrief";
 import { decomposeUpload, generateAd, type AdBuildResult } from "./engine/decompose";
 import { exportPng, fontFileToDataUrl } from "./engine/export";
 import { canRedo, canUndo, createHistory, pushHistory, redo, undo, type History } from "./engine/history";
-import { adaptLayersForAspect, extractNativeSvgTextNodes, pinNativeTextFonts, updateNativeSvgTextNode, type NativeFontChoice } from "./engine/render";
+import {
+  adaptLayersForAspect,
+  extractNativeSvgTextNodes,
+  inlineTextUses,
+  pinNativeTextFonts,
+  updateNativeSvgTextNode,
+  type NativeFontChoice,
+} from "./engine/render";
 import { createTextLayer } from "./engine/text";
 import { ASPECTS, DEFAULT_FONT_STACK, type Aspect, type Composition, type Layer, type NativeSvgLayer, type ReferenceImage, type TextLayer } from "./engine/types";
 import { makeGeminiCall } from "./geminiClient";
@@ -52,7 +59,11 @@ function cleanResult(r: AdBuildResult, brand: BrandContext | null): AdBuildResul
     nativeSvgDefs: sanitizeSvgFragment(r.nativeSvgDefs),
     layers: r.layers.map((l) =>
       l.kind === "native-svg-node"
-        ? pinNativeTextFonts({ ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) }, nativeFontChoice(brand), r.nativeSvgDefs)
+        ? pinNativeTextFonts(
+            inlineTextUses({ ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) }, sanitizeSvgFragment(r.nativeSvgDefs)),
+            nativeFontChoice(brand),
+            r.nativeSvgDefs,
+          )
         : l,
     ),
   };

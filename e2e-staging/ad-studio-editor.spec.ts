@@ -90,9 +90,9 @@ test.describe("staff: Ad Studio with the Bearaby brand kit", () => {
 // A generated ad as Gemini returns it: one layered SVG with its own class styles. Served from a
 // stub, so this test makes no Gemini call.
 const CANNED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350" width="1080" height="1350">
-<defs><style>.hl{font-family:Georgia,serif;font-size:96px;fill:#003057}.sub{font-size:32px;fill:#003057}</style></defs>
+<defs><style>.hl{font-family:Georgia,serif;font-size:96px;fill:#003057}.sub{font-size:32px;fill:#003057}</style><text id="headline-text" font-size="20" font-family="'Goudy Bookletter 1911', Georgia, serif">Sleep deeper tonight</text></defs>
 <g id="layer-background" data-name="Background"><rect width="1080" height="1350" fill="#F8F5F2"/></g>
-<g id="layer-copy" data-name="Hero Typography"><g transform="translate(80 300) scale(4)"><text font-size="20">Sleep deeper tonight</text></g><text class="sub" x="80" y="380" font-size="21">Hand-knit organic cotton</text></g>
+<g id="layer-copy" data-name="Hero Typography"><g transform="translate(80 300) scale(4)"><use href="#headline-text"/></g><text class="sub" x="80" y="380" font-size="21">Hand-knit organic cotton</text></g>
 <g id="layer-cta" data-name="CTA"><rect x="80" y="1100" width="420" height="100" rx="50" fill="#003057"/><text x="290" y="1162" text-anchor="middle" font-size="36" fill="#ffffff">Shop the Napper</text></g>
 </svg>`;
 
@@ -122,7 +122,7 @@ test.describe("staff: a generated vector ad on the canvas", () => {
     expect(box.height).toBeGreaterThanOrEqual(500);
 
     // Headline-size text in the display font, smaller copy in the body font.
-    const fontOf = (t: string) => page.locator("[data-testid=ad-canvas-svg] text", { hasText: t }).evaluate((el) => getComputedStyle(el).fontFamily);
+    const fontOf = (t: string) => page.locator("[data-testid=ad-canvas-svg] [data-layer-id] text", { hasText: t }).evaluate((el) => getComputedStyle(el).fontFamily);
     expect(await fontOf("Sleep deeper tonight")).toContain("Bearaby Goudy");
     expect(await fontOf("Hand-knit organic cotton")).toContain("Bearaby Gilroy");
     expect(await fontOf("Shop the Napper")).toContain("Bearaby Gilroy");
@@ -140,10 +140,10 @@ test.describe("staff: a generated vector ad on the canvas", () => {
     expect(overlaps(canvas, layers)).toBe(false);
 
     // Clicking the headline selects its layer and the vector inspector edits it.
-    await page.locator("[data-testid=ad-canvas-svg] text", { hasText: "Sleep deeper tonight" }).click({ force: true });
+    await page.locator("[data-testid=ad-canvas-svg] [data-layer-id] text", { hasText: "Sleep deeper tonight" }).click({ force: true });
     await expect(page.getByTestId("ad-selection")).toBeVisible();
     await page.getByRole("textbox", { name: "Vector text 1", exact: true }).fill("Sleep better tonight");
-    await expect(page.locator("[data-testid=ad-canvas-svg] text", { hasText: "Sleep better tonight" })).toHaveCount(1);
+    await expect(page.locator("[data-testid=ad-canvas-svg] [data-layer-id] text", { hasText: "Sleep better tonight" })).toHaveCount(1);
     expect(problems.problems()).toEqual([]);
   });
 });
