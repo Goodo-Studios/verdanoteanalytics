@@ -40,6 +40,17 @@ describe("buildCompositionSvg", () => {
     expect(text?.getAttribute("font-family")).toBe(`"Brand Sans", ${DEFAULT_FONT_STACK}`);
   });
 
+  it("also sets the font in an inline style, so page CSS cannot override it", () => {
+    const layer = createTextLayer({ text: "Hello", fontFamily: "Brand Sans", fontWeight: 700, fontSize: 64 });
+    const doc = parseSvg(buildCompositionSvg(comp([layer]), { forExport: true }));
+    const style = doc.querySelector("text")?.getAttribute("style") ?? "";
+    // The on-screen markup carries the same text element.
+    expect(buildCompositionSvg(comp([layer]))).toContain('style="font-family:&quot;Brand Sans&quot;');
+    expect(style).toContain(`font-family:"Brand Sans", ${DEFAULT_FONT_STACK}`);
+    expect(style).toContain("font-weight:700");
+    expect(style).toContain("font-size:64px");
+  });
+
   it("uses the family on highlighted and button text too", () => {
     const hl = createTextLayer({ text: "Your [wallet]", fontFamily: "Brand Sans" });
     const btn = createTextLayer({ text: "SHOP", hasFill: true, fontFamily: "Brand Sans" });

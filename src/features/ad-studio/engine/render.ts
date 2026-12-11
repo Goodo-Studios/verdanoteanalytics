@@ -49,6 +49,9 @@ export function renderLayerSvg(layer: Layer, { forExport = false, aspect = "1:1"
     const align = layer.hasFill ? "center" : layer.align || "center";
     const hasBrackets = /\[[^\]]+\]/.test(layer.text || "");
     const family = escapeXml(fontStackFor(layer.fontFamily));
+    // Inline style too: in SVG a presentation attribute loses to any CSS rule, and the app's
+    // stylesheet sets font-family on most elements, which would hide the brand font.
+    const fontStyle = `style="font-family:${family};font-weight:${fw};font-size:${fs}px"`;
 
     let rectMarkup = "";
     if (layer.hasFill) {
@@ -57,7 +60,7 @@ export function renderLayerSvg(layer: Layer, { forExport = false, aspect = "1:1"
     }
 
     if (!hasBrackets && lines.length === 1 && layer.hasFill) {
-      inner = `${rectMarkup}<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="${family}" font-size="${fs}" font-weight="${fw}" fill="${escapeXml(layer.textColor || "#FFFFFF")}">${escapeXml(lines[0])}</text>`;
+      inner = `${rectMarkup}<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="${family}" font-size="${fs}" font-weight="${fw}" ${fontStyle} fill="${escapeXml(layer.textColor || "#FFFFFF")}">${escapeXml(lines[0])}</text>`;
     } else if (!hasBrackets) {
       const anchor = align === "center" ? "middle" : align === "right" ? "end" : "start";
       const tx = align === "center" ? 0 : align === "right" ? box.x + box.width : box.x;
@@ -66,7 +69,7 @@ export function renderLayerSvg(layer: Layer, { forExport = false, aspect = "1:1"
       const tspans = lines
         .map((line, i) => `<tspan x="${tx}" y="${Math.round(startY + i * fs * lh)}">${escapeXml(line || " ")}</tspan>`)
         .join("");
-      inner = `${rectMarkup}<text text-anchor="${anchor}" font-family="${family}" font-size="${fs}" font-weight="${fw}" fill="${escapeXml(layer.textColor || "#0F172A")}">${tspans}</text>`;
+      inner = `${rectMarkup}<text text-anchor="${anchor}" font-family="${family}" font-size="${fs}" font-weight="${fw}" ${fontStyle} fill="${escapeXml(layer.textColor || "#0F172A")}">${tspans}</text>`;
     } else {
       const totalH = lines.length * fs * lh;
       const startY = -totalH / 2 + fs * 0.84;
@@ -82,7 +85,7 @@ export function renderLayerSvg(layer: Layer, { forExport = false, aspect = "1:1"
             const x0 = cursorX;
             cursorX += seg.boxW;
             const textEl = (x: number) =>
-              `<text x="${Math.round(x)}" y="${baselineY}" text-anchor="start" font-family="${family}" font-size="${fs}" font-weight="${fw}" fill="${txtColor}">${escapeXml(seg.text)}</text>`;
+              `<text x="${Math.round(x)}" y="${baselineY}" text-anchor="start" font-family="${family}" font-size="${fs}" font-weight="${fw}" ${fontStyle} fill="${txtColor}">${escapeXml(seg.text)}</text>`;
             if (seg.highlighted) {
               const rectY = Math.round(baselineY - fs * 0.88);
               const rectH = Math.round(fs * 1.16);
