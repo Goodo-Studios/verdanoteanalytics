@@ -17,9 +17,9 @@ import { fontMenu, withBrandBrief, type BrandContext } from "./brandBrief";
 import { decomposeUpload, generateAd, type AdBuildResult } from "./engine/decompose";
 import { exportPng, fontFileToDataUrl } from "./engine/export";
 import { canRedo, canUndo, createHistory, pushHistory, redo, undo, type History } from "./engine/history";
-import { adaptLayersForAspect } from "./engine/render";
+import { adaptLayersForAspect, extractNativeSvgTextNodes, pinNativeTextFonts, updateNativeSvgTextNode } from "./engine/render";
 import { createTextLayer } from "./engine/text";
-import { ASPECTS, DEFAULT_FONT_STACK, type Aspect, type Composition, type Layer, type ReferenceImage, type TextLayer } from "./engine/types";
+import { ASPECTS, DEFAULT_FONT_STACK, type Aspect, type Composition, type Layer, type NativeSvgLayer, type ReferenceImage, type TextLayer } from "./engine/types";
 import { makeGeminiCall } from "./geminiClient";
 import { sanitizeSvgFragment } from "./sanitizeSvg";
 import { useBrandKit, useBrandKitAccounts } from "./useBrandKit";
@@ -37,11 +37,25 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function cleanResult(r: AdBuildResult): AdBuildResult {
+/** Headline-like vector layers take the display font; other vector text the body font. */
+function nativeLayerFamily(name: string, brand: BrandContext | null): string | null {
+  if (!brand) return null;
+  return /headline|title|brand|hero ?text|header/i.test(name) ? brand.headlineFamily : brand.bodyFamily;
+}
+
+/**
+ * Sanitize model SVG, then pin the font of every vector text node: the brand font when a client is
+ * picked, else the node's own font, so the page stylesheet never replaces it on screen.
+ */
+function cleanResult(r: AdBuildResult, brand: BrandContext | null): AdBuildResult {
   return {
     ...r,
     nativeSvgDefs: sanitizeSvgFragment(r.nativeSvgDefs),
-    layers: r.layers.map((l) => (l.kind === "native-svg-node" ? { ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) } : l)),
+    layers: r.layers.map((l) =>
+      l.kind === "native-svg-node"
+        ? pinNativeTextFonts({ ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) }, nativeLayerFamily(l.name, brand))
+        : l,
+    ),
   };
 }
 
@@ -94,7 +108,7 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
   );
 
   const applyResult = (r: AdBuildResult) => {
-    const clean = cleanResult(r);
+    const clean = cleanResult(r, brand);
     commit({ ...composition, bgDataUrl: clean.bgDataUrl, layers: clean.layers, nativeSvgDefs: clean.nativeSvgDefs });
     setSelectedId(clean.selectedId);
     setStatus(clean.summary);
@@ -232,7 +246,16 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
 
   const onExport = () =>
     run("Exporting…", async () => {
-      const used = new Set(composition.layers.flatMap((l) => (l.kind === "text" ? [l.fontFamily] : [])));
+      // Families in use: text layers, and the first family of every vector text node.
+      const used = new Set(
+        composition.layers.flatMap((l) =>
+          l.kind === "text"
+            ? [l.fontFamily]
+            : l.kind === "native-svg-node"
+              ? extractNativeSvgTextNodes(l.rawNodeSvg).map((n) => n.fontFamily.split(",")[0].replace(/["']/g, "").trim())
+              : [],
+        ),
+      );
       const faces = await loadedFacesFor(used);
       const embeddedFonts = faces.map((f) => {
         const ext = (f.storagePath.split(".").pop() ?? "").toLowerCase();
@@ -255,6 +278,14 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
     });
 
   const text = selected?.kind === "text" ? (selected as TextLayer) : null;
+  const vector = selected?.kind === "native-svg-node" ? (selected as NativeSvgLayer) : null;
+  const vectorTexts = vector ? extractNativeSvgTextNodes(vector.rawNodeSvg) : [];
+  const patchVectorText = (index: number, patch: Parameters<typeof updateNativeSvgTextNode>[2]) => {
+    if (!vector) return;
+    const next = updateNativeSvgTextNode(vector, index, patch);
+    patchLayer(vector.id, { rawNodeSvg: next.rawNodeSvg });
+  };
+  const familyOf = (stack: string) => stack.split(",")[0].replace(/["']/g, "").trim();
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 p-4 md:p-6" data-testid="ad-studio">
@@ -422,6 +453,49 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
               ))}
             </ul>
           </section>
+
+          {vector && vectorTexts.length > 0 && (
+            <section className="space-y-4 rounded-md border p-3 text-sm" data-testid="ad-studio-vector-inspector">
+              <h2 className="font-semibold">Text in this layer</h2>
+              {vectorTexts.map((n) => (
+                <div key={n.index} className="space-y-2 border-t pt-3 first:border-t-0 first:pt-0">
+                  <textarea
+                    aria-label={`Vector text ${n.index + 1}`}
+                    className="min-h-[56px] w-full rounded-md border bg-background p-2"
+                    value={n.text}
+                    onChange={(e) => patchVectorText(n.index, { text: e.target.value })}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      aria-label={`Font of vector text ${n.index + 1}`}
+                      className="h-9 rounded-full border bg-background px-2"
+                      value={familyOf(n.fontFamily)}
+                      onChange={(e) => patchVectorText(n.index, { fontFamily: e.target.value })}
+                    >
+                      {!fonts.some((f) => familyOf(f.value) === familyOf(n.fontFamily)) && n.fontFamily && (
+                        <option value={familyOf(n.fontFamily)}>{familyOf(n.fontFamily)}</option>
+                      )}
+                      {fonts.map((f) => (
+                        <option key={f.value} value={familyOf(f.value)}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label={`Size of vector text ${n.index + 1}`}
+                      type="number"
+                      min={8}
+                      max={400}
+                      className="h-9 rounded-md border bg-background px-2"
+                      value={n.fontSize}
+                      onChange={(e) => patchVectorText(n.index, { fontSize: Number(e.target.value) || n.fontSize })}
+                    />
+                  </div>
+                  <ColorControl label={`Color of vector text ${n.index + 1}`} value={n.fill} brand={brand} onChange={(v) => patchVectorText(n.index, { fill: v })} />
+                </div>
+              ))}
+            </section>
+          )}
 
           {text && (
             <section className="space-y-3 rounded-md border p-3 text-sm" data-testid="ad-studio-inspector">
