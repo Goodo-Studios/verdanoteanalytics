@@ -7,7 +7,7 @@
 -- anon see nothing. All rows are made up.
 
 BEGIN;
-SELECT plan(6);
+SELECT plan(7);
 
 INSERT INTO auth.users (id, email) VALUES
   ('eb000000-0000-4000-8000-000000000001', 'usage-employee@example.test'),
@@ -41,6 +41,14 @@ SELECT is((SELECT count(*)::int FROM public.ad_studio_usage(1) WHERE account_id 
 SELECT set_config('request.jwt.claim.sub', 'eb000000-0000-4000-8000-000000000002', true);
 SELECT is((SELECT count(*)::int FROM public.ad_studio_usage(3)), 0, 'a client sees no usage');
 RESET role;
+
+-- Two successful 'generate' calls of one Generate click (same run_id) count as one generation.
+INSERT INTO public.ad_studio_generations (account_id, user_id, kind, model, success, run_id) VALUES
+  ('act_usage_test', 'eb000000-0000-4000-8000-000000000001', 'generate', 'gemini-nano-banana-3', true, 'ec000000-0000-4000-8000-000000000001'),
+  ('act_usage_test', 'eb000000-0000-4000-8000-000000000001', 'generate', 'gemini-nano-banana-3', true, 'ec000000-0000-4000-8000-000000000001');
+SELECT is((SELECT generations FROM public.ad_studio_usage(1)
+            WHERE account_id = 'act_usage_test' AND period = 'week' AND period_start = date_trunc('week', now() AT TIME ZONE 'UTC')::date),
+  2, 'one run with two successful calls adds one generation (1 earlier + 1 run)');
 
 SELECT ok(NOT has_function_privilege('anon', 'public.ad_studio_usage(integer)', 'EXECUTE'), 'anon cannot call the usage function');
 

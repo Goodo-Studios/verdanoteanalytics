@@ -65,6 +65,8 @@ async function run(
   return { res, text, sent, logs };
 }
 
+const runWith = (body: unknown) => run(body);
+
 Deno.test("a 401 from the resolver passes through", async () => {
   const { res, sent, logs } = await run(GOOD, { caller: new Response("no", { status: 401 }) });
   assertEquals(res.status, 401);
@@ -108,6 +110,13 @@ Deno.test("a staff call goes to the chosen model with the key in the header only
   assertEquals(logs[0].user_id, "u-staff");
   assertEquals(logs[0].model, IMAGE_MODEL);
   assertEquals(logs[0].aspect_ratio, "4:5");
+});
+
+Deno.test("the run id of a Generate click is logged; anything not a uuid is dropped", async () => {
+  const run = "0b6c3f1e-6a0b-4c55-9f43-2a7d1c9e8f10";
+  assertEquals((await (async () => { const r = await runWith({ ...GOOD, run_id: run }); return r.logs[0].run_id; })()), run);
+  assertEquals((await runWith({ ...GOOD, run_id: "not-a-uuid" })).logs[0].run_id, null);
+  assertEquals((await runWith(GOOD)).logs[0].run_id, null);
 });
 
 Deno.test("a Gemini 400 comes back readable, logged as a failure", async () => {
