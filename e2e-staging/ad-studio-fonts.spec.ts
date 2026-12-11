@@ -52,6 +52,20 @@ test.describe("staff: brand font from private storage", () => {
     await expect(status).toHaveAttribute("data-state", "loaded", { timeout: 30_000 });
     await expect(status).toHaveAttribute("data-check", "true");
     expect(await page.evaluate((f) => document.fonts.check(`700 16px "${f}"`), FAMILY)).toBe(true);
+    // check() also passes for a family nobody registered, so prove the face is really there and in use:
+    // a loaded FontFace with this family, and text that measures differently from the fallback.
+    const proof = await page.evaluate((f) => {
+      const faces = [...document.fonts].filter((ff) => ff.family.replace(/"/g, "") === f && ff.status === "loaded").length;
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      const sample = "Sleep deeper tonight. 0123456789";
+      ctx.font = `700 40px "${f}", monospace`;
+      const brand = ctx.measureText(sample).width;
+      ctx.font = "700 40px monospace";
+      const fallback = ctx.measureText(sample).width;
+      return { faces, brand, fallback };
+    }, FAMILY);
+    expect(proof.faces).toBeGreaterThan(0);
+    expect(Math.abs(proof.brand - proof.fallback)).toBeGreaterThan(5);
     const computed = await page.getByTestId("brand-font-sample").evaluate((el) => getComputedStyle(el).fontFamily);
     expect(computed).toContain(FAMILY);
     // The same read works with the staff session, so the refusals below are about the role.
