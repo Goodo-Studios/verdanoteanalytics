@@ -24,6 +24,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const PROD_REF = "gwyxaqoaldnaavkjqquv";
 const FONT_EXT = { ".otf": "font/otf", ".ttf": "font/ttf", ".woff": "font/woff", ".woff2": "font/woff2" };
@@ -337,7 +338,8 @@ export async function main(argv = process.argv.slice(2)) {
   return { account: acct, fonts, missing, logoPath, problems };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// pathToFileURL encodes spaces and other characters the same way import.meta.url does.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e) => {
     console.error(e.message);
     process.exit(1);

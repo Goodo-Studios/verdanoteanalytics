@@ -1,0 +1,260 @@
+/**
+ * Composition -> SVG markup, native SVG <text> helpers and aspect adaptation.
+ * Ported from app.js L498-638 and L817-870.
+ */
+import {
+  ASPECTS,
+  type Aspect,
+  type Composition,
+  type EmbeddedFont,
+  type Layer,
+  type NativeSvgLayer,
+} from "./types";
+import { fontStackFor, getLayerLocalBox, measureLineSegments, parseTextSegments } from "./text";
+import { escapeXml } from "./util";
+
+export interface RenderLayerOptions {
+  /** Export markup uses `id=` instead of `data-layer-id=`. */
+  forExport?: boolean;
+  /** Canvas aspect, used when a native SVG layer has no size. */
+  aspect?: Aspect;
+}
+
+/** One layer as an SVG <g> positioned by its centre, rotation and scale. */
+export function renderLayerSvg(layer: Layer, { forExport = false, aspect = "1:1" }: RenderLayerOptions = {}): string {
+  const transform = `translate(${Math.round(layer.x)}, ${Math.round(layer.y)}) rotate(${layer.rotation || 0}) scale(${Number(layer.scale || 1).toFixed(3)})`;
+  const dataAttr = forExport ? `id="${escapeXml(layer.id)}"` : `data-layer-id="${escapeXml(layer.id)}"`;
+  let inner = "";
+
+  if (layer.kind === "rgba") {
+    const w = layer.width || 440;
+    const h = layer.height || 440;
+    inner = `<image href="${escapeXml(layer.dataUrl)}" x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet" />`;
+  } else if (layer.kind === "native-svg-node") {
+    const w = layer.width || ASPECTS[aspect].width;
+    const h = layer.height || ASPECTS[aspect].height;
+    const vb = layer.sourceViewBox || { x: 0, y: 0, width: w, height: h };
+    const sx = w / (vb.width || w);
+    const sy = h / (vb.height || h);
+    const tx = -w / 2 - (vb.x || 0) * sx;
+    const ty = -h / 2 - (vb.y || 0) * sy;
+    inner = `<g transform="translate(${tx.toFixed(2)}, ${ty.toFixed(2)}) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})">${layer.rawNodeSvg || ""}</g>`;
+  } else {
+    // Live text / pill / CTA, with inline [highlighted words].
+    const box = getLayerLocalBox(layer);
+    const lines = (layer.text || "").split("\n");
+    const fs = layer.fontSize || 48;
+    const fw = layer.fontWeight || 700;
+    const lh = lines.length > 1 ? 1.18 : 1.24;
+    const align = layer.hasFill ? "center" : layer.align || "center";
+    const hasBrackets = /\[[^\]]+\]/.test(layer.text || "");
+    const family = escapeXml(fontStackFor(layer.fontFamily));
+
+    let rectMarkup = "";
+    if (layer.hasFill) {
+      const rx = Math.min(layer.cornerRadius ?? 14, box.height / 2);
+      rectMarkup = `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="${rx}" fill="${escapeXml(layer.fillColor || "#2563EB")}" filter="url(#softDropShadow)" />`;
+    }
+
+    if (!hasBrackets && lines.length === 1 && layer.hasFill) {
+      inner = `${rectMarkup}<text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="${family}" font-size="${fs}" font-weight="${fw}" fill="${escapeXml(layer.textColor || "#FFFFFF")}">${escapeXml(lines[0])}</text>`;
+    } else if (!hasBrackets) {
+      const anchor = align === "center" ? "middle" : align === "right" ? "end" : "start";
+      const tx = align === "center" ? 0 : align === "right" ? box.x + box.width : box.x;
+      const totalH = lines.length * fs * lh;
+      const startY = -totalH / 2 + fs * 0.84;
+      const tspans = lines
+        .map((line, i) => `<tspan x="${tx}" y="${Math.round(startY + i * fs * lh)}">${escapeXml(line || " ")}</tspan>`)
+        .join("");
+      inner = `${rectMarkup}<text text-anchor="${anchor}" font-family="${family}" font-size="${fs}" font-weight="${fw}" fill="${escapeXml(layer.textColor || "#0F172A")}">${tspans}</text>`;
+    } else {
+      const totalH = lines.length * fs * lh;
+      const startY = -totalH / 2 + fs * 0.84;
+      const hlColor = escapeXml(layer.highlightColor || "#F97316");
+      const txtColor = escapeXml(layer.textColor || "#FFFFFF");
+      const lineChunks = lines.map((line, i) => {
+        const baselineY = Math.round(startY + i * fs * lh);
+        const { totalW, measured } = measureLineSegments(parseTextSegments(line), fs, fw, layer.fontFamily);
+        let cursorX = align === "center" ? -totalW / 2 : align === "right" ? box.x + box.width - totalW : box.x;
+
+        return measured
+          .map((seg) => {
+            const x0 = cursorX;
+            cursorX += seg.boxW;
+            const textEl = (x: number) =>
+              `<text x="${Math.round(x)}" y="${baselineY}" text-anchor="start" font-family="${family}" font-size="${fs}" font-weight="${fw}" fill="${txtColor}">${escapeXml(seg.text)}</text>`;
+            if (seg.highlighted) {
+              const rectY = Math.round(baselineY - fs * 0.88);
+              const rectH = Math.round(fs * 1.16);
+              const rectRx = Math.max(4, Math.round(fs * 0.14));
+              return `<rect x="${Math.round(x0)}" y="${rectY}" width="${Math.round(seg.boxW)}" height="${rectH}" rx="${rectRx}" fill="${hlColor}" />${textEl(x0 + seg.padX)}`;
+            }
+            return textEl(x0);
+          })
+          .join("");
+      });
+      inner = `${rectMarkup}<g>${lineChunks.join("")}</g>`;
+    }
+  }
+
+  return `<g ${dataAttr} transform="${transform}" opacity="${Number(layer.opacity ?? 1).toFixed(2)}">${inner}</g>`;
+}
+
+/** CSS for embedded faces, one @font-face per font. */
+export function buildFontFaceCss(fonts: EmbeddedFont[]): string {
+  return fonts
+    .map(
+      (f) =>
+        `@font-face { font-family: "${f.family.replace(/["\\]/g, "")}"; src: url(${f.dataUrl}); font-weight: ${f.weight}; font-style: ${f.style}; }`,
+    )
+    .join("\n");
+}
+
+export interface BuildCompositionOptions {
+  /** A standalone SVG document (with XML prolog and <svg> root) instead of inner markup. */
+  forExport?: boolean;
+  /** Inline brand faces as @font-face in <defs> (needed for SVG drawn through <img>). */
+  embeddedFonts?: EmbeddedFont[];
+  /** Leave out the background (editor checkerboard view). */
+  checkerboard?: boolean;
+}
+
+/** The whole composition. Without forExport this is inner markup for an existing <svg>. */
+export function buildCompositionSvg(
+  composition: Composition,
+  { forExport = false, embeddedFonts, checkerboard = false }: BuildCompositionOptions = {},
+): string {
+  const dim = ASPECTS[composition.aspect];
+  let bgMarkup = "";
+  if (!checkerboard) {
+    if (composition.bgDataUrl) {
+      bgMarkup = `<image href="${escapeXml(composition.bgDataUrl)}" x="0" y="0" width="${dim.width}" height="${dim.height}" preserveAspectRatio="xMidYMid slice" />`;
+    } else {
+      bgMarkup = `<rect width="${dim.width}" height="${dim.height}" fill="${escapeXml(composition.bgFallbackColor)}" />`;
+    }
+  }
+
+  const layersMarkup = composition.layers
+    .filter((l) => l.visible !== false)
+    .map((l) => renderLayerSvg(l, { forExport, aspect: composition.aspect }))
+    .join("\n  ");
+
+  const fontStyle =
+    embeddedFonts && embeddedFonts.length
+      ? `<style type="text/css"><![CDATA[\n${buildFontFaceCss(embeddedFonts)}\n]]></style>`
+      : "";
+
+  const defs = [
+    "<defs>",
+    fontStyle,
+    `<filter id="softDropShadow" x="-25%" y="-25%" width="150%" height="150%">`,
+    `<feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.14" />`,
+    `</filter>`,
+    composition.nativeSvgDefs || "",
+    "</defs>",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  if (!forExport) {
+    return `${defs}${bgMarkup}${layersMarkup}`;
+  }
+
+  return [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${dim.width}" height="${dim.height}" viewBox="0 0 ${dim.width} ${dim.height}">`,
+    defs,
+    bgMarkup,
+    layersMarkup,
+    `</svg>`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Layers moved for a new aspect: y scales with the canvas height, x stays. */
+export function adaptLayersForAspect(layers: Layer[], fromAspect: Aspect, toAspect: Aspect): Layer[] {
+  if (fromAspect === toAspect) return layers.map((l) => ({ ...l }));
+  const ratioY = ASPECTS[toAspect].height / ASPECTS[fromAspect].height;
+  return layers.map((l) => ({ ...l, y: Math.round(l.y * ratioY) }));
+}
+
+// ---------------------------------------------------------------------------
+// Native SVG <text> node helpers
+// ---------------------------------------------------------------------------
+
+export interface NativeSvgTextNode {
+  index: number;
+  text: string;
+  fontSize: number;
+  /** #RRGGBB, or #FFFFFF when the node's fill isn't a plain hex. */
+  fill: string;
+}
+
+function parseFragment(rawNodeSvg: string): Document | null {
+  const doc = new DOMParser().parseFromString(
+    `<svg xmlns="http://www.w3.org/2000/svg">${rawNodeSvg}</svg>`,
+    "image/svg+xml",
+  );
+  if (doc.querySelector("parsererror")) return null;
+  return doc;
+}
+
+export function extractNativeSvgTextNodes(rawNodeSvg: string | null | undefined): NativeSvgTextNode[] {
+  if (!rawNodeSvg) return [];
+  const doc = parseFragment(rawNodeSvg);
+  if (!doc) return [];
+  return Array.from(doc.querySelectorAll("text")).map((el, idx) => {
+    const style = el.getAttribute("style") || "";
+    const styleSize = style.match(/font-size\s*:\s*([\d.]+)/i)?.[1];
+    const styleFill = style.match(/(?:^|;)\s*fill\s*:\s*(#[0-9a-fA-F]{3,6})/i)?.[1];
+    const rawSize = parseFloat(el.getAttribute("font-size") || styleSize || "32");
+    const rawFill = el.getAttribute("fill") || styleFill || "#FFFFFF";
+    return {
+      index: idx,
+      text: el.textContent || "",
+      fontSize: Number.isFinite(rawSize) ? Math.round(rawSize) : 32,
+      fill: /^#[0-9a-fA-F]{6}$/.test(rawFill) ? rawFill.toUpperCase() : "#FFFFFF",
+    };
+  });
+}
+
+export interface NativeSvgTextPatch {
+  text?: string;
+  fontSize?: number;
+  fill?: string;
+}
+
+/** A copy of the layer with one <text> node changed (the same layer if the node isn't found). */
+export function updateNativeSvgTextNode(
+  layer: NativeSvgLayer,
+  textIndex: number,
+  patch: NativeSvgTextPatch,
+): NativeSvgLayer {
+  const doc = parseFragment(layer.rawNodeSvg || "");
+  if (!doc) return layer;
+  const target = doc.querySelectorAll("text")[textIndex];
+  if (!target) return layer;
+
+  if (patch.text !== undefined) {
+    const tspans = target.querySelectorAll("tspan");
+    if (tspans.length === 1) tspans[0].textContent = patch.text;
+    else target.textContent = patch.text;
+  }
+  if (patch.fontSize !== undefined) {
+    target.setAttribute("font-size", String(patch.fontSize));
+    const style = target.getAttribute("style");
+    if (style !== null) target.setAttribute("style", style.replace(/font-size\s*:[^;]+;?/gi, ""));
+  }
+  if (patch.fill !== undefined) {
+    target.setAttribute("fill", patch.fill);
+    const style = target.getAttribute("style");
+    if (style !== null) target.setAttribute("style", style.replace(/(^|;)\s*fill\s*:[^;]+;?/gi, "$1"));
+  }
+
+  const serializer = new XMLSerializer();
+  const rawNodeSvg = Array.from(doc.documentElement.childNodes)
+    .map((n) => serializer.serializeToString(n))
+    .join("");
+  return { ...layer, rawNodeSvg };
+}

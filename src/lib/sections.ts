@@ -189,7 +189,7 @@ export const sectionPath = (section: SectionDef, tab?: TabDef): string => `/${se
 
 // ---------------------------------------------------------------- Sidebar items
 
-export type StaffNavId = "home" | "clients" | "time" | SectionId;
+export type StaffNavId = "home" | "clients" | "time" | "ad-studio" | SectionId;
 export interface StaffNavEntry {
   id: StaffNavId;
   label: string;
@@ -197,7 +197,7 @@ export interface StaffNavEntry {
   url: string;
 }
 
-/** The eleven items of the staff menu, in order. */
+/** The twelve items of the staff menu, in order. Ad Studio is one page, not a section with tabs. */
 export const STAFF_NAV: StaffNavEntry[] = [
   { id: "home", label: "Home", url: "/" },
   { id: "clients", label: "Clients", url: "/clients" },
@@ -208,6 +208,7 @@ export const STAFF_NAV: StaffNavEntry[] = [
   { id: "knowledge", label: "Knowledge", url: "/knowledge" },
   { id: "growth", label: "Growth Dashboard", url: "/growth" },
   { id: "tools", label: "Ad Name Generator", url: "/tools" },
+  { id: "ad-studio", label: "Ad Studio", url: "/ad-studio" },
   { id: "time", label: "Time", url: "/time" },
   { id: "admin", label: "Admin", url: "/admin" },
 ];

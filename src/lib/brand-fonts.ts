@@ -21,6 +21,10 @@ export interface LoadedBrandFont {
   family: string;
   storagePath: string;
   face: FontFace;
+  weight: string;
+  style: string;
+  /** The file bytes, kept so an export can embed the face (an SVG in <img> cannot fetch fonts). */
+  data: ArrayBuffer;
 }
 
 /** What loadBrandFont needs from the outside, so it can be tested without a browser or Supabase. */
@@ -69,7 +73,8 @@ export function loadBrandFont(
 
   const run = (async () => {
     const data = await deps.download(storagePath);
-    const face = deps.createFace(family, data, {
+    // FontFace may take ownership of the buffer, so it gets its own copy.
+    const face = deps.createFace(family, data.slice(0), {
       weight: descriptors.weight ?? "400",
       style: descriptors.style ?? "normal",
       ...(descriptors.stretch ? { stretch: descriptors.stretch } : {}),
@@ -77,12 +82,19 @@ export function loadBrandFont(
     });
     await face.load();
     deps.addFace(face);
-    return { family, storagePath, face };
+    return { family, storagePath, face, weight: descriptors.weight ?? "400", style: descriptors.style ?? "normal", data };
   })();
   cache.set(key, run);
   // A failed load can be retried.
   run.catch(() => cache.delete(key));
   return run;
+}
+
+/** Every face loaded so far for these families (for embedding in an export). */
+export async function loadedFacesFor(families: Iterable<string>): Promise<LoadedBrandFont[]> {
+  const wanted = new Set(families);
+  const settled = await Promise.allSettled([...cache.values()]);
+  return settled.flatMap((r) => (r.status === "fulfilled" && wanted.has(r.value.family) ? [r.value] : []));
 }
 
 /** Test hook: forget every cached load. */
