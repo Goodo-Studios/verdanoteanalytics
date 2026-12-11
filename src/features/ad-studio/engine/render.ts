@@ -287,6 +287,11 @@ export interface NativeFontChoice {
   body: string;
   /** Font size at or above which a node counts as headline text. Default 56 (on a 1080 wide canvas). */
   headlineMinSize?: number;
+  /**
+   * Sizes measured in the browser, in canvas pixels, per text node in document order. They win
+   * over sizes read from the markup, which misses sizes set by transforms or nested CSS.
+   */
+  sizes?: (number | undefined)[];
 }
 
 /**
@@ -323,7 +328,7 @@ export function pinNativeTextFonts(
   if (nodes.length === 0) return layer;
   const scale = layer.sourceViewBox?.width ? (layer.width || layer.sourceViewBox.width) / layer.sourceViewBox.width : 1;
   const classSizes = classFontSizes(defsCss);
-  for (const el of nodes) {
+  nodes.forEach((el, index) => {
     const style = el.getAttribute("style") || "";
     const own = style.match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim() || el.getAttribute("font-family") || "";
     let chosen = own;
@@ -331,11 +336,12 @@ export function pinNativeTextFonts(
     else if (choice && typeof choice === "object") {
       const fromClass = (el.getAttribute("class") || "").split(/\s+/).map((c) => classSizes.get(c)).find((v) => v !== undefined);
       const raw = parseFloat(style.match(/font-size\s*:\s*([\d.]+)/i)?.[1] || el.getAttribute("font-size") || String(fromClass ?? 32));
-      const size = (Number.isFinite(raw) ? raw : 32) * scale;
+      const measured = choice.sizes?.[index];
+      const size = measured !== undefined && Number.isFinite(measured) ? measured : (Number.isFinite(raw) ? raw : 32) * scale;
       chosen = size >= (choice.headlineMinSize ?? 56) ? choice.headline : choice.body;
     }
     if (chosen) setTextFont(el, chosen);
-  }
+  });
   const serializer = new XMLSerializer();
   const rawNodeSvg = Array.from(doc.documentElement.childNodes)
     .map((n) => serializer.serializeToString(n))

@@ -82,6 +82,42 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
   const uploadInput = useRef<HTMLInputElement>(null);
 
   const call = useMemo(() => makeGeminiCall(account?.account_id ?? null), [account]);
+  // After a new ad is drawn, measure its vector text and give headline-size text the display font.
+  const pendingPin = useRef<BrandContext | null>(null);
+  const onRendered = useCallback((root: ShadowRoot, displayScale: number) => {
+    const brandToPin = pendingPin.current;
+    if (!brandToPin || displayScale <= 0) return;
+    pendingPin.current = null;
+    setComposition((c) => {
+      const measured = new Map<string, number[]>();
+      let max = 0;
+      for (const l of c.layers) {
+        if (l.kind !== "native-svg-node") continue;
+        const texts = Array.from(root.querySelectorAll(`[data-layer-id="${CSS.escape(l.id)}"] text`));
+        const sizes = texts.map((el) => {
+          const px = parseFloat(getComputedStyle(el).fontSize) || 0;
+          const ctm = (el as SVGGraphicsElement).getScreenCTM?.();
+          const screen = px * (ctm ? Math.hypot(ctm.a, ctm.b) : displayScale);
+          return screen / displayScale;
+        });
+        sizes.forEach((s) => (max = Math.max(max, s)));
+        measured.set(l.id, sizes);
+      }
+      if (measured.size === 0) return c;
+      // Headline size is relative to this ad: the biggest text and anything close to it.
+      const threshold = Math.max(40, max * 0.6);
+      const next = {
+        ...c,
+        layers: c.layers.map((l) =>
+          l.kind === "native-svg-node" && measured.has(l.id)
+            ? pinNativeTextFonts(l, { headline: brandToPin.headlineFamily, body: brandToPin.bodyFamily, headlineMinSize: threshold, sizes: measured.get(l.id) }, c.nativeSvgDefs)
+            : l,
+        ),
+      };
+      setHistory((h) => pushHistory(h, next));
+      return next;
+    });
+  }, []);
   const selected = composition.layers.find((l) => l.id === selectedId) ?? null;
   const fonts = useMemo(() => fontMenu(brand), [brand]);
   const primaryColor = brand?.kit.colors[0]?.hex;
@@ -111,6 +147,7 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
     commit({ ...composition, bgDataUrl: clean.bgDataUrl, layers: clean.layers, nativeSvgDefs: clean.nativeSvgDefs });
     setSelectedId(clean.selectedId);
     setStatus(clean.summary);
+    pendingPin.current = brand && clean.layers.some((l) => l.kind === "native-svg-node") ? brand : null;
   };
 
   const run = async (label: string, work: () => Promise<void>) => {
@@ -420,6 +457,7 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
             onSelect={setSelectedId}
             onChange={(id, patch) => patchLayer(id, patch, false)}
             onCommit={recordCurrent}
+            onRendered={onRendered}
           />
         </div>
 

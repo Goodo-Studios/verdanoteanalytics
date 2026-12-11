@@ -92,7 +92,7 @@ test.describe("staff: Ad Studio with the Bearaby brand kit", () => {
 const CANNED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350" width="1080" height="1350">
 <defs><style>.hl{font-family:Georgia,serif;font-size:96px;fill:#003057}.sub{font-size:32px;fill:#003057}</style></defs>
 <g id="layer-background" data-name="Background"><rect width="1080" height="1350" fill="#F8F5F2"/></g>
-<g id="layer-copy" data-name="Hero Typography"><text class="hl" x="80" y="300">Sleep deeper tonight</text><text class="sub" x="80" y="380">Hand-knit organic cotton</text></g>
+<g id="layer-copy" data-name="Hero Typography"><g transform="translate(80 300) scale(4)"><text font-size="20">Sleep deeper tonight</text></g><text class="sub" x="80" y="380" font-size="21">Hand-knit organic cotton</text></g>
 <g id="layer-cta" data-name="CTA"><rect x="80" y="1100" width="420" height="100" rx="50" fill="#003057"/><text x="290" y="1162" text-anchor="middle" font-size="36" fill="#ffffff">Shop the Napper</text></g>
 </svg>`;
 

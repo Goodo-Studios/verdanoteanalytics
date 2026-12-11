@@ -24,6 +24,8 @@ interface Props {
   onChange: (id: string, patch: Partial<Layer>) => void;
   /** Called once when a drag ends, to record history. */
   onCommit: () => void;
+  /** After each draw: the shadow root and the screen pixels per canvas pixel. */
+  onRendered?: (root: ShadowRoot, scale: number) => void;
 }
 
 type Drag =
@@ -42,7 +44,7 @@ function layerIdFromEvent(e: { nativeEvent: Event }): string | null {
   return null;
 }
 
-export function AdCanvas({ composition, selectedId, onSelect, onChange, onCommit }: Props) {
+export function AdCanvas({ composition, selectedId, onSelect, onChange, onCommit, onRendered }: Props) {
   const dim = ASPECTS[composition.aspect];
   const wrapRef = useRef<HTMLDivElement>(null);
   const [available, setAvailable] = useState(MAX_W);
@@ -75,7 +77,8 @@ export function AdCanvas({ composition, selectedId, onSelect, onChange, onCommit
     root.innerHTML =
       `<style>:host{display:block;width:100%;height:100%}svg{display:block;width:100%;height:100%}</style>` +
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim.width} ${dim.height}" preserveAspectRatio="xMidYMid meet">${markup}</svg>`;
-  }, [markup, dim.width, dim.height]);
+    onRendered?.(root, viewW / dim.width);
+  }, [markup, dim.width, dim.height, viewW, onRendered]);
 
   const selected = composition.layers.find((l) => l.id === selectedId) ?? null;
 
