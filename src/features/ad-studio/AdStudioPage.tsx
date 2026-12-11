@@ -101,7 +101,6 @@ export default function AdStudioPage({
   const refInput = useRef<HTMLInputElement>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
 
-  const call = useMemo(() => makeGeminiCall(account?.account_id ?? null), [account]);
   // After a new ad is drawn, measure its vector text and give headline-size text the display font.
   const pendingPin = useRef<BrandContext | null>(null);
   const onRendered = useCallback((root: ShadowRoot, displayScale: number) => {
@@ -187,7 +186,7 @@ export default function AdStudioPage({
   const onGenerate = () =>
     run("Generating…", async () => {
       const result = await generateAd({
-        call,
+        call: makeGeminiCall(account?.account_id ?? null, crypto.randomUUID()),
         aspect: composition.aspect,
         brief: withBrandBrief(brief || "A clean, scroll-stopping product static.", brand),
         refs,
@@ -203,7 +202,7 @@ export default function AdStudioPage({
     if (!file) return;
     const dataUrl = await readAsDataUrl(file);
     await run("Splitting into layers…", async () => {
-      applyResult(await decomposeUpload({ call, aspect: composition.aspect, dataUrl, mimeType: file.type, textDefaults, onStatus: setStatus }));
+      applyResult(await decomposeUpload({ call: makeGeminiCall(account?.account_id ?? null, crypto.randomUUID()), aspect: composition.aspect, dataUrl, mimeType: file.type, textDefaults, onStatus: setStatus }));
     });
   };
 

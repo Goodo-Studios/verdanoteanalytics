@@ -5,7 +5,8 @@ import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 
 // Ad Studio generation (project verdanote-ad-studio, US-004).
 //
-// POST { account_id, kind, model, aspect_ratio?, request } -> the Gemini generateContent reply.
+// POST { account_id, kind, model, aspect_ratio?, run_id?, request } -> the Gemini generateContent reply.
+// run_id groups the calls of one Generate click, so usage counts one generation per click.
 //
 // The Ad Studio editor builds the same generateContent bodies the original Ad Studio app sent from
 // the browser (image generation, layer split, text recognition). This function adds the company
@@ -25,6 +26,7 @@ export const KINDS = new Set(["generate", "layers", "recognize"]);
 export const ASPECTS = new Set(["1:1", "4:5", "9:16"]);
 // Reference images arrive base64 inside the body; keep the request well under the 256 MB edge limit.
 export const MAX_BODY_BYTES = 30 * 1024 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -34,6 +36,7 @@ export interface GenerationLog {
   kind: string;
   model: string;
   aspect_ratio: string | null;
+  run_id: string | null;
   success: boolean;
   error: string | null;
   duration_ms: number;
@@ -91,6 +94,7 @@ interface Body {
   kind?: unknown;
   model?: unknown;
   aspect_ratio?: unknown;
+  run_id?: unknown;
   request?: unknown;
 }
 
@@ -118,6 +122,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   const kind = typeof body.kind === "string" ? body.kind : "";
   const model = typeof body.model === "string" ? body.model : "";
   const aspect = typeof body.aspect_ratio === "string" ? body.aspect_ratio : null;
+  const runId = typeof body.run_id === "string" && UUID.test(body.run_id) ? body.run_id.toLowerCase() : null;
   const request = body.request as { contents?: unknown } | undefined;
 
   if (!KINDS.has(kind)) return json({ error: "kind must be generate, layers or recognize" }, 400);
@@ -147,6 +152,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
       kind,
       model,
       aspect_ratio: aspect,
+      run_id: runId,
       success,
       error: error ? scrub(error, key).slice(0, 1000) : null,
       duration_ms: Math.max(0, now() - started),

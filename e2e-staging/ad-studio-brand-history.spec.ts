@@ -88,9 +88,13 @@ test.describe("staff: export history and usage", () => {
     await expect(page.getByTestId("ad-studio-brand")).toHaveAttribute("data-state", "loaded", { timeout: 30_000 });
     const history = page.getByTestId("ad-studio-history");
     await expect(history).toContainText("Export history: Bearaby", { timeout: 20_000 });
-    await page.waitForLoadState("networkidle");
-    const firstBefore = await history.getByTestId("ad-studio-history-row").first().getAttribute("data-id").catch(() => null);
+    // Wait until the history has loaded (rows, or the empty note) before reading it.
+    const rows = history.getByTestId("ad-studio-history-row");
+    await expect(rows.first().or(history.getByText("No exports yet."))).toBeVisible({ timeout: 20_000 });
+    const firstBefore = (await rows.count()) ? await rows.first().getAttribute("data-id") : null;
 
+    const usage = page.getByTestId("ad-studio-usage");
+    await expect(usage.getByTestId("ad-studio-usage-row").first().or(usage.getByText("No generations or exports yet."))).toBeVisible({ timeout: 20_000 });
     const usageRow = page.locator(`[data-testid="ad-studio-usage-row"][data-account="${ACCOUNT}"][data-current="true"]`);
     const exportsBefore = (await usageRow.count()) ? Number(await usageRow.locator('[data-col="exports"]').textContent()) : 0;
 
@@ -102,8 +106,8 @@ test.describe("staff: export history and usage", () => {
 
     // Newest first: the new export is the first row, with a download link.
     const first = history.getByTestId("ad-studio-history-row").first();
+    await expect.poll(async () => first.getAttribute("data-id"), { timeout: 20_000 }).not.toBe(firstBefore);
     await expect(first).toContainText("4:5 · 1080x1350");
-    expect(await first.getAttribute("data-id")).not.toBe(firstBefore);
     await expect(first.getByRole("link", { name: "Download" })).toHaveAttribute("href", /\/storage\/v1\/object\/sign\/brand-assets\//);
 
     // This week's count for Bearaby went up by one export; no dollar figures anywhere.
