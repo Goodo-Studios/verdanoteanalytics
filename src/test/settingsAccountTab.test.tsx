@@ -17,13 +17,15 @@ import { WithClient } from "./clientSelection";
 
 const h = vi.hoisted(() => ({
   role: "builder" as "builder" | "employee",
+  clientPreview: false,
   setSelectedSlug: vi.fn(),
 }));
 
 vi.mock("@/contexts/AuthContext", () => ({
   useAuth: () => ({ user: { id: "u1" }, isBuilder: h.role === "builder", isEmployee: h.role === "employee", isClient: false }),
 }));
-vi.mock("@/hooks/useClientPreviewMode", () => ({ useClientPreview: () => ({ isClientPreview: false, isEmployeePreview: false }) }));
+vi.mock("@/hooks/useClientPreviewMode", () => ({ useClientPreview: () => ({ isClientPreview: h.clientPreview, isEmployeePreview: false }) }));
+vi.mock("@/features/ad-studio/BrandKitSettings", () => ({ BrandKitSettings: () => null }));
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/builder" }));
 vi.mock("@/hooks/useIsSyncing", () => ({ useIsSyncing: () => false }));
 vi.mock("@/components/SyncStatusBanner", () => ({ SyncStatusBanner: () => null }));
@@ -104,7 +106,23 @@ const openTab = (name: string) => fireEvent.click(screen.getByRole("button", { n
 
 beforeEach(() => {
   h.role = "builder";
+  h.clientPreview = false;
   h.setSelectedSlug.mockReset();
+});
+
+describe("Brand tab (Ad Studio US-007)", () => {
+  it("staff see a Brand tab", () => {
+    renderSettings();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toContain("Brand");
+  });
+
+  it("a builder previewing the client view sees no Brand tab", () => {
+    h.clientPreview = true;
+    renderSettings();
+    // The client view has only Profile, so there is no tab bar at all.
+    expect(screen.queryByRole("button", { name: "Brand" })).toBeNull();
+    expect(screen.queryByTestId("settings-brand-tab")).toBeNull();
+  });
 });
 
 describe("Account tab says which client it is for", () => {
@@ -168,7 +186,8 @@ describe("what each role sees on the Account tab", () => {
     h.role = "employee";
     renderSettings();
     const tabs = screen.getAllByRole("button").map((b) => b.textContent);
-    expect(tabs).toEqual(["Profile", "Account", "Export"]);
+    // Brand is the Ad Studio brand kit (US-007), staff only.
+    expect(tabs).toEqual(["Profile", "Account", "Brand", "Export"]);
     for (const id of ["meta-connection", "api-keys", "user-management", "system-health"]) expect(screen.queryByTestId(id)).toBeNull();
   });
 
