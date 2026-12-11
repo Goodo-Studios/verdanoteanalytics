@@ -87,6 +87,63 @@ test.describe("staff: Ad Studio with the Bearaby brand kit", () => {
   });
 });
 
+// A generated ad as Gemini returns it: one layered SVG with its own class styles. Served from a
+// stub, so this test makes no Gemini call.
+const CANNED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1350" width="1080" height="1350">
+<defs><style>.hl{font-family:Georgia,serif;font-size:96px;fill:#003057}.sub{font-size:32px;fill:#003057}</style></defs>
+<g id="layer-background" data-name="Background"><rect width="1080" height="1350" fill="#F8F5F2"/></g>
+<g id="layer-copy" data-name="Hero Typography"><text class="hl" x="80" y="300">Sleep deeper tonight</text><text class="sub" x="80" y="380">Hand-knit organic cotton</text></g>
+<g id="layer-cta" data-name="CTA"><rect x="80" y="1100" width="420" height="100" rx="50" fill="#003057"/><text x="290" y="1162" text-anchor="middle" font-size="36" fill="#ffffff">Shop the Napper</text></g>
+</svg>`;
+
+test.describe("staff: a generated vector ad on the canvas", () => {
+  test.use({ storageState: storagePath("employee"), viewport: { width: 1280, height: 900 } });
+  test.skip(!hasLogins, NEEDS_PASSWORD);
+
+  test("draws in an svg, in the Bearaby fonts by size, inside its column", async ({ page }) => {
+    const problems = watchConsole(page);
+    await page.route("**/functions/v1/ad-studio-generate", (route) =>
+      route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ candidates: [{ content: { parts: [{ text: CANNED_SVG }] } }] }) }),
+    );
+    await page.goto("/employee/ad-studio");
+    await page.getByTestId("ad-studio-client").selectOption({ label: "Bearaby" });
+    await expect(page.getByTestId("ad-studio-brand")).toHaveAttribute("data-state", "loaded", { timeout: 30_000 });
+    await page.getByTestId("ad-aspect-4x5").click();
+    await page.getByTestId("ad-studio-generate").click();
+    await expect(page.getByTestId("ad-studio-status")).toContainText("layers", { timeout: 30_000 });
+
+    // A real svg with the layers in it (an svg root is what makes shapes and images draw).
+    const svg = page.locator("[data-testid=ad-canvas-svg] svg");
+    await expect(svg).toHaveCount(1);
+    await expect(svg.locator("[data-layer-id]")).toHaveCount(3);
+    const box = await svg.boundingBox();
+    expect(box && box.width > 300 && box.height > 300).toBe(true);
+
+    // Headline-size text in the display font, smaller copy in the body font.
+    const fontOf = (t: string) => page.locator("[data-testid=ad-canvas-svg] text", { hasText: t }).evaluate((el) => getComputedStyle(el).fontFamily);
+    expect(await fontOf("Sleep deeper tonight")).toContain("Bearaby Goudy");
+    expect(await fontOf("Hand-knit organic cotton")).toContain("Bearaby Gilroy");
+    expect(await fontOf("Shop the Napper")).toContain("Bearaby Gilroy");
+
+    // The model's class rules stay inside the canvas: nothing on the page picks up .hl.
+    expect(await page.evaluate(() => document.querySelectorAll("style").length > 0 && [...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.cssText.startsWith(".hl")); } catch { return false; } }))).toBe(false);
+
+    // The canvas fits its column: it does not cover the brief or the layers list.
+    const canvas = (await page.getByTestId("ad-canvas").boundingBox())!;
+    const brief = (await page.getByTestId("ad-studio-brief").boundingBox())!;
+    const layers = (await page.getByTestId("ad-studio-layers").boundingBox())!;
+    expect(canvas.x).toBeGreaterThanOrEqual(brief.x + brief.width);
+    expect(canvas.x + canvas.width).toBeLessThanOrEqual(layers.x);
+
+    // Clicking the headline selects its layer and the vector inspector edits it.
+    await page.locator("[data-testid=ad-canvas-svg] text", { hasText: "Sleep deeper tonight" }).click({ force: true });
+    await expect(page.getByTestId("ad-selection")).toBeVisible();
+    await page.getByRole("textbox", { name: "Vector text 1", exact: true }).fill("Sleep better tonight");
+    await expect(page.locator("[data-testid=ad-canvas-svg] text", { hasText: "Sleep better tonight" })).toHaveCount(1);
+    expect(problems.problems()).toEqual([]);
+  });
+});
+
 test.describe("client: no Ad Studio", () => {
   test.use({ storageState: storagePath("client") });
   test.skip(!hasLogins, NEEDS_PASSWORD);
