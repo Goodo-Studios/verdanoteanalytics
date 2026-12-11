@@ -219,6 +219,28 @@
         }
       }
     },
+    "ad-studio-generate": {
+      "class": "staff",
+      "note": "Ad Studio US-004. Builder or employee login only. Forwards a Gemini generateContent body to an allow-listed model with the GEMINI_API_KEY secret (never returned or logged) and logs every call to ad_studio_generations with the service role.",
+      "probe": {
+        "body": {
+          "kind": "generate",
+          "model": "gemini-2.5-flash",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "wall probe"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
     "meeting-recaps": {
       "class": "staff",
       "note": "Goodo OS meeting recaps. Builder or employee login only. Reads one named Fireflies transcript, sends only clean excerpts to the model and records the grounded items in meeting_recaps. Answers 503 with no request when FIREFLIES_API_KEY or ANTHROPIC_API_KEY is not set (staging has neither).",

@@ -437,3 +437,7 @@ verify_jwt = true
 # Push to ClickUp. Builder or employee login; gated inside the function.
 [functions.push-brief-to-clickup]
 verify_jwt = true
+
+# Ad Studio US-004: Gemini generation with the company key. Staff only; validates the user JWT and roles internally via resolveCaller.
+[functions.ad-studio-generate]
+verify_jwt = true

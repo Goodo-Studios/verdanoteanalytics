@@ -93,6 +93,7 @@ OTHER_FUNCTIONS=(
   push-brief-to-clickup
   meeting-recaps
   brain-ask
+  ad-studio-generate
   agent-evaluations
   integration-health
   system-health-check

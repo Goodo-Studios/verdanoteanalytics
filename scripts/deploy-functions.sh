@@ -83,6 +83,7 @@ FUNCTIONS=(
   invite-user
   meeting-recaps
   brain-ask
+  ad-studio-generate
   agent-evaluations
   integration-health
   system-health-check
