@@ -52,7 +52,7 @@ function cleanResult(r: AdBuildResult, brand: BrandContext | null): AdBuildResul
     nativeSvgDefs: sanitizeSvgFragment(r.nativeSvgDefs),
     layers: r.layers.map((l) =>
       l.kind === "native-svg-node"
-        ? pinNativeTextFonts({ ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) }, nativeFontChoice(brand))
+        ? pinNativeTextFonts({ ...l, rawNodeSvg: sanitizeSvgFragment(l.rawNodeSvg) }, nativeFontChoice(brand), r.nativeSvgDefs)
         : l,
     ),
   };
@@ -375,11 +375,11 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
             />
             {brand && <p className="text-xs text-muted-foreground">The brand colors and fonts are added to the brief.</p>}
             <div className="flex flex-wrap gap-2">
-              <Button onClick={onGenerate} disabled={busy} data-testid="ad-studio-generate">
+              <Button onClick={onGenerate} disabled={busy || brandLoading} data-testid="ad-studio-generate">
                 Generate
               </Button>
               <input ref={uploadInput} type="file" accept="image/*" className="hidden" onChange={onUploadFlat} />
-              <Button variant="outline" onClick={() => uploadInput.current?.click()} disabled={busy}>
+              <Button variant="outline" onClick={() => uploadInput.current?.click()} disabled={busy || brandLoading}>
                 Split an ad
               </Button>
             </div>

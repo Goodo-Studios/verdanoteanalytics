@@ -295,19 +295,42 @@ export interface NativeFontChoice {
  * Either way the font is written so page CSS cannot replace it. Sizes are the node's own
  * font-size, which the layer's viewBox scales the same way for every node.
  */
-export function pinNativeTextFonts(layer: NativeSvgLayer, choice?: NativeFontChoice | string | null): NativeSvgLayer {
+/** font-size per class from the model's <style> rules (".hl{font-size:96px}" and ".a, .b {...}"). */
+export function classFontSizes(cssText: string | null | undefined): Map<string, number> {
+  const sizes = new Map<string, number>();
+  // <defs> markup: drop the tags (and CDATA markers) so only the CSS text is left.
+  const css = (cssText || "").replace(/<!\[CDATA\[|\]\]>/g, " ").replace(/<[^>]*>/g, " ");
+  for (const m of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const size = parseFloat(m[2].match(/font-size\s*:\s*([\d.]+)/i)?.[1] ?? "");
+    if (!Number.isFinite(size)) continue;
+    for (const sel of m[1].split(",")) {
+      const cls = sel.trim().match(/^(?:text)?\.([\w-]+)$/)?.[1];
+      if (cls) sizes.set(cls, size);
+    }
+  }
+  return sizes;
+}
+
+export function pinNativeTextFonts(
+  layer: NativeSvgLayer,
+  choice?: NativeFontChoice | string | null,
+  /** The model's <defs> markup, to read sizes set through classes. */
+  defsCss?: string | null,
+): NativeSvgLayer {
   const doc = parseFragment(layer.rawNodeSvg || "");
   if (!doc) return layer;
   const nodes = Array.from(doc.querySelectorAll("text"));
   if (nodes.length === 0) return layer;
   const scale = layer.sourceViewBox?.width ? (layer.width || layer.sourceViewBox.width) / layer.sourceViewBox.width : 1;
+  const classSizes = classFontSizes(defsCss);
   for (const el of nodes) {
     const style = el.getAttribute("style") || "";
     const own = style.match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim() || el.getAttribute("font-family") || "";
     let chosen = own;
     if (typeof choice === "string" && choice) chosen = choice;
     else if (choice && typeof choice === "object") {
-      const raw = parseFloat(style.match(/font-size\s*:\s*([\d.]+)/i)?.[1] || el.getAttribute("font-size") || "32");
+      const fromClass = (el.getAttribute("class") || "").split(/\s+/).map((c) => classSizes.get(c)).find((v) => v !== undefined);
+      const raw = parseFloat(style.match(/font-size\s*:\s*([\d.]+)/i)?.[1] || el.getAttribute("font-size") || String(fromClass ?? 32));
       const size = (Number.isFinite(raw) ? raw : 32) * scale;
       chosen = size >= (choice.headlineMinSize ?? 56) ? choice.headline : choice.body;
     }

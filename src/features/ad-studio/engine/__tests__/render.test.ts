@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   adaptLayersForAspect,
   buildCompositionSvg,
+  classFontSizes,
   extractNativeSvgTextNodes,
   pinNativeTextFonts,
   updateNativeSvgTextNode,
@@ -66,6 +67,19 @@ describe("buildCompositionSvg", () => {
       sourceViewBox: { x: 0, y: 0, width: 1080, height: 1350 }, width: 1080, height: 1350,
     };
     const nodes = extractNativeSvgTextNodes(pinNativeTextFonts(layer, { headline: "Bearaby Goudy", body: "Bearaby Gilroy" }).rawNodeSvg);
+    expect(nodes[0].fontFamily.startsWith('"Bearaby Goudy"')).toBe(true);
+    expect(nodes[1].fontFamily.startsWith('"Bearaby Gilroy"')).toBe(true);
+  });
+
+  it("reads headline size from the model's class rules", () => {
+    const css = '<style>.hl{font-family:Georgia,serif;font-size:96px}.sub, text.tiny{font-size:24px}</style>';
+    expect([...classFontSizes(css)]).toEqual([["hl", 96], ["sub", 24], ["tiny", 24]]);
+    const layer = {
+      id: "n3", name: "Layer Copy", kind: "native-svg-node" as const, x: 540, y: 675, scale: 1, rotation: 0, opacity: 1, visible: true,
+      rawNodeSvg: '<g><text class="hl">Sleep deeper</text><text class="sub">Free shipping</text></g>',
+      sourceViewBox: { x: 0, y: 0, width: 1080, height: 1350 }, width: 1080, height: 1350,
+    };
+    const nodes = extractNativeSvgTextNodes(pinNativeTextFonts(layer, { headline: "Bearaby Goudy", body: "Bearaby Gilroy" }, css).rawNodeSvg);
     expect(nodes[0].fontFamily.startsWith('"Bearaby Goudy"')).toBe(true);
     expect(nodes[1].fontFamily.startsWith('"Bearaby Gilroy"')).toBe(true);
   });
