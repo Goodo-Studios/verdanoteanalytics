@@ -116,8 +116,10 @@ test.describe("staff: a generated vector ad on the canvas", () => {
     const svg = page.locator("[data-testid=ad-canvas-svg] svg");
     await expect(svg).toHaveCount(1);
     await expect(svg.locator("[data-layer-id]")).toHaveCount(3);
-    const box = await svg.boundingBox();
-    expect(box && box.width > 300 && box.height > 300).toBe(true);
+    // At 1280px the canvas still gets a usable width (4:5 at 400px or more).
+    const box = (await svg.boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(400);
+    expect(box.height).toBeGreaterThanOrEqual(500);
 
     // Headline-size text in the display font, smaller copy in the body font.
     const fontOf = (t: string) => page.locator("[data-testid=ad-canvas-svg] text", { hasText: t }).evaluate((el) => getComputedStyle(el).fontFamily);
@@ -128,12 +130,14 @@ test.describe("staff: a generated vector ad on the canvas", () => {
     // The model's class rules stay inside the canvas: nothing on the page picks up .hl.
     expect(await page.evaluate(() => document.querySelectorAll("style").length > 0 && [...document.styleSheets].some((s) => { try { return [...s.cssRules].some((r) => r.cssText.startsWith(".hl")); } catch { return false; } }))).toBe(false);
 
-    // The canvas fits its column: it does not cover the brief or the layers list.
+    // The canvas covers nothing: it sits below the brief and left of the layers list.
     const canvas = (await page.getByTestId("ad-canvas").boundingBox())!;
     const brief = (await page.getByTestId("ad-studio-brief").boundingBox())!;
     const layers = (await page.getByTestId("ad-studio-layers").boundingBox())!;
-    expect(canvas.x).toBeGreaterThanOrEqual(brief.x + brief.width);
-    expect(canvas.x + canvas.width).toBeLessThanOrEqual(layers.x);
+    const overlaps = (a: typeof canvas, b: typeof canvas) =>
+      a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    expect(overlaps(canvas, brief)).toBe(false);
+    expect(overlaps(canvas, layers)).toBe(false);
 
     // Clicking the headline selects its layer and the vector inspector edits it.
     await page.locator("[data-testid=ad-canvas-svg] text", { hasText: "Sleep deeper tonight" }).click({ force: true });

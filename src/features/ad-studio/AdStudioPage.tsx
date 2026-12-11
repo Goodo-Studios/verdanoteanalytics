@@ -339,9 +339,11 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)_300px]">
+      {/* Three columns only on very wide screens; otherwise inputs sit above the canvas so the
+          canvas keeps a usable width next to the layers panel. */}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px] 2xl:grid-cols-[300px_minmax(0,1fr)_300px]">
         {/* Left: inputs */}
-        <div className="space-y-4">
+        <div className="space-y-4 lg:col-start-1 lg:row-start-1 2xl:col-start-1">
           <section className="space-y-2 rounded-md border p-3">
             <h2 className="text-sm font-semibold">Reference images</h2>
             <input ref={refInput} type="file" accept="image/*" multiple className="hidden" onChange={onAddRefs} data-testid="ad-studio-ref-input" />
@@ -392,7 +394,7 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
         </div>
 
         {/* Middle: canvas */}
-        <div className="flex flex-col items-center gap-3">
+        <div className="flex min-w-0 flex-col items-center gap-3 lg:col-start-1 lg:row-start-2 2xl:col-start-2 2xl:row-start-1">
           <div className="flex flex-wrap items-center gap-2">
             {ASPECT_LIST.map((a) => (
               <Button key={a} size="sm" variant={composition.aspect === a ? "default" : "outline"} onClick={() => setAspect(a)} data-testid={`ad-aspect-${a.replace(":", "x")}`}>
@@ -422,7 +424,7 @@ export default function AdStudioPage({ onExported }: { onExported?: (ad: Exporte
         </div>
 
         {/* Right: layers and inspector */}
-        <div className="space-y-4">
+        <div className="space-y-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 2xl:col-start-3 2xl:row-span-1">
           <section className="rounded-md border p-3">
             <h2 className="mb-2 text-sm font-semibold">Layers</h2>
             {composition.layers.length === 0 && <p className="text-sm text-muted-foreground">No layers yet.</p>}
