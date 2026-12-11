@@ -192,6 +192,8 @@ export interface NativeSvgTextNode {
   fontSize: number;
   /** #RRGGBB, or #FFFFFF when the node's fill isn't a plain hex. */
   fill: string;
+  /** The node's own font-family (inline style first, then the attribute), or "" when unset. */
+  fontFamily: string;
 }
 
 function parseFragment(rawNodeSvg: string): Document | null {
@@ -213,11 +215,13 @@ export function extractNativeSvgTextNodes(rawNodeSvg: string | null | undefined)
     const styleFill = style.match(/(?:^|;)\s*fill\s*:\s*(#[0-9a-fA-F]{3,6})/i)?.[1];
     const rawSize = parseFloat(el.getAttribute("font-size") || styleSize || "32");
     const rawFill = el.getAttribute("fill") || styleFill || "#FFFFFF";
+    const styleFamily = style.match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim();
     return {
       index: idx,
       text: el.textContent || "",
       fontSize: Number.isFinite(rawSize) ? Math.round(rawSize) : 32,
       fill: /^#[0-9a-fA-F]{6}$/.test(rawFill) ? rawFill.toUpperCase() : "#FFFFFF",
+      fontFamily: styleFamily || el.getAttribute("font-family") || "",
     };
   });
 }
@@ -226,6 +230,20 @@ export interface NativeSvgTextPatch {
   text?: string;
   fontSize?: number;
   fill?: string;
+  /** A family name or a full CSS stack; written as an attribute and as an inline style. */
+  fontFamily?: string;
+}
+
+/**
+ * Set the font on a <text> element so it holds both on screen and in the export: the attribute,
+ * plus an inline style, because in SVG an attribute loses to any CSS rule (the app's stylesheet,
+ * or a class rule in the model's own <defs>).
+ */
+function setTextFont(target: Element, family: string): void {
+  const stack = fontStackFor(family);
+  target.setAttribute("font-family", stack);
+  const rest = (target.getAttribute("style") || "").replace(/(^|;)\s*font-family\s*:[^;]*;?/gi, "$1").replace(/^;+|;+$/g, "");
+  target.setAttribute("style", `font-family:${stack}${rest ? `;${rest}` : ""}`);
 }
 
 /** A copy of the layer with one <text> node changed (the same layer if the node isn't found). */
@@ -249,12 +267,34 @@ export function updateNativeSvgTextNode(
     const style = target.getAttribute("style");
     if (style !== null) target.setAttribute("style", style.replace(/font-size\s*:[^;]+;?/gi, ""));
   }
+  if (patch.fontFamily !== undefined) setTextFont(target, patch.fontFamily);
   if (patch.fill !== undefined) {
     target.setAttribute("fill", patch.fill);
     const style = target.getAttribute("style");
     if (style !== null) target.setAttribute("style", style.replace(/(^|;)\s*fill\s*:[^;]+;?/gi, "$1"));
   }
 
+  const serializer = new XMLSerializer();
+  const rawNodeSvg = Array.from(doc.documentElement.childNodes)
+    .map((n) => serializer.serializeToString(n))
+    .join("");
+  return { ...layer, rawNodeSvg };
+}
+
+/**
+ * Pin the font of every <text> in a native layer. With a family, every node gets it (the brand
+ * font); without one, each node keeps its own family, written so page CSS cannot replace it.
+ */
+export function pinNativeTextFonts(layer: NativeSvgLayer, family?: string | null): NativeSvgLayer {
+  const doc = parseFragment(layer.rawNodeSvg || "");
+  if (!doc) return layer;
+  const nodes = Array.from(doc.querySelectorAll("text"));
+  if (nodes.length === 0) return layer;
+  for (const el of nodes) {
+    const own = (el.getAttribute("style") || "").match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim() || el.getAttribute("font-family") || "";
+    const chosen = family || own;
+    if (chosen) setTextFont(el, chosen);
+  }
   const serializer = new XMLSerializer();
   const rawNodeSvg = Array.from(doc.documentElement.childNodes)
     .map((n) => serializer.serializeToString(n))

@@ -3,6 +3,7 @@ import {
   adaptLayersForAspect,
   buildCompositionSvg,
   extractNativeSvgTextNodes,
+  pinNativeTextFonts,
   updateNativeSvgTextNode,
 } from "../render";
 import { createTextLayer } from "../text";
@@ -38,6 +39,24 @@ describe("buildCompositionSvg", () => {
     const doc = parseSvg(buildCompositionSvg(comp([layer]), { forExport: true }));
     const text = doc.querySelector("text");
     expect(text?.getAttribute("font-family")).toBe(`"Brand Sans", ${DEFAULT_FONT_STACK}`);
+  });
+
+  it("pins vector text to the brand font, or to its own font, as an inline style", () => {
+    const layer = {
+      id: "n1", name: "Layer Headline", kind: "native-svg-node" as const, x: 540, y: 540, scale: 1, rotation: 0, opacity: 1, visible: true,
+      rawNodeSvg: '<g><text x="10" y="40" font-family="Georgia, serif" style="fill:#fff;font-size:48px">Hi</text><text x="10" y="90" class="sub">Sub</text></g>',
+      sourceViewBox: { x: 0, y: 0, width: 1080, height: 1080 }, width: 1080, height: 1080,
+    };
+    const branded = pinNativeTextFonts(layer, "Bearaby Goudy");
+    const nodes = extractNativeSvgTextNodes(branded.rawNodeSvg);
+    expect(nodes.map((n) => n.fontFamily.startsWith('"Bearaby Goudy"'))).toEqual([true, true]);
+    expect(branded.rawNodeSvg).toContain("font-size:48px");
+    const own = extractNativeSvgTextNodes(pinNativeTextFonts(layer).rawNodeSvg);
+    expect(own[0].fontFamily).toBe("Georgia, serif");
+    expect(own[1].fontFamily).toBe("");
+    const edited = extractNativeSvgTextNodes(updateNativeSvgTextNode(layer, 1, { fontFamily: "Bearaby Gilroy", text: "Shop now" }).rawNodeSvg);
+    expect(edited[1].text).toBe("Shop now");
+    expect(edited[1].fontFamily.startsWith('"Bearaby Gilroy"')).toBe(true);
   });
 
   it("also sets the font in an inline style, so page CSS cannot override it", () => {
@@ -150,8 +169,8 @@ describe("native SVG text nodes", () => {
 
   it("reads text, size and fill", () => {
     expect(extractNativeSvgTextNodes(layer.rawNodeSvg)).toEqual([
-      { index: 0, text: "Hello", fontSize: 64, fill: "#FF0000" },
-      { index: 1, text: "World", fontSize: 20, fill: "#00FF00" },
+      { index: 0, text: "Hello", fontSize: 64, fill: "#FF0000", fontFamily: "" },
+      { index: 1, text: "World", fontSize: 20, fill: "#00FF00", fontFamily: "" },
     ]);
   });
 
@@ -163,6 +182,7 @@ describe("native SVG text nodes", () => {
       text: "Earth",
       fontSize: 30,
       fill: "#0000FF",
+      fontFamily: "",
     });
     expect(layer.rawNodeSvg).toContain("World");
   });
