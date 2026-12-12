@@ -162,7 +162,7 @@ declare
   v_uid uuid := auth.uid();
   v_old text;
 begin
-  if v_uid is null or not (public.has_role(v_uid, 'builder'::public.app_role) or public.has_role(v_uid, 'employee'::public.app_role)) then
+  if v_uid is null or not (public.has_role(auth.uid(), 'builder'::public.app_role) or public.has_role(auth.uid(), 'employee'::public.app_role)) then
     raise exception 'not allowed' using errcode = '42501';
   end if;
   if p_status is null or p_status not in ('submitted', 'approved', 'ready_to_pay', 'paid', 'rejected') then
@@ -195,7 +195,7 @@ as $$
 declare
   v_uid uuid := auth.uid();
 begin
-  if v_uid is null or not (public.has_role(v_uid, 'builder'::public.app_role) or public.has_role(v_uid, 'employee'::public.app_role)) then
+  if v_uid is null or not (public.has_role(auth.uid(), 'builder'::public.app_role) or public.has_role(auth.uid(), 'employee'::public.app_role)) then
     raise exception 'not allowed' using errcode = '42501';
   end if;
   update public.contractor_invoices set staff_notes = left(nullif(btrim(coalesce(p_notes, '')), ''), 4000)
