@@ -140,11 +140,111 @@ async function functionError(error: { message?: string; context?: unknown }, fal
   return new Error(message);
 }
 
-/** Ask the server to describe a saved image. Returns the saved description and tags. */
-export async function describeReference(id: string): Promise<{ description: string; tags: string[] }> {
+export interface DescribeResult {
+  description: string;
+  tags: string[];
+  /** False when the description was saved but the search index step failed (see note). */
+  embedded?: boolean;
+  note?: string;
+}
+
+/**
+ * Ask the server to describe a saved image. Returns the saved description and tags. The server
+ * then indexes the row for search (US-011); `embedded` is false when only that step failed.
+ */
+export async function describeReference(id: string): Promise<DescribeResult> {
   const { data, error } = await supabase.functions.invoke("ad-studio-reference-describe", { body: { reference_id: id } });
   if (error) throw await functionError(error, "Describing the image failed");
-  return data as { description: string; tags: string[] };
+  return data as DescribeResult;
+}
+
+/** Index an already described image for search, with no new description (US-011). */
+export async function embedReference(id: string): Promise<void> {
+  const { error } = await supabase.functions.invoke("ad-studio-reference-describe", { body: { reference_id: id, mode: "embed" } });
+  if (error) throw await functionError(error, "Indexing the image failed");
+}
+
+/** Ids of an account's rows that have a description but are not indexed for search yet. */
+export async function listUnindexedReferenceIds(accountId: string): Promise<string[]> {
+  const rows = await unwrap(
+    db.from("ad_studio_references").select<{ id: string }[]>("id").eq("account_id", accountId).not("description", "is", null).is("embedding", null),
+  );
+  return rows.map((r) => r.id);
+}
+
+// ------------------------------------------------------------------ search (US-011)
+
+export const VAULT_BUCKET = "inspiration-media";
+
+/** The id a library image gets in Ad Studio's reference list, so the strip and search add it once. */
+export const libraryReferenceId = (row: { id: string }) => `library-${row.id}`;
+/** The id a Vault picture gets in Ad Studio's reference list. */
+export const vaultReferenceId = (item: { id: string }) => `vault-${item.id}`;
+export const MAX_SEARCH_CHARS = 300;
+
+export interface ReferenceSearchMatch {
+  id: string;
+  label: string;
+  kind: ReferenceKind;
+  tags: string[];
+  description: string | null;
+  storage_path: string;
+  similarity: number;
+}
+
+export interface VaultSearchMatch {
+  id: string;
+  title: string | null;
+  brand: string | null;
+  thumbnail_path: string | null;
+  file_path: string | null;
+  similarity: number;
+}
+
+export interface ReferenceSearchResult {
+  references: ReferenceSearchMatch[];
+  vault: VaultSearchMatch[];
+}
+
+/** Find a client's references (and, when asked, Vault items) by a typed sentence. */
+export async function searchReferences(args: { accountId: string; query: string; includeVault: boolean; limit?: number }): Promise<ReferenceSearchResult> {
+  const { data, error } = await supabase.functions.invoke("ad-studio-reference-search", {
+    body: { account_id: args.accountId, query: args.query, include_vault: args.includeVault, ...(args.limit ? { limit: args.limit } : {}) },
+  });
+  if (error) throw await functionError(error, "The search failed");
+  const out = data as Partial<ReferenceSearchResult> | null;
+  return { references: out?.references ?? [], vault: out?.vault ?? [] };
+}
+
+const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
+
+/** The Vault picture to show and add: the thumbnail, else the file when it is an image. */
+export function vaultImagePath(item: Pick<VaultSearchMatch, "thumbnail_path" | "file_path">): string | null {
+  if (item.thumbnail_path) return item.thumbnail_path;
+  if (item.file_path && IMAGE_PATH.test(item.file_path)) return item.file_path;
+  return null;
+}
+
+/** Signed URLs for Vault pictures in one call. Paths that fail are left out. */
+export async function signedVaultUrls(paths: string[], expiresIn = 3600): Promise<Record<string, string>> {
+  if (paths.length === 0) return {};
+  const { data, error } = await supabase.storage.from(VAULT_BUCKET).createSignedUrls(paths, expiresIn);
+  if (error) throw new Error(error.message);
+  const out: Record<string, string> = {};
+  for (const item of data ?? []) if (item.path && item.signedUrl && !item.error) out[item.path] = item.signedUrl;
+  return out;
+}
+
+/** Download a Vault picture with the staff session and return it as a data URL with its type. */
+export async function vaultImageDataUrl(item: Pick<VaultSearchMatch, "thumbnail_path" | "file_path">): Promise<{ dataUrl: string; mimeType: string }> {
+  const path = vaultImagePath(item);
+  if (!path) throw new Error("This Vault item has no picture.");
+  const { data, error } = await supabase.storage.from(VAULT_BUCKET).download(path);
+  if (error || !data) throw new Error(`Could not load the image: ${error?.message ?? "no file"}`);
+  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const mimeType = REFERENCE_TYPES[data.type] ? data.type : EXT_TYPES[ext] ?? "image/jpeg";
+  const dataUrl = await blobToDataUrl(data.type === mimeType ? data : new Blob([data], { type: mimeType }));
+  return { dataUrl, mimeType };
 }
 
 /** One call of ad-studio-reference-import: a bounded slice of the store import. */

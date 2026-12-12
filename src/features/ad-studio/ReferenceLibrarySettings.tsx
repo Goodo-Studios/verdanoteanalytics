@@ -10,6 +10,10 @@
  * then describes every image with no description, two at a time ("Describing N of M");
  * "Describe missing" runs that second step on its own. See referenceLoops.ts. Ad Studio shows
  * this library as a strip.
+ *
+ * Search (US-011): describing also indexes the image for search on the server. Images that have a
+ * description but no index yet (described before search existed, or the index step failed) are
+ * indexed by "Describe missing" and after an import, two at a time ("Indexing N of M").
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
@@ -20,6 +24,7 @@ import {
   describeReference,
   KIND_LABELS,
   listReferences,
+  listUnindexedReferenceIds,
   parseTags,
   REFERENCE_KINDS,
   referenceFileProblem,
@@ -29,7 +34,7 @@ import {
   type ReferenceKind,
   type ReferenceRow,
 } from "@/lib/adStudioReferences";
-import { describeMissing, importInRounds } from "./referenceLoops";
+import { describeMissing, embedMissing, importInRounds } from "./referenceLoops";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -115,6 +120,8 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
   const [importing, setImporting] = useState(false);
   const [importNote, setImportNote] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
+  /** Rows with a description that are not indexed for search yet. */
+  const [unindexed, setUnindexed] = useState<string[]>([]);
   const input = useRef<HTMLInputElement>(null);
 
   const reload = useCallback(async () => {
@@ -137,6 +144,10 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
         if (!cancelled) setUrls(signed);
       })
       .catch((e: unknown) => !cancelled && setLoadError(errorText(e)));
+    setUnindexed([]);
+    listUnindexedReferenceIds(accountId)
+      .then((ids) => !cancelled && setUnindexed(ids))
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -149,6 +160,10 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
     try {
       const d = await describeReference(row.id);
       setItems((list) => (list ?? []).map((r) => (r.id === row.id ? { ...r, description: d.description, tags: d.tags } : r)));
+      if (d.embedded === false) {
+        setUnindexed((ids) => (ids.includes(row.id) ? ids : [...ids, row.id]));
+        if (d.note) toast.error(d.note);
+      }
     } catch (e) {
       toast.error(`Saved ${row.label}, but could not describe it: ${errorText(e)}`);
     } finally {
@@ -210,6 +225,29 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
     return `Described ${result.described} of ${missing.length}.${result.failed ? ` ${result.failed} could not be described: ${result.errors[0]}` : ""}`;
   };
 
+  /** Index every described row that is not indexed for search yet. Returns a short note, or "". */
+  const indexMissing = async (): Promise<string> => {
+    let ids: string[];
+    try {
+      ids = await listUnindexedReferenceIds(accountId);
+    } catch (e) {
+      return `Could not check the search index: ${errorText(e)}`;
+    }
+    if (ids.length === 0) {
+      setUnindexed([]);
+      return "";
+    }
+    const result = await embedMissing(ids, (done, total) => setProgress(`Indexing ${done} of ${total} for search`));
+    setUnindexed(await listUnindexedReferenceIds(accountId).catch(() => ids));
+    return `Indexed ${result.embedded} of ${ids.length} for search.${result.failed ? ` ${result.failed} could not be indexed: ${result.errors[0]}` : ""}`;
+  };
+
+  const describeAndIndex = async (rows: ReferenceRow[]): Promise<string> => {
+    const described = await describeRows(rows);
+    const indexed = await indexMissing();
+    return indexed ? `${described} ${indexed}` : described;
+  };
+
   const onImport = async () => {
     setImporting(true);
     setProblem(null);
@@ -220,7 +258,7 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
       let note = `Imported ${r.imported} of ${r.total}, ${r.alreadySaved} already saved, ${r.failed} failed.`;
       if (!r.finished) note += " Stopped before the end: run the import again for the rest.";
       const rows = await reload();
-      note += ` ${await describeRows(rows)}`;
+      note += ` ${await describeAndIndex(rows)}`;
       setImportNote(note);
       toast.success(note);
     } catch (e) {
@@ -238,7 +276,7 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
     setProblem(null);
     setImportNote(null);
     try {
-      const note = await describeRows(items);
+      const note = await describeAndIndex(items);
       setImportNote(note);
       toast.success(note);
     } finally {
@@ -301,7 +339,7 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
         <Button size="sm" variant="outline" onClick={() => input.current?.click()} disabled={uploading || !items}>
           {uploading ? "Uploading…" : "Upload images"}
         </Button>
-        <Button size="sm" variant="outline" onClick={() => void onDescribeMissing()} disabled={importing || !items || items.every((r) => r.description)}>
+        <Button size="sm" variant="outline" onClick={() => void onDescribeMissing()} disabled={importing || !items || (items.every((r) => r.description) && unindexed.length === 0)}>
           Describe missing
         </Button>
       </div>
