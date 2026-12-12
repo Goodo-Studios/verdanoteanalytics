@@ -43,10 +43,12 @@ export interface TrackingRow {
   completed: boolean;
   position: number;
   created_at: string;
+  /** Shipments linked to this row (US-021); a linked product or prop fills its tracking cells. */
+  shipment_tracking?: { item: string }[] | null;
 }
 
 export const TRACKING_COLUMNS =
-  "id, month, client_slug, clickup_task_id, asset_name, creator_id, creator_name, creator_email, shipping_address, contract_link, contract_start, contract_stage, gusto_status, theme, product, product_tracking, product_eta, product_stage, prop, prop_tracking, brief_sent, upload_link_sent, footage_due, footage_received, reminder_3d, reminder_1d, reminder_today, status, payment, completed, position, created_at";
+  "id, month, client_slug, clickup_task_id, asset_name, creator_id, creator_name, creator_email, shipping_address, contract_link, contract_start, contract_stage, gusto_status, theme, product, product_tracking, product_eta, product_stage, prop, prop_tracking, brief_sent, upload_link_sent, footage_due, footage_received, reminder_3d, reminder_1d, reminder_today, status, payment, completed, position, created_at, shipment_tracking(item)";
 
 export type Field = Exclude<keyof TrackingRow, "id" | "month" | "position" | "created_at" | "creator_id" | "clickup_task_id">;
 export type Kind = "text" | "date" | "select" | "check" | "reminder" | "client" | "asset";
@@ -203,6 +205,14 @@ export function cellValue(kind: Kind, raw: string | boolean | null): string | bo
   if (!t) return null;
   if (kind === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new Error("Pick a date.");
   return t;
+}
+
+/** Cells filled from a linked shipment (US-021): read here, changed on the Shipments page. */
+export function shipmentField(r: Pick<TrackingRow, "shipment_tracking">, field: Field): boolean {
+  const items = (r.shipment_tracking ?? []).map((s) => s.item);
+  if (field === "product_tracking" || field === "product_eta" || field === "product_stage") return items.includes("product");
+  if (field === "prop_tracking") return items.includes("prop");
+  return false;
 }
 
 export function isLink(value: string | null): boolean {

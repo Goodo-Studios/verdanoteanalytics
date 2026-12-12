@@ -20,6 +20,7 @@ import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
 import { CreatorWhitelistingView } from "./CreatorWhitelistingView";
+import { extractTracking } from "@/lib/carrierTracking";
 import {
   COLUMNS,
   STATUSES,
@@ -32,6 +33,7 @@ import {
   monthLabel,
   parseMonth,
   reminderChecked,
+  shipmentField,
   sortRows,
   type ColumnDef,
   type Field,
@@ -55,6 +57,19 @@ function rowLabel(r: TrackingRow): string {
   return (r.creator_name ?? "").trim() || (r.asset_name ?? "").trim() || "new row";
 }
 
+/** Links for a product or prop tracking cell: number pulled out, carrier detected, click-through (US-021). */
+function TrackingLinks({ text, rowId, field }: { text: string | null; rowId: string; field: string }) {
+  const links = extractTracking(text);
+  if (!links.length) return null;
+  return (
+    <span className="flex shrink-0 gap-1" data-testid={`track-${rowId}-${field}`}>
+      {links.map((l) => <a key={l.number} href={l.url} target="_blank" rel="noopener noreferrer" title={`Track ${l.number}`} className="text-xs underline">{l.carrier ?? "Track"}</a>)}
+    </span>
+  );
+}
+
+const TRACKING_FIELDS = new Set(["product_tracking", "prop_tracking"]);
+
 function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSave: (v: string | null) => void }) {
   const value = (row[col.field] as string | null) ?? "";
   const [draft, setDraft] = useState(value);
@@ -65,6 +80,7 @@ function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSa
         onBlur={() => { if (draft.trim() !== value.trim()) onSave(draft); }}
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
       {col.field === "contract_link" && isLink(value) ? <a href={value.trim()} target="_blank" rel="noopener noreferrer" className="shrink-0 text-xs underline">open</a> : null}
+      {TRACKING_FIELDS.has(col.field) ? <TrackingLinks text={value} rowId={row.id} field={col.field} /> : null}
     </div>
   );
 }
@@ -217,6 +233,10 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   };
 
   const renderCell = (row: TrackingRow, col: ColumnDef) => {
+    if (shipmentField(row, col.field)) {
+      const v = (row[col.field] as string | null) ?? "";
+      return <span className="block truncate px-1 text-xs" data-testid={`from-shipment-${row.id}-${col.field}`} title="From the linked shipment; change it on Shipments">{v || "-"} <span className="text-muted-foreground">(shipment)</span>{TRACKING_FIELDS.has(col.field) ? <> <TrackingLinks text={v} rowId={row.id} field={col.field} /></> : null}</span>;
+    }
     switch (col.kind) {
       case "client":
         return <span className="text-xs font-medium">{clientName(row.client_slug)}</span>;
