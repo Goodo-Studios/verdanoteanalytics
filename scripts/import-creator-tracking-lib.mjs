@@ -138,6 +138,9 @@ export const WHITELIST_COLUMNS = [
   "follow_up_on", "contract_start", "contract_stage", "gusto_status", "payment_terms", "payment", "renewal_notes", "import_key",
 ];
 
+/** VALUES parameters arrive as text; these are cast to date in the insert. */
+const DATE_COLUMNS = new Set(["whitelist_start", "whitelist_end", "follow_up_on", "contract_start"]);
+
 /**
  * One INSERT for all rows. The creator is linked to the roster by email when one matches.
  * ON CONFLICT (import_key) DO NOTHING: a second run adds nothing and keeps edits made in Verdanote.
@@ -150,7 +153,7 @@ export function insertStatement(rows) {
   });
   const sql = `INSERT INTO public.creator_whitelisting (creator_id, ${WHITELIST_COLUMNS.join(", ")})
 SELECT (SELECT c.id FROM public.dashboard_creators c WHERE v.creator_email IS NOT NULL AND lower(btrim(c.email)) = v.creator_email ORDER BY c.created_at LIMIT 1),
-       ${WHITELIST_COLUMNS.map((c) => `v.${c}`).join(", ")}
+       ${WHITELIST_COLUMNS.map((c) => (DATE_COLUMNS.has(c) ? `v.${c}::date` : `v.${c}`)).join(", ")}
 FROM (VALUES ${tuples.join(",\n")}) AS v(${WHITELIST_COLUMNS.join(", ")})
 ON CONFLICT (import_key) DO NOTHING
 RETURNING id`;

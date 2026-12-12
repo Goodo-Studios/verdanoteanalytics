@@ -70,5 +70,7 @@ test("the insert skips keys already there and links the creator by email", () =>
   assert.match(sql, /ON CONFLICT \(import_key\) DO NOTHING/);
   assert.match(sql, /dashboard_creators c WHERE v\.creator_email IS NOT NULL AND lower\(btrim\(c\.email\)\) = v\.creator_email/);
   assert.equal(params.length, rows.length * 16);
+  for (const c of ["whitelist_start", "whitelist_end", "follow_up_on", "contract_start"]) assert.match(sql, new RegExp(`v\\.${c}::date`), `${c} is cast to date`);
+  assert.doesNotMatch(sql, /v\.creator_name::date/);
   assert.equal(params[15], rows[0].import_key);
 });
