@@ -76,6 +76,32 @@ export interface Sheet {
   roles?: { director: string | null; production: string | null; camera: string | null };
   /** US-015: the prop checklist, read only here. */
   props?: { generated: boolean; items: PropItem[] };
+  /** US-016: Ricky's gear checklist, read only here. */
+  gear?: { generated: boolean; reviewed: boolean; reviewed_by: string | null; items: GearItem[] };
+}
+
+interface GearItem { id: string; item: string; quantity: number; category: string | null; packed: boolean }
+
+function GearChecklist({ gear }: { gear: Sheet["gear"] }) {
+  if (!gear?.generated) return <p className="mt-2 text-sm"><span className="font-medium">Gear checklist:</span> <span className="text-muted-foreground">Not generated yet</span></p>;
+  const packed = gear.items.filter((g) => g.packed).length;
+  return (
+    <div className="mt-3" data-testid="gear-checklist">
+      <p className="text-sm font-medium">Gear checklist</p>
+      <p className="my-1 text-xs text-muted-foreground" data-testid="gear-status">
+        {packed} of {gear.items.length} packed{gear.reviewed ? ` · Reviewed by ${gear.reviewed_by || "the camera team"}` : " · Not reviewed yet"}
+      </p>
+      <ul className="divide-y text-sm">
+        {gear.items.map((g) => (
+          <li key={g.id} className="flex flex-wrap items-baseline gap-2 py-1">
+            <span aria-label={g.packed ? "Packed" : "Not packed"}>{g.packed ? "☑" : "☐"}</span>
+            <span className="font-medium">{g.quantity > 1 ? `${g.quantity} x ` : ""}{g.item}</span>
+            {g.category && <span className="text-xs text-muted-foreground">{g.category}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 const SOURCING_LABEL = { shipped_to_studio: "Shipped to studio", buy_in_person: "Buy in person" } as const;
@@ -385,7 +411,7 @@ export default function PublicCallSheetPage() {
       </Section>
       <Section id="camera" label="Camera/gear" open={isOpen("camera")} onToggle={toggle}>
         {roles.camera ? <p className="whitespace-pre-wrap text-sm">{roles.camera}</p> : <Coming />}
-        <p className="mt-2 text-sm"><span className="font-medium">Gear checklist:</span> <span className="text-muted-foreground">Not generated yet</span></p>
+        <GearChecklist gear={data.gear} />
       </Section>
 
       <Section id="crew" label="Crew" open={isOpen("crew")} onToggle={toggle}>

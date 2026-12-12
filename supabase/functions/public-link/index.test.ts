@@ -97,6 +97,12 @@ function fakeDb(opts: FakeOpts = {}) {
           { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: "teleport", have_it: false },
         ] }, error: null });
       }
+      if (name === "public_call_sheet_gear") {
+        return Promise.resolve({ data: { status: "ok", reviewed: true, reviewed_by: "Ricky", gear: [
+          { id: UUID, item: "Slider", quantity: 1, category: "support", packed: true, updated_by: "private-person" },
+          { id: UUID, item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+        ] }, error: null });
+      }
       if (name === "public_call_sheet_shot_tick") {
         return Promise.resolve({ data: opts.tick ?? (args.p_shot_id === null ? "invalid" : "ok"), error: null });
       }
@@ -357,6 +363,20 @@ Deno.test("call sheet without a prop list says not generated, and a failed prop 
   const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), broken);
   assertEquals(res.status, 200);
   assertEquals((await res.json()).props, { generated: false, items: [] });
+});
+
+Deno.test("call sheet gear checklist (US-016): read only, reviewer's first name, its own keys", async () => {
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
+  assertEquals(body.gear, {
+    generated: true,
+    reviewed: true,
+    reviewed_by: "Ricky",
+    items: [
+      { id: UUID, item: "Slider", quantity: 1, category: "support", packed: true },
+      { id: UUID, item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+    ],
+  });
+  assert(!JSON.stringify(body.gear).includes("private"));
 });
 
 Deno.test("call sheet tick: records through the token-checked function as a write", async () => {

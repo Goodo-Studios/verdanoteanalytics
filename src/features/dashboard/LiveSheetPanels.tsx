@@ -15,9 +15,11 @@ import {
   formToShot,
   gotItBy,
   formToProp,
+  gearReviewOf,
   moveShot,
   propsStatus,
   shotStarts,
+  sortGear,
   sortProps,
   sortShots,
   type CallSheet,
@@ -29,12 +31,16 @@ import {
   type ShotForm,
 } from "./callSheetsModel";
 import {
+  addGear,
   addNote,
   addProp,
   addShot,
+  generateGear,
   generateProps,
   loadAssetBrief,
   loadPropOptions,
+  markGearReviewed,
+  removeGear,
   removeNote,
   removeProp,
   removeShot,
@@ -42,6 +48,7 @@ import {
   saveRoleNotes,
   saveScript,
   setLocationField,
+  updateGear,
   updateProp,
   updateShot,
 } from "./callSheetsApi";
@@ -366,6 +373,96 @@ function PropsPanel({ sheet, assets, busy, run, confirm }: Pick<Props, "sheet" |
   );
 }
 
+/**
+ * Ricky's gear checklist (US-016). "Generate gear list" drafts it from the shot list (it also runs
+ * by itself two days before the shoot); regenerating asks before replacing a reviewed or edited
+ * list. Items are packed, edited, added and removed here; "Mark reviewed" shows "Reviewed by ...".
+ */
+function GearPanel({ sheet, staffNames, busy, run, confirm }: Pick<Props, "sheet" | "staffNames" | "busy" | "run" | "confirm">) {
+  const gear = sortGear(sheet.call_sheet_gear ?? []);
+  const review = gearReviewOf(sheet);
+  const shots = sheet.call_sheet_shots ?? [];
+  const [item, setItem] = useState("");
+  const [qty, setQty] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [edit, setEdit] = useState({ item: "", qty: "" });
+  const packed = gear.filter((g) => g.packed).length;
+
+  const generate = () => void run(async () => {
+    const first = await generateGear(sheet.id, false);
+    if ("hasEdits" in first) {
+      const why = first.reviewed ? "This list was reviewed" : `${first.hasEdits} item${first.hasEdits === 1 ? " was" : "s were"} added, changed or packed by hand`;
+      if (!(await confirm({ title: "Replace the gear list?", description: `${why}. A new draft replaces the whole list and clears the review.`, actionLabel: "Replace" }))) return "Kept the current gear list.";
+      const again = await generateGear(sheet.id, true);
+      return "items" in again ? `Drafted ${again.items} gear items.` : "Kept the current gear list.";
+    }
+    return `Drafted ${first.items} gear items from the shot list.`;
+  });
+  const add = () => {
+    let g;
+    try { g = formToProp(item, qty); } catch (e) { void run(async () => { throw e; }); return; }
+    const position = gear.length ? Math.max(...gear.map((x) => x.position)) + 1 : 0;
+    void run(async () => { await addGear(sheet.id, position, g); return "Gear added."; }).then((ok) => { if (ok) { setItem(""); setQty(""); } });
+  };
+  const saveEdit = (id: string) => {
+    let g;
+    try { g = formToProp(edit.item, edit.qty); } catch (e) { void run(async () => { throw e; }); return; }
+    void run(async () => { await updateGear(id, g); return "Gear saved."; }).then((ok) => { if (ok) setEditing(null); });
+  };
+
+  return (
+    <section aria-label="Gear checklist" className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h4 className="text-xs font-semibold">Gear checklist (Camera/gear)</h4>
+        <Button type="button" size="sm" variant="outline" disabled={busy || shots.length === 0} onClick={generate}>{gear.length ? "Regenerate gear list" : "Generate gear list"}</Button>
+        {gear.length > 0 && (
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => { await markGearReviewed(sheet.id); return "Gear list marked reviewed."; })}>Mark reviewed</Button>
+        )}
+        {shots.length === 0 && <span className="text-xs text-muted-foreground">Add the shot list first.</span>}
+      </div>
+      {gear.length > 0 && (
+        <p className="text-xs text-muted-foreground" data-testid="gear-review">
+          {packed} of {gear.length} packed · {review ? `Reviewed by ${(review.reviewed_by && staffNames.get(review.reviewed_by)) || "a staff member"}, ${stamp(review.reviewed_at)}` : "Not reviewed yet"}
+        </p>
+      )}
+      {gear.length === 0 ? <p className="text-xs text-muted-foreground">No gear yet. It drafts itself two days before the shoot once there are shots; the shared sheet says "Not generated yet".</p> : (
+        <ul className="space-y-1">
+          {gear.map((g) => (
+            <li key={g.id} className="flex flex-wrap items-center gap-2 rounded border p-1 text-xs" data-testid={`gear-row-${g.id}`}>
+              {editing === g.id ? (
+                <>
+                  <TextField label="Gear item" value={edit.item} onChange={(e) => setEdit({ ...edit, item: e.target.value })} />
+                  <TextField label="Qty" inputMode="numeric" value={edit.qty} onChange={(e) => setEdit({ ...edit, qty: e.target.value })} />
+                  <Button type="button" size="sm" disabled={busy} onClick={() => saveEdit(g.id)}>Save gear</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
+                </>
+              ) : (
+                <>
+                  <label className="flex items-center gap-1">
+                    <input type="checkbox" checked={g.packed} disabled={busy} aria-label={`Packed: ${g.item}`} onChange={(e) => void run(async () => { await updateGear(g.id, { packed: e.target.checked }); return e.target.checked ? `Packed ${g.item}.` : `Unpacked ${g.item}.`; })} />
+                    <span className="font-medium">{g.quantity > 1 ? `${g.quantity} x ` : ""}{g.item}</span>
+                  </label>
+                  {g.category && <span className="text-muted-foreground">{g.category}</span>}
+                  <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => { setEditing(g.id); setEdit({ item: g.item, qty: String(g.quantity) }); }}>Edit</Button>
+                  <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void (async () => {
+                    if (!(await confirm({ title: `Remove ${g.item}?`, description: "It comes off this call sheet's gear list.", actionLabel: "Remove" }))) return;
+                    void run(async () => { await removeGear(g.id); return `Removed ${g.item}.`; });
+                  })()}>Remove</Button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form aria-label="Add gear" className="grid gap-2 sm:grid-cols-[2fr_6rem_auto]" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <TextField label="New gear" placeholder="Slider" value={item} onChange={(e) => setItem(e.target.value)} />
+        <TextField label="Qty" inputMode="numeric" placeholder="1" value={qty} onChange={(e) => setQty(e.target.value)} />
+        <div className="flex items-end"><Button type="submit" size="sm" disabled={busy}>Add gear</Button></div>
+      </form>
+    </section>
+  );
+}
+
 export function LiveSheetPanels(props: Props) {
   return (
     <div className="space-y-3 border-t pt-2">
@@ -374,6 +471,7 @@ export function LiveSheetPanels(props: Props) {
       <Scripts sheet={props.sheet} assets={props.assets} busy={props.busy} run={props.run} />
       <RoleNotes sheet={props.sheet} busy={props.busy} run={props.run} />
       <PropsPanel sheet={props.sheet} assets={props.assets} busy={props.busy} run={props.run} confirm={props.confirm} />
+      <GearPanel sheet={props.sheet} staffNames={props.staffNames} busy={props.busy} run={props.run} confirm={props.confirm} />
       <NotesLog sheet={props.sheet} staffNames={props.staffNames} busy={props.busy} run={props.run} confirm={props.confirm} />
     </div>
   );
