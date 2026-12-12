@@ -31,6 +31,7 @@ type Query<T> = PromiseLike<DbResult<T>> & {
   in(column: string, values: unknown[]): Query<T>;
   or(filters: string): Query<T>;
   not(column: string, op: string, value: unknown): Query<T>;
+  is(column: string, value: null | boolean): Query<T>;
   lte(column: string, value: unknown): Query<T>;
   gte(column: string, value: unknown): Query<T>;
   order(column: string, opts?: { ascending?: boolean }): Query<T>;

@@ -30,6 +30,7 @@ import { createTextLayer } from "./engine/text";
 import { ASPECTS, DEFAULT_FONT_STACK, type Aspect, type Composition, type Layer, type NativeSvgLayer, type ReferenceImage, type TextLayer } from "./engine/types";
 import { makeGeminiCall } from "./geminiClient";
 import { ReferenceLibraryStrip } from "./ReferenceLibraryStrip";
+import { ReferenceSearch } from "./ReferenceSearch";
 import { sanitizeSvgFragment } from "./sanitizeSvg";
 import { useBrandKit, useBrandKitAccounts } from "./useBrandKit";
 
@@ -424,12 +425,20 @@ export default function AdStudioPage({
               Add images
             </Button>
             {account && (
-              <ReferenceLibraryStrip
-                accountId={account.account_id}
-                refs={refs}
-                max={6}
-                onAdd={(ref) => setRefs((r) => (r.some((x) => x.id === ref.id) || r.length >= 6 ? r : [...r, ref]))}
-              />
+              <>
+                <ReferenceSearch
+                  accountId={account.account_id}
+                  refs={refs}
+                  max={6}
+                  onAdd={(ref) => setRefs((r) => (r.some((x) => x.id === ref.id) || r.length >= 6 ? r : [...r, ref]))}
+                />
+                <ReferenceLibraryStrip
+                  accountId={account.account_id}
+                  refs={refs}
+                  max={6}
+                  onAdd={(ref) => setRefs((r) => (r.some((x) => x.id === ref.id) || r.length >= 6 ? r : [...r, ref]))}
+                />
+              </>
             )}
           </section>
           <section className="space-y-2 rounded-md border p-3">

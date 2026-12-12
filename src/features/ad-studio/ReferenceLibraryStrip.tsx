@@ -5,11 +5,8 @@
  */
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { listReferences, referenceDataUrl, signedReferenceUrls, type ReferenceRow } from "@/lib/adStudioReferences";
+import { libraryReferenceId as libraryRefId, listReferences, referenceDataUrl, signedReferenceUrls, type ReferenceRow } from "@/lib/adStudioReferences";
 import type { ReferenceImage } from "./engine/types";
-
-/** The id a library image gets in the reference list, so it can be found again. */
-const libraryRefId =(row: Pick<ReferenceRow, "id">) => `library-${row.id}`;
 
 export function ReferenceLibraryStrip({
   accountId,

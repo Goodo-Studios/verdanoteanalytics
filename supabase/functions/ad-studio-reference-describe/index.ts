@@ -12,10 +12,12 @@ import {
   REFERENCES_BUCKET,
   sniffImageType,
 } from "../_shared/ad-studio-references.ts";
+import { EmbedError, embedText, referenceEmbeddingText, toVectorLiteral } from "../_shared/embeddings.ts";
 
 // Ad Studio reference library (US-010): describe one saved reference image.
 //
-// POST { reference_id } -> { id, description, tags }
+// POST { reference_id }                 -> { id, description, tags, embedded, note? }
+// POST { reference_id, mode: "embed" }  -> { id, embedded: true }
 //
 // Reads the image from the private brand-assets bucket on the server (the browser never sends
 // image bytes here), asks Gemini flash for a one or two sentence description and 3 to 8 lowercase
@@ -23,9 +25,16 @@ import {
 // When Gemini fails the row is left as it was (description stays null) and the reply is a 502 with
 // a readable error; the upload itself already succeeded.
 //
-// One image per call. The model is DESCRIBE_MODEL in _shared/ad-studio-references.ts. Memory: the
-// stored file is held once, and its base64 is written straight into the request body buffer (no
-// base64 string, no JSON copy), so even a 10 MB image stays well inside the worker limit.
+// Search (US-011): right after the description is saved, the row's label, kind, description and
+// tags are embedded (OpenRouter, EMBED_MODEL in _shared/embeddings.ts, OPENROUTER_API_KEY) and the
+// vector saved on the row, so ad-studio-reference-search can find it. When that step fails the
+// description is kept, the reply is still 200 with embedded: false and a plain note, and the row
+// stays unindexed until it is embedded again. mode "embed" does only that step, for a row that
+// already has a description (rows described before search existed); it never calls Gemini.
+//
+// One image (or one row) per call. The model is DESCRIBE_MODEL in _shared/ad-studio-references.ts.
+// Memory: the stored file is held once, and its base64 is written straight into the request body
+// buffer (no base64 string, no JSON copy), so even a 10 MB image stays well inside the worker limit.
 //
 // Gate: a builder or employee login, the same check as ad-studio-generate. Clients, logins with no
 // role and the service role get 403 and nothing is read or sent.
@@ -36,6 +45,9 @@ export interface ReferenceRow {
   id: string;
   account_id: string;
   storage_path: string;
+  label: string;
+  kind: string;
+  description: string | null;
   tags: string[] | null;
 }
 
@@ -46,6 +58,8 @@ export interface Deps {
   loadReference?: (id: string) => Promise<ReferenceRow | null>;
   download?: (path: string) => Promise<Uint8Array>;
   save?: (id: string, described: Described) => Promise<void>;
+  /** Save the embedding (pgvector text, "[0.1,...]") on the row. */
+  saveEmbedding?: (id: string, vector: string) => Promise<void>;
 }
 
 const json = (body: unknown, status = 200) =>
@@ -72,7 +86,7 @@ async function defaultResolveCaller(req: Request): Promise<Caller | Response> {
 async function defaultLoadReference(id: string): Promise<ReferenceRow | null> {
   const { data, error } = await serviceClient()
     .from("ad_studio_references")
-    .select("id, account_id, storage_path, tags")
+    .select("id, account_id, storage_path, label, kind, description, tags")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -93,6 +107,23 @@ async function defaultSave(id: string, described: Described): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+async function defaultSaveEmbedding(id: string, vector: string): Promise<void> {
+  const { error } = await serviceClient().from("ad_studio_references").update({ embedding: vector }).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+/** Embed a row's label, kind, description and tags and save the vector. Throws EmbedError. */
+async function embedRow(deps: Deps, env: (name: string) => string | undefined, row: ReferenceRow): Promise<void> {
+  const key = env("OPENROUTER_API_KEY")?.trim() ?? "";
+  const fetcher: FetchLike = deps.fetch ?? ((input, init) => fetchWithTimeout(input, init, { timeoutMs: 20_000, retries: 1 }));
+  const vector = await embedText(fetcher, key, referenceEmbeddingText(row));
+  try {
+    await (deps.saveEmbedding ?? defaultSaveEmbedding)(row.id, toVectorLiteral(vector));
+  } catch {
+    throw new EmbedError("The search index could not be saved.");
+  }
+}
+
 function isStaffLogin(caller: Caller): caller is Extract<Caller, { kind: "user" }> {
   if (caller.kind !== "user") return false;
   return caller.roles.includes("builder") || caller.roles.includes("employee");
@@ -106,7 +137,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   if (caller instanceof Response) return caller;
   if (!isStaffLogin(caller)) return json({ error: "Forbidden: staff only" }, 403);
 
-  let body: { reference_id?: unknown };
+  let body: { reference_id?: unknown; mode?: unknown };
   try {
     const raw = await req.text();
     if (raw.length > 10_000) return json({ error: "Body too large" }, 413);
@@ -116,6 +147,9 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   }
   const id = typeof body?.reference_id === "string" && UUID.test(body.reference_id) ? body.reference_id.toLowerCase() : null;
   if (!id) return json({ error: "reference_id must be a reference id" }, 400);
+  const mode = body.mode === undefined || body.mode === "describe" ? "describe" : body.mode === "embed" ? "embed" : null;
+  if (!mode) return json({ error: 'mode must be "describe" or "embed"' }, 400);
+  const env = deps.env ?? ((name: string) => Deno.env.get(name));
 
   let row: ReferenceRow | null;
   try {
@@ -124,6 +158,17 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     return json({ error: "The reference could not be read." }, 500);
   }
   if (!row) return json({ error: "No such reference" }, 404);
+
+  if (mode === "embed") {
+    if (!row.description) return json({ error: "Describe this image first: it has no description to index." }, 409);
+    try {
+      await embedRow(deps, env, row);
+    } catch (e) {
+      const message = e instanceof EmbedError ? e.message : "Indexing failed.";
+      return json({ error: `Could not index the image for search: ${message}` }, 502);
+    }
+    return json({ id: row.id, embedded: true });
+  }
 
   let bytes: Uint8Array;
   try {
@@ -135,7 +180,6 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   const type = sniffImageType(bytes);
   if (!type) return json({ error: "The file is not a png, jpeg or webp image." }, 415);
 
-  const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const key = env("GEMINI_API_KEY")?.trim() ?? "";
   const fetcher: FetchLike = deps.fetch ?? ((input, init) => fetchWithTimeout(input, init, { timeoutMs: 45_000, retries: 1 }));
 
@@ -153,7 +197,20 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   } catch {
     return json({ error: "The description could not be saved." }, 500);
   }
-  return json({ id: row.id, description: described.description, tags });
+
+  try {
+    await embedRow(deps, env, { ...row, description: described.description, tags });
+  } catch (e) {
+    const message = e instanceof EmbedError ? e.message : "Indexing failed.";
+    return json({
+      id: row.id,
+      description: described.description,
+      tags,
+      embedded: false,
+      note: `Saved the description, but it could not be indexed for search: ${message}`,
+    });
+  }
+  return json({ id: row.id, description: described.description, tags, embedded: true });
 }
 
 // Tests import the handler with AD_STUDIO_REFERENCE_DESCRIBE_NO_SERVE set.

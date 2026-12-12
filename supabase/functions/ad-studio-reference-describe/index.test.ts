@@ -29,6 +29,7 @@ import {
   toBase64,
   TooLargeError,
 } from "../_shared/ad-studio-references.ts";
+import { EMBED_DIMENSIONS, EMBED_MODEL, OPENROUTER_EMBEDDINGS_URL } from "../_shared/embeddings.ts";
 
 Deno.env.set("AD_STUDIO_REFERENCE_DESCRIBE_NO_SERVE", "1");
 const { handler } = await import("./index.ts");
@@ -40,28 +41,48 @@ const CLIENT: Caller = { kind: "user", isStaff: false, userId: "u-client", roles
 const NO_ROLE: Caller = { kind: "user", isStaff: false, userId: "u-none", roles: [] };
 const SERVICE: Caller = { kind: "service", isStaff: true, userId: null };
 const KEY = "AIzaTEST-not-a-real-key-456";
+const EMBED_KEY = "test-openrouter-key-not-real-123";
 const REF_ID = "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
-const ROW: ReferenceRow = { id: REF_ID, account_id: "act_staging_bearaby", storage_path: "act_staging_bearaby/references/a.png", tags: [] };
+const ROW: ReferenceRow = {
+  id: REF_ID,
+  account_id: "act_staging_bearaby",
+  storage_path: "act_staging_bearaby/references/a.png",
+  label: "Tree Napper",
+  kind: "lifestyle",
+  description: null,
+  tags: [],
+};
+const VECTOR = Array.from({ length: EMBED_DIMENSIONS }, (_, i) => (i % 5) / 10);
 
 const geminiReply = (text: string) =>
   new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text }] } }] }), { status: 200 });
+const embeddingReply = (vector: unknown = VECTOR) => new Response(JSON.stringify({ data: [{ embedding: vector }] }), { status: 200 });
 
 async function run(
   body: unknown,
   opts: {
     caller?: Caller | Response;
     key?: string;
+    embedKey?: string;
     reply?: () => Response | Promise<Response>;
+    embedReply?: () => Response | Promise<Response>;
     row?: ReferenceRow | null;
     bytes?: Uint8Array;
     raw?: string;
+    saveEmbeddingFails?: boolean;
   } = {},
 ) {
   const sent: Array<{ url: string; init: RequestInit }> = [];
+  const embedSent: Array<{ url: string; init: RequestInit }> = [];
   const saved: Array<{ id: string; description: string; tags: string[] }> = [];
+  const embeddings: Array<{ id: string; vector: string }> = [];
   const downloads: string[] = [];
-  const env: Record<string, string> = opts.key === undefined ? { GEMINI_API_KEY: KEY } : opts.key ? { GEMINI_API_KEY: opts.key } : {};
+  const env: Record<string, string> = {};
+  if (opts.key === undefined) env.GEMINI_API_KEY = KEY;
+  else if (opts.key) env.GEMINI_API_KEY = opts.key;
+  if (opts.embedKey === undefined) env.OPENROUTER_API_KEY = EMBED_KEY;
+  else if (opts.embedKey) env.OPENROUTER_API_KEY = opts.embedKey;
   const res = await handler(
     new Request("https://fn.test/ad-studio-reference-describe", { method: "POST", body: opts.raw ?? JSON.stringify(body) }),
     {
@@ -70,7 +91,16 @@ async function run(
       loadReference: () => Promise.resolve(opts.row === undefined ? ROW : opts.row),
       download: (path) => (downloads.push(path), Promise.resolve(opts.bytes ?? PNG)),
       save: (id, d) => (saved.push({ id, ...d }), Promise.resolve()),
+      saveEmbedding: (id, vector) => {
+        if (opts.saveEmbeddingFails) return Promise.reject(new Error("db down"));
+        embeddings.push({ id, vector });
+        return Promise.resolve();
+      },
       fetch: (url, init) => {
+        if (url === OPENROUTER_EMBEDDINGS_URL) {
+          embedSent.push({ url, init });
+          return Promise.resolve(opts.embedReply ? opts.embedReply() : embeddingReply());
+        }
         sent.push({ url, init });
         return Promise.resolve(
           opts.reply ? opts.reply() : geminiReply('{"description":"A sage knit blanket on a bed.","tags":["Blanket","knit","sage"]}'),
@@ -79,7 +109,7 @@ async function run(
     },
   );
   const text = await res.text();
-  return { res, text, sent, saved, downloads };
+  return { res, text, sent, embedSent, saved, embeddings, downloads };
 }
 
 Deno.test("a 401 from the resolver passes through", async () => {
@@ -125,7 +155,75 @@ Deno.test("staff: the stored image goes to the flash model and the description a
   assertEquals(image.mimeType, "image/png");
   assertEquals(image.data, btoa(String.fromCharCode(...PNG)));
   assertEquals(saved, [{ id: REF_ID, description: "A sage knit blanket on a bed.", tags: ["blanket", "knit", "sage"] }]);
-  assertEquals(JSON.parse(text), { id: REF_ID, description: "A sage knit blanket on a bed.", tags: ["blanket", "knit", "sage"] });
+  assertEquals(JSON.parse(text), { id: REF_ID, description: "A sage knit blanket on a bed.", tags: ["blanket", "knit", "sage"], embedded: true });
+});
+
+Deno.test("search: right after the description is saved the row is embedded and the vector saved", async () => {
+  const { res, text, embedSent, embeddings, saved } = await run({ reference_id: REF_ID });
+  assertEquals(res.status, 200);
+  assertEquals(saved.length, 1);
+  assertEquals(embedSent.length, 1);
+  assertEquals((embedSent[0].init.headers as Record<string, string>).Authorization, `Bearer ${EMBED_KEY}`);
+  assertEquals(JSON.parse(String(embedSent[0].init.body)), {
+    model: EMBED_MODEL,
+    input: "Tree Napper\nKind: lifestyle\nA sage knit blanket on a bed.\nTags: blanket, knit, sage",
+    dimensions: EMBED_DIMENSIONS,
+  });
+  assertEquals(embeddings, [{ id: REF_ID, vector: `[${VECTOR.join(",")}]` }]);
+  assertEquals(JSON.parse(text).embedded, true);
+  assert(!text.includes(EMBED_KEY));
+});
+
+Deno.test("search: an embedding failure keeps the description and says so plainly", async () => {
+  for (const opts of [
+    { embedReply: () => new Response(`no credit for ${EMBED_KEY}`, { status: 402 }) },
+    { embedReply: () => Promise.reject(new Error(`reset ${EMBED_KEY}`)) },
+    { embedReply: () => embeddingReply([1, 2, 3]) },
+    { embedKey: "" },
+    { saveEmbeddingFails: true },
+  ]) {
+    const { res, text, saved, embeddings } = await run({ reference_id: REF_ID }, opts);
+    assertEquals(res.status, 200, JSON.stringify(Object.keys(opts)));
+    assertEquals(saved, [{ id: REF_ID, description: "A sage knit blanket on a bed.", tags: ["blanket", "knit", "sage"] }]);
+    assertEquals(embeddings.length, 0);
+    const out = JSON.parse(text);
+    assertEquals(out.description, "A sage knit blanket on a bed.");
+    assertEquals(out.embedded, false);
+    assert(out.note.startsWith("Saved the description, but it could not be indexed for search:"), out.note);
+    assert(!text.includes(EMBED_KEY));
+  }
+});
+
+Deno.test("embed mode: a described row is embedded with no Gemini call and no download", async () => {
+  const described = { ...ROW, description: "A sage blanket on a bed.", tags: ["sage", "bed"] };
+  const { res, text, sent, embedSent, embeddings, saved, downloads } = await run({ reference_id: REF_ID, mode: "embed" }, { row: described, key: "" });
+  assertEquals(res.status, 200);
+  assertEquals(JSON.parse(text), { id: REF_ID, embedded: true });
+  assertEquals(sent.length + saved.length + downloads.length, 0);
+  assertEquals(JSON.parse(String(embedSent[0].init.body)).input, "Tree Napper\nKind: lifestyle\nA sage blanket on a bed.\nTags: sage, bed");
+  assertEquals(embeddings, [{ id: REF_ID, vector: `[${VECTOR.join(",")}]` }]);
+});
+
+Deno.test("embed mode: a row with no description is a 409; a failure is a 502; staff only", async () => {
+  const none = await run({ reference_id: REF_ID, mode: "embed" });
+  assertEquals(none.res.status, 409);
+  assertEquals(none.embedSent.length + none.embeddings.length, 0);
+
+  const described = { ...ROW, description: "A sage blanket." };
+  const failed = await run({ reference_id: REF_ID, mode: "embed" }, { row: described, embedReply: () => new Response("x", { status: 500 }) });
+  assertEquals(failed.res.status, 502);
+  assert(JSON.parse(failed.text).error.startsWith("Could not index the image for search:"));
+  assertEquals(failed.embeddings.length, 0);
+
+  const noKey = await run({ reference_id: REF_ID, mode: "embed" }, { row: described, embedKey: "" });
+  assertEquals(noKey.res.status, 502);
+  assertEquals(noKey.embedSent.length, 0);
+
+  const client = await run({ reference_id: REF_ID, mode: "embed" }, { row: described, caller: CLIENT });
+  assertEquals(client.res.status, 403);
+  assertEquals(client.embedSent.length + client.embeddings.length, 0);
+
+  assertEquals((await run({ reference_id: REF_ID, mode: "other" })).res.status, 400);
 });
 
 Deno.test("tags staff already set are kept and the model's are added once", async () => {

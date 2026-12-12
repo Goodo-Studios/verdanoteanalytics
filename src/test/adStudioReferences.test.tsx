@@ -24,6 +24,8 @@ const h = vi.hoisted(() => ({
   describe: vi.fn(),
   importStore: vi.fn(),
   dataUrl: vi.fn(),
+  unindexed: vi.fn(),
+  embed: vi.fn(),
 }));
 
 vi.mock("@/lib/adStudioReferences", async (orig) => {
@@ -38,6 +40,8 @@ vi.mock("@/lib/adStudioReferences", async (orig) => {
     describeReference: h.describe,
     importStoreReferences: h.importStore,
     referenceDataUrl: h.dataUrl,
+    listUnindexedReferenceIds: h.unindexed,
+    embedReference: h.embed,
   };
 });
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -72,6 +76,8 @@ const URLS = Object.fromEntries(ROWS.map((r) => [r.storage_path, `https://exampl
 beforeEach(() => {
   vi.clearAllMocks();
   h.list.mockResolvedValue(ROWS);
+  h.unindexed.mockResolvedValue([]);
+  h.embed.mockResolvedValue(undefined);
   h.signed.mockImplementation(async (paths: string[]) => Object.fromEntries(paths.map((p) => [p, URLS[p] ?? `https://signed.test/${p}`])));
 });
 
@@ -222,12 +228,55 @@ describe("References section in Brand settings", () => {
     expect(h.importStore).not.toHaveBeenCalled();
   });
 
-  it("Describe missing is off when every image has a description", async () => {
+  it("Describe missing is off when every image has a description and is indexed", async () => {
     h.list.mockResolvedValue([row({})]);
     const { ReferenceLibrarySettings } = await import("@/features/ad-studio/ReferenceLibrarySettings");
     render(<ReferenceLibrarySettings accountId={ACCOUNT} />);
     await waitFor(() => expect(screen.getAllByTestId("reference-item")).toHaveLength(1));
+    expect(h.unindexed).toHaveBeenCalledWith(ACCOUNT);
     expect(screen.getByRole("button", { name: "Describe missing" })).toBeDisabled();
+  });
+
+  it("Describe missing indexes described images that are not searchable yet, without describing them again", async () => {
+    const described = ["a", "b", "c"].map((id) => row({ id, storage_path: `${ACCOUNT}/references/${id}.png`, label: `img ${id}` }));
+    h.list.mockResolvedValue(described);
+    // Before: all three need indexing. After the run: c is still left (its call failed).
+    h.unindexed.mockResolvedValueOnce(["a", "b", "c"]).mockResolvedValueOnce(["a", "b", "c"]).mockResolvedValue(["c"]);
+    h.embed.mockImplementation(async (id: string) => {
+      if (id === "c") throw new Error("Could not index the image for search: The embedding service answered 402.");
+    });
+    const { ReferenceLibrarySettings } = await import("@/features/ad-studio/ReferenceLibrarySettings");
+    render(<ReferenceLibrarySettings accountId={ACCOUNT} />);
+    await waitFor(() => expect(screen.getAllByTestId("reference-item")).toHaveLength(3));
+    const button = screen.getByRole("button", { name: "Describe missing" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    const note = await screen.findByTestId("references-import-note");
+    expect(note).toHaveTextContent("Every image has a description. Indexed 2 of 3 for search. 1 could not be indexed: Could not index the image for search");
+    expect(h.describe).not.toHaveBeenCalled();
+    expect(h.embed.mock.calls.map((c) => c[0]).sort()).toEqual(["a", "b", "c"]);
+    // c is still not indexed, so the button stays on for another try.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Describe missing" })).toBeEnabled());
+  });
+
+  it("an upload whose search index step failed says so and can be indexed later", async () => {
+    const { toast } = await import("sonner");
+    h.list.mockResolvedValue([row({})]);
+    h.upload.mockResolvedValue(row({ id: "r9", storage_path: `${ACCOUNT}/references/r9.png`, label: "New", description: null, tags: [] }));
+    h.describe.mockResolvedValue({
+      description: "A box.",
+      tags: ["box"],
+      embedded: false,
+      note: "Saved the description, but it could not be indexed for search: The embedding service answered 500.",
+    });
+    const { ReferenceLibrarySettings } = await import("@/features/ad-studio/ReferenceLibrarySettings");
+    render(<ReferenceLibrarySettings accountId={ACCOUNT} />);
+    await waitFor(() => expect(screen.getAllByTestId("reference-item")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Describe missing" })).toBeDisabled();
+    fireEvent.change(screen.getByTestId("reference-input"), { target: { files: [new File([new Uint8Array([1])], "new.png", { type: "image/png" })] } });
+    expect(await screen.findByText("A box.")).toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith("Saved the description, but it could not be indexed for search: The embedding service answered 500.");
+    expect(screen.getByRole("button", { name: "Describe missing" })).toBeEnabled();
   });
 });
 

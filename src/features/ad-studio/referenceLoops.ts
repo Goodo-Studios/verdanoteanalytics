@@ -7,8 +7,10 @@
  *                    MAX_IMPORT_ROUNDS calls), reporting "imported N of M" as it goes.
  *   describeMissing  calls ad-studio-reference-describe for each row with no description, two at
  *                    a time, reporting "described N of M".
+ *   embedMissing     calls ad-studio-reference-describe in embed mode for each row that has a
+ *                    description but is not indexed for search yet (US-011), two at a time.
  */
-import { describeReference, importStoreReferences, type ReferenceRow } from "@/lib/adStudioReferences";
+import { describeReference, embedReference, importStoreReferences, type ReferenceRow } from "@/lib/adStudioReferences";
 
 export const MAX_IMPORT_ROUNDS = 10;
 export const DESCRIBE_CONCURRENCY = 2;
@@ -87,5 +89,37 @@ export async function describeMissing(
     }
   };
   await Promise.all(Array.from({ length: Math.min(DESCRIBE_CONCURRENCY, rows.length) }, worker));
+  return summary;
+}
+
+export interface EmbedSummary {
+  embedded: number;
+  failed: number;
+  errors: string[];
+}
+
+/**
+ * Index already described rows for search (US-011), one row per call, DESCRIBE_CONCURRENCY at a
+ * time. Failures are counted, not thrown.
+ */
+export async function embedMissing(ids: string[], onProgress?: (done: number, total: number) => void): Promise<EmbedSummary> {
+  const summary: EmbedSummary = { embedded: 0, failed: 0, errors: [] };
+  let next = 0;
+  let done = 0;
+  onProgress?.(0, ids.length);
+  const worker = async () => {
+    while (next < ids.length) {
+      const id = ids[next++];
+      try {
+        await embedReference(id);
+        summary.embedded++;
+      } catch (e) {
+        summary.failed++;
+        if (summary.errors.length < 3) summary.errors.push(e instanceof Error ? e.message : String(e));
+      }
+      onProgress?.(++done, ids.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DESCRIBE_CONCURRENCY, ids.length) }, worker));
   return summary;
 }
