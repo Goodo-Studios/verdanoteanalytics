@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { type Caller, resolveCaller } from "../_shared/internal-auth.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
-import { readCapped } from "../_shared/ad-studio-references.ts";
+import { DESCRIBE_MODEL, readCapped } from "../_shared/ad-studio-references.ts";
 import { type LibraryRow, resolveStoredRefs, StoredRefError, type VaultRow } from "./stored-refs.ts";
 
 // Ad Studio generation (project verdanote-ad-studio, US-004).
@@ -29,7 +29,7 @@ import { type LibraryRow, resolveStoredRefs, StoredRefError, type VaultRow } fro
 
 export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 export const IMAGE_MODEL = "gemini-nano-banana-3";
-export const BRIEF_MODEL = "gemini-3.5-flash-lite";
+export const BRIEF_MODEL = DESCRIBE_MODEL;
 export const ALLOWED_MODELS = new Set([IMAGE_MODEL, "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash"]);
 export const KINDS = new Set(["generate", "layers", "recognize", "rewrite"]);
 export const ASPECTS = new Set(["1:1", "4:5", "9:16"]);
