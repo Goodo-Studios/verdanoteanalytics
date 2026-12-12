@@ -1,5 +1,6 @@
 // Public creator, actor and crew application forms, behind the `public-apply` function.
-// The crew form has no files; its submit is submitCrew and writes one crew_applications row.
+// The crew form takes one optional file, a resume (uploadResumeUrl); its submit is submitCrew and
+// writes one crew_applications row.
 //
 // begin       makes a draft (one per form fill) and returns its id
 // upload_url  checks size and type, then makes a signed upload address for one file inside
@@ -23,7 +24,26 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EXT: Record<string, string> = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
   "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm",
+  "application/pdf": "pdf", "application/msword": "doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
 };
+export const RESUME_BUCKET = "crew-application-resumes";
+
+/**
+ * True for a youtube.com or youtu.be address (any page: a channel, a handle, a video).
+ * The creator form's YouTube field is optional; a value that is not one of these is refused.
+ */
+export function isYouTubeUrl(raw: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+  const host = url.hostname.toLowerCase();
+  return host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com");
+}
 export const HONEYPOT_FIELD = "company_website";
 
 const BUCKETS: Record<FileKind, { headshot: string; video: string }> = {
@@ -73,6 +93,31 @@ export async function uploadUrl(db: Db, kind: FileKind, ip: string, body: Record
   return jsonResponse({ path, bucket: String(data.bucket), upload_url: signed.signedUrl, token: signed.token ?? null });
 }
 
+/** A signed upload address for the crew form's resume, inside applications/<draft id>/resume/. */
+export async function uploadResumeUrl(db: Db, ip: string, body: Record<string, unknown>): Promise<Response> {
+  const draftId = str(body.draft_id);
+  const mime = str(body.mime)?.toLowerCase() ?? "";
+  const size = typeof body.size === "number" && Number.isFinite(body.size) ? Math.floor(body.size) : 0;
+  if (!draftId || !UUID.test(draftId) || body.file_kind !== "resume") return jsonResponse({ error: "invalid" }, 400);
+  if (!(await rateHit(db, `apply-upload:${ip}`, 40, 3600))) return tooMany(3600);
+  if (!(await rateHit(db, `apply-upload-draft:${draftId}`, 25, 7200))) return tooMany(600);
+  const { data, error } = await db.rpc("public_crew_application_reserve_resume", { p_draft_id: draftId, p_size: size, p_mime: mime });
+  if (error || !data) return jsonResponse({ error: "server_error" }, 500);
+  switch (data.status) {
+    case "ok": break;
+    case "not_found": return jsonResponse({ error: "not_found" }, 404);
+    case "expired": case "used": return jsonResponse({ error: "expired" }, 410);
+    case "too_many": return jsonResponse({ error: "too_many_files" }, 400);
+    case "too_large": return jsonResponse({ error: "too_large" }, 413);
+    case "quota": return tooMany(3600);
+    default: return jsonResponse({ error: "bad_type" }, 400);
+  }
+  const path = `applications/${draftId}/resume/${randomName()}.${EXT[mime]}`;
+  const { data: signed, error: signError } = await db.storage.from(RESUME_BUCKET).createSignedUploadUrl(path);
+  if (signError || !signed?.signedUrl) return jsonResponse({ error: "server_error" }, 500);
+  return jsonResponse({ path, bucket: RESUME_BUCKET, upload_url: signed.signedUrl, token: signed.token ?? null });
+}
+
 /** The names of the files an application folder holds, so a submit can only name real files. */
 async function filesIn(db: Db, bucket: string, folder: string): Promise<Set<string>> {
   const { data } = await db.storage.from(bucket).list(folder, { limit: 100 });
@@ -88,6 +133,11 @@ export async function submit(db: Db, kind: FileKind, ip: string, body: Record<st
   if (!(await rateHit(db, `apply-submit:${ip}`, 6, 3600))) return tooMany(3600);
   const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? (body.payload as Record<string, unknown>) : null;
   if (!payload) return jsonResponse({ error: "invalid", field: "payload" }, 400);
+
+  // The creator form's YouTube field: optional, but only a youtube.com or youtu.be address.
+  const socials = payload.socials && typeof payload.socials === "object" ? (payload.socials as Record<string, unknown>) : null;
+  const youtube = socials ? str(socials.youtube) : null;
+  if (kind === "creator" && youtube && youtube.trim() && !isYouTubeUrl(youtube)) return jsonResponse({ error: "invalid", field: "youtube" }, 400);
 
   // Every file the application names has to exist in this draft's own folder.
   const buckets = BUCKETS[kind];
@@ -110,7 +160,7 @@ export async function submit(db: Db, kind: FileKind, ip: string, body: Record<st
   return jsonResponse({ error: "server_error" }, 500);
 }
 
-/** The crew form: no files, so no folder checks. Same hidden field, limits and answers as submit. */
+/** The crew form. Same hidden field, limits and answers as submit; a named resume must exist in the draft's folder. */
 export async function submitCrew(db: Db, ip: string, body: Record<string, unknown>): Promise<Response> {
   const draftId = str(body.draft_id);
   if (!draftId || !UUID.test(draftId)) return jsonResponse({ error: "invalid" }, 400);
@@ -119,6 +169,12 @@ export async function submitCrew(db: Db, ip: string, body: Record<string, unknow
   if (!(await rateHit(db, `apply-submit:${ip}`, 6, 3600))) return tooMany(3600);
   const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? (body.payload as Record<string, unknown>) : null;
   if (!payload) return jsonResponse({ error: "invalid", field: "payload" }, 400);
+
+  const resume = str(payload.resume_path);
+  if (resume) {
+    const stored = await filesIn(db, RESUME_BUCKET, `applications/${draftId}/resume`);
+    if (!stored.has(resume)) return jsonResponse({ error: "invalid", field: "resume" }, 400);
+  }
 
   const { data, error } = await db.rpc("public_crew_application_submit", { p_draft_id: draftId, p_ip_hash: ip, p_payload: payload });
   if (error || typeof data !== "string") return jsonResponse({ error: "server_error" }, 500);

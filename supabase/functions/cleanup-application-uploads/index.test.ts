@@ -177,10 +177,19 @@ Deno.test("the answer carries counts only, never file names", async () => {
   assertFalse(text.includes(D1));
 });
 
-Deno.test("an abandoned crew draft has no files: nothing is listed or removed, and it is marked cleaned", async () => {
+Deno.test("an abandoned crew draft with no resume: nothing is removed, and it is marked cleaned", async () => {
   const s = makeStore({ enabled: true, candidates: [{ draft_id: D1, kind: "crew" }] });
   const out = await (await run(s.store, { dry_run: false })).json();
   assertEquals(out.drafts_examined, 1);
   assertEquals(s.removed, []);
+  assertEquals(s.marked, [D1]);
+});
+
+Deno.test("an abandoned crew draft's resume is removed from the resume bucket", async () => {
+  const files = { [`crew-application-resumes|applications/${D1}/resume`]: [{ name: "a.pdf", created_at: longAgo }] };
+  const s = makeStore({ enabled: true, candidates: [{ draft_id: D1, kind: "crew" }], files });
+  const out = await (await run(s.store, { dry_run: false })).json();
+  assertEquals(out.objects_deleted, 1);
+  assertEquals(s.removed, [`crew-application-resumes:applications/${D1}/resume/a.pdf`]);
   assertEquals(s.marked, [D1]);
 });

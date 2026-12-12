@@ -34,6 +34,7 @@ function fakeDb(o: Opts = {}) {
       if (name === "public_application_reserve_file") return Promise.resolve({ data: o.reserve ?? { status: "ok", bucket: "creator-application-videos" }, error: null });
       if (name === "public_application_submit") return Promise.resolve({ data: o.submitResult ?? "ok", error: null });
       if (name === "public_crew_application_submit") return Promise.resolve({ data: o.submitResult ?? "ok", error: null });
+      if (name === "public_crew_application_reserve_resume") return Promise.resolve({ data: o.reserve ?? { status: "ok", bucket: "crew-application-resumes" }, error: null });
       return Promise.resolve({ data: null, error: { message: "unexpected" } });
     },
     storage: {
@@ -130,6 +131,20 @@ Deno.test("submit succeeds when every named file exists in the draft folder", as
   assert(db.listed.every((l) => l.includes(`applications/${DRAFT}/`)));
 });
 
+Deno.test("submit: the creator YouTube field takes only a youtube.com or youtu.be address", async () => {
+  for (const ok of ["https://www.youtube.com/@casey", "https://youtu.be/abc123", "http://m.youtube.com/channel/x", "https://youtube.com/watch?v=1"]) {
+    const res = await mod.handler(req({ kind: "creator", action: "submit", draft_id: DRAFT, payload: { ...PAYLOAD, socials: { youtube: ok } } }), fakeDb({ files: FILES }));
+    assertEquals(res.status, 200, ok);
+  }
+  for (const bad of ["https://vimeo.com/x", "youtube", "javascript:alert(1)", "https://youtube.com.evil.example/x", "https://notyoutube.com/x"]) {
+    const db = fakeDb({ files: FILES });
+    const res = await mod.handler(req({ kind: "creator", action: "submit", draft_id: DRAFT, payload: { ...PAYLOAD, socials: { youtube: bad } } }), db);
+    assertEquals(res.status, 400, bad);
+    assertEquals((await res.json()).field, "youtube");
+    assert(!db.calls.some((c) => c.name === "public_application_submit"));
+  }
+});
+
 Deno.test("submit: a file that was never uploaded, or another application's file, is refused before any write", async () => {
   const db = fakeDb({ files: FILES.slice(0, 3) });
   assertEquals((await mod.handler(req({ kind: "creator", action: "submit", draft_id: DRAFT, payload: PAYLOAD }), db)).status, 400);
@@ -187,6 +202,40 @@ Deno.test("crew: upload_url is refused before any database call", async () => {
   const res = await mod.handler(req({ kind: "crew", action: "upload_url", draft_id: DRAFT, file_kind: "video", size: 1, mime: "video/mp4" }), db);
   assertEquals(res.status, 400);
   assertEquals(db.calls.length, 0);
+});
+
+Deno.test("crew: upload_url for a resume reserves a slot and signs a path in the draft's resume folder", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ kind: "crew", action: "upload_url", draft_id: DRAFT, file_kind: "resume", size: 2048, mime: "application/pdf" }), db);
+  assertEquals(res.status, 200);
+  const out = await res.json();
+  assertEquals(out.bucket, "crew-application-resumes");
+  assert(new RegExp(`^applications/${DRAFT}/resume/[0-9a-f]{24}\\.pdf$`).test(out.path), out.path);
+  const call = db.calls.find((c) => c.name === "public_crew_application_reserve_resume")!;
+  assertEquals(call.args, { p_draft_id: DRAFT, p_size: 2048, p_mime: "application/pdf" });
+  const docx = await mod.handler(req({ kind: "crew", action: "upload_url", draft_id: DRAFT, file_kind: "resume", size: 10, mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }), fakeDb());
+  assert((await docx.json()).path.endsWith(".docx"));
+});
+
+Deno.test("crew: resume upload_url maps the database's refusals", async () => {
+  const cases: [string, number][] = [["bad_type", 400], ["too_large", 413], ["too_many", 400], ["expired", 410], ["not_found", 404], ["quota", 429]];
+  for (const [status, code] of cases) {
+    const res = await mod.handler(req({ kind: "crew", action: "upload_url", draft_id: DRAFT, file_kind: "resume", size: 1, mime: "application/pdf" }), fakeDb({ reserve: { status } }));
+    assertEquals(res.status, code, status);
+  }
+  assertEquals((await mod.handler(req({ kind: "crew", action: "upload_url", draft_id: "x", file_kind: "resume", size: 1, mime: "application/pdf" }), fakeDb())).status, 400);
+  assertEquals((await mod.handler(req({ kind: "creator", action: "upload_url", draft_id: DRAFT, file_kind: "resume", size: 1, mime: "application/pdf" }), fakeDb())).status, 400);
+});
+
+Deno.test("crew: a named resume must exist in the draft's resume folder", async () => {
+  const path = `applications/${DRAFT}/resume/abc.pdf`;
+  const missing = fakeDb();
+  assertEquals((await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT, payload: { ...CREW, resume_path: path } }), missing)).status, 400);
+  assert(!missing.calls.some((c) => c.name === "public_crew_application_submit"));
+  const present = fakeDb({ files: [path] });
+  const res = await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT, payload: { ...CREW, resume_path: path, resume_name: "Casey CV.pdf" } }), present);
+  assertEquals(res.status, 200);
+  assertEquals(present.listed, [`crew-application-resumes/applications/${DRAFT}/resume`]);
 });
 
 Deno.test("crew: submit calls the crew function and lists no storage", async () => {
