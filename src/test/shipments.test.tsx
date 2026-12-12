@@ -48,6 +48,12 @@ vi.mock("@/features/dashboard/shipmentsApi", () => ({
   deleteStudioShipment: (...a: unknown[]) => api.deleteStudioShipment(...a),
 }));
 
+// The Tracking box (US-021) has its own tests in shipmentTracking.test.tsx; here it loads nothing.
+vi.mock("@/features/dashboard/shipmentTrackingApi", () => ({
+  loadTracked: () => Promise.resolve([]), saveTracked: vi.fn(), markCreatorConfirmed: vi.fn(), addTracked: vi.fn(), deleteTracked: vi.fn(),
+  loadProductionChoices: () => Promise.resolve([]),
+}));
+
 import { answerConfirm } from "@/test/productionConfirm";
 import ShipmentsPage from "@/features/dashboard/ShipmentsPage";
 import { EMPTY_STUDIO_FORM, filterShipments, formToStudioArgs, fromCreator, fromStudio, isCreatorShipment, shipmentEventsByDay, shipmentStatus, trackingUrl, DEFAULT_SHIPMENT_FILTERS } from "@/features/dashboard/shipmentsModel";

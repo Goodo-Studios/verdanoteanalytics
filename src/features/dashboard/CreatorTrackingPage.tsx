@@ -31,6 +31,7 @@ import {
   monthLabel,
   parseMonth,
   reminderChecked,
+  shipmentField,
   sortRows,
   type ColumnDef,
   type Field,
@@ -211,6 +212,10 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   };
 
   const renderCell = (row: TrackingRow, col: ColumnDef) => {
+    if (shipmentField(row, col.field)) {
+      const v = (row[col.field] as string | null) ?? "";
+      return <span className="block truncate px-1 text-xs" data-testid={`from-shipment-${row.id}-${col.field}`} title="From the linked shipment; change it on Shipments">{v || "-"} <span className="text-muted-foreground">(shipment)</span></span>;
+    }
     switch (col.kind) {
       case "client":
         return <span className="text-xs font-medium">{clientName(row.client_slug)}</span>;

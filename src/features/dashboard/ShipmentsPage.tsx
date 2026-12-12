@@ -6,6 +6,8 @@
 // numbers link to the carrier's public page; nothing calls a carrier.
 // The Calendar view (US-035) shows both lanes on a month grid: expected
 // dates (ETAs) while in transit, delivered dates and creator footage due dates.
+// The Tracking box (US-021, ShipmentTrackingSection) keeps carrier, tracking number, status, ETA
+// and delivered date in one place for each lane.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -39,6 +41,7 @@ import {
   shipmentStatus,
   studioToForm,
   trackingUrl,
+  carrierName,
   type ShipmentFilters,
   type ShipmentRow,
   type StudioForm,
@@ -46,6 +49,7 @@ import {
 } from "./shipmentsModel";
 import { errorText, formatDay, todayValue } from "./model";
 import { monthGrid, monthLabel, shiftMonth } from "./productionModel";
+import { ShipmentTrackingSection } from "./ShipmentTrackingSection";
 
 const STATUS_KEY: Record<string, string> = { not_shipped: "draft", in_transit: "in_progress", stuck: "blocked", delivered: "done", footage_due: "waiting", footage_overdue: "late" };
 
@@ -261,7 +265,7 @@ export default function ShipmentsPage() {
         const track = trackingUrl(r.carrier, r.trackingNumber);
         return (
           <>
-            {r.carrier && <span>{r.carrier} </span>}
+            {carrierName(r.carrier, r.trackingNumber) && <span data-testid={`carrier-${r.key}`}>{carrierName(r.carrier, r.trackingNumber)} </span>}
             {track ? <a href={track} target="_blank" rel="noopener noreferrer" className="underline">{r.trackingNumber}</a> : r.trackingNumber ?? ""}
           </>
         );
@@ -340,6 +344,8 @@ export default function ShipmentsPage() {
       ) : (
         <Button type="button" size="sm" variant="outline" onClick={() => { setEditing("new"); setError(null); setNotice(null); }}>Add studio shipment</Button>
       ))}
+
+      {view === "table" && <ShipmentTrackingSection lane={filters.lane === "creators" ? "creator" : "studio"} brands={brands} studio={data?.studio ?? []} clientName={clientName} />}
 
       <FilterBar search={{ value: filters.search, onChange: (v) => set({ search: v }), label: "Search shipments", placeholder: "Search recipient, contents, carrier, tracking, notes" }}>
         <SelectField label="Client filter" hideLabel value={filters.client} onChange={(e) => set({ client: e.target.value })} placeholder="Every client" options={laneClients.map((c) => ({ value: c, label: clientName(c) }))} />

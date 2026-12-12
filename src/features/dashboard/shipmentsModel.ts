@@ -6,6 +6,8 @@
 // the database sets that follow-up date when the delivery is recorded
 // (set_creator_assignment_delivery). Pure helpers only.
 
+import { extractTracking } from "@/lib/carrierTracking";
+
 export const FOOTAGE_DUE_DAYS = 5;
 export const CARRIER_SUGGESTIONS = ["UPS", "FedEx", "USPS", "DHL", "Amazon"] as const;
 
@@ -114,11 +116,22 @@ const TRACKING: Record<string, (n: string) => string> = {
   amazon: (n) => `https://track.amazon.com/tracking/${n}`,
 };
 
-/** The carrier's public tracking page. Opening it only reads; nothing is created at the carrier. */
+/**
+ * The carrier's public tracking page. Opening it only reads; nothing is created at the carrier.
+ * A typed carrier we know is used as typed; otherwise (no carrier, as in the whole creators lane,
+ * or one we do not know) the carrier is worked out from the number (US-021), and a number we
+ * cannot place goes to a universal lookup.
+ */
 export function trackingUrl(carrier: string | null, tracking: string | null): string | null {
-  if (!carrier || !tracking?.trim()) return null;
-  const build = TRACKING[carrier.toLowerCase().replace(/[^a-z0-9]/g, "")];
-  return build ? build(encodeURIComponent(tracking.trim())) : null;
+  if (!tracking?.trim()) return null;
+  const build = carrier ? TRACKING[carrier.toLowerCase().replace(/[^a-z0-9]/g, "")] : undefined;
+  if (build) return build(encodeURIComponent(tracking.trim()));
+  return extractTracking(tracking)[0]?.url ?? null;
+}
+
+/** The carrier to show: as typed, else detected from the number. */
+export function carrierName(carrier: string | null, tracking: string | null): string | null {
+  return carrier?.trim() || extractTracking(tracking)[0]?.carrier || null;
 }
 
 export interface ShipmentFilters {

@@ -216,6 +216,18 @@ describe("Creator tracking page", () => {
     await waitFor(() => expect(api.deleteRow).toHaveBeenCalledWith("late"));
   });
 
+  it("shows product tracking, ETA and stage from a linked shipment, read only (US-021)", async () => {
+    api.loadTracking.mockResolvedValue([row("ship", { creator_name: "Shipped Creator", product_tracking: "UPS 1Z9", product_eta: "2026-12-20", product_stage: "Delivered", prop_tracking: "typed prop", shipment_tracking: [{ item: "product" }] })]);
+    renderAt();
+    await screen.findByTestId("tracking-row-ship");
+    expect(screen.getByTestId("from-shipment-ship-product_stage").textContent).toMatch(/Delivered/);
+    expect(screen.getByTestId("from-shipment-ship-product_tracking").textContent).toMatch(/UPS 1Z9/);
+    expect(screen.getByTestId("from-shipment-ship-product_eta").textContent).toMatch(/2026-12-20/);
+    expect(screen.getByTestId("cell-ship-product_stage").getAttribute("data-tone")).toBe("done");
+    expect(screen.queryByLabelText("Product stage for Shipped Creator")).toBeNull();
+    expect((screen.getByLabelText("Prop Tracking for Shipped Creator") as HTMLInputElement).value).toBe("typed prop");
+  });
+
   it("shows an empty month plainly", async () => {
     api.loadTracking.mockResolvedValue([]);
     renderAt("?month=2026-04");
