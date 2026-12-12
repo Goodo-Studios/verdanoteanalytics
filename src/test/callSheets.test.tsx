@@ -115,6 +115,19 @@ describe("call sheets page", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("shows one client's shoots from an Overview link (?only=), and all again on request (US-039)", async () => {
+    render(
+      <MemoryRouter initialEntries={["/employee/call-sheets?only=pine"]}>
+        <Routes><Route path="/employee/call-sheets" element={<CallSheetsPage />} /></Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByTestId("call-sheet-shoot-s2");
+    expect(screen.queryByTestId("call-sheet-shoot-s1")).toBeNull();
+    expect(screen.getByTestId("only-client").textContent).toContain("Demo Pine");
+    fireEvent.click(screen.getByRole("button", { name: "Show all clients" }));
+    await screen.findByTestId("call-sheet-shoot-s1");
+  });
+
   it("shows upcoming shoots with the sheet, crew, link and the Verdanote note", async () => {
     renderPage();
     const card = await screen.findByTestId("call-sheet-shoot-s1");

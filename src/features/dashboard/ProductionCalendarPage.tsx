@@ -22,6 +22,7 @@ import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, SelectFiel
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { castActorOntoShoot, confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadBookingsOn, loadCalendar, searchActors, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type ActorOption, type CalendarData } from "./productionApi";
+import { shootInvolvesClient } from "./productionOverviewModel";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import { AssetStatusChip } from "@/features/home/AssetStatusChip";
 import { useAssetStatuses } from "@/hooks/useTaskStatuses";
@@ -285,6 +286,10 @@ export default function ProductionCalendarPage() {
   const prefix = useRolePrefix();
   const [params, setParams] = useSearchParams();
   const rawView = params.get("view");
+  // ?only=<client> (from Production > Overview, US-039): that client's shoots and shoots carrying its assets.
+  const only = params.get("only") ?? "";
+  const withOnly = (p: Record<string, string>): Record<string, string> => (only ? { ...p, only } : p);
+  const showAllClients = () => { const next = new URLSearchParams(params); next.delete("only"); setParams(next, { replace: true }); };
   const view = rawView === "list" ? "list" : rawView === "day" ? "day" : "month";
   const dayParam = view === "day" ? parseDay(params.get("day")) : null;
   const month = dayParam ? dayParam.slice(0, 7) : parseMonth(params.get("month"), new Date());
@@ -323,22 +328,23 @@ export default function ProductionCalendarPage() {
 
   const names = useMemo(() => new Map(brands.map((b) => [b.slug, b.name])), [brands]);
   const crewName = useMemo(() => new Map((data?.crew ?? []).map((c) => [c.id, c.name])), [data]);
-  const days = useMemo(() => groupByDate(data?.shoots ?? []), [data]);
+  const shownShoots = useMemo(() => (data?.shoots ?? []).filter((s) => !only || shootInvolvesClient(s, only)), [data, only]);
+  const days = useMemo(() => groupByDate(shownShoots), [shownShoots]);
   const castingsOf = (s: Shoot) => (data?.castings ?? []).filter((c) => c.client_slug === s.client_slug);
-  const goMonth = (m: string) => { setPickedDay(null); setParams({ month: m, ...(view === "list" ? { view } : {}) }, { replace: true }); };
-  const goDay = (d: string) => setParams({ month: d.slice(0, 7), view: "day", day: d }, { replace: true });
+  const goMonth = (m: string) => { setPickedDay(null); setParams(withOnly({ month: m, ...(view === "list" ? { view } : {}) }), { replace: true }); };
+  const goDay = (d: string) => setParams(withOnly({ month: d.slice(0, 7), view: "day", day: d }), { replace: true });
   const goView = (v: "month" | "list" | "day") => {
     if (v === "day") {
       const today = todayValue(new Date());
       goDay(pickedDay ?? (today.startsWith(month) ? today : `${month}-01`));
       return;
     }
-    setParams({ month, ...(v === "list" ? { view: v } : {}) }, { replace: true });
+    setParams(withOnly({ month, ...(v === "list" ? { view: v } : {}) }), { replace: true });
   };
   const clientName = (slug: string) => names.get(slug) ?? slug;
   const monthBookings = useMemo(() => bookingsFromCalendar(data?.shoots ?? [], data?.castings ?? []), [data]);
   const grid = useMemo(() => monthGrid(month), [month]);
-  const byDay = useMemo(() => shootsByDay(data?.shoots ?? []), [data]);
+  const byDay = useMemo(() => shootsByDay(shownShoots), [shownShoots]);
   // US-023: each linked asset shows its current ClickUp status, re-read every minute.
   const assetIds = useMemo(() => (data?.shoots ?? []).flatMap((s) => (s.shoot_assets ?? []).map((a) => a.clickup_task_id)), [data]);
   const assetStatuses = useAssetStatuses(assetIds).data;
@@ -416,6 +422,12 @@ export default function ProductionCalendarPage() {
   return (
     <PageShell data-testid="production-calendar-page">
       <PageHeader title="Production calendar" description="Booked shoots by day: location, confirmed talent, schedule blocks and call sheets." />
+      {only && (
+        <p className="flex flex-wrap items-center gap-2 rounded border bg-muted/40 px-2 py-1 text-sm" data-testid="only-client">
+          Showing {clientName(only)} only.
+          <Button type="button" size="sm" variant="link" className="h-auto p-0" onClick={showAllClients}>Show all clients</Button>
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {view === "day" && day ? (
           <>

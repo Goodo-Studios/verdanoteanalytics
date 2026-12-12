@@ -47,6 +47,8 @@ export const SECTIONS: SectionDef[] = [
     label: "Production",
     description: "Shoots, call sheets, casting, crew, contractor invoices, locations, props, products, bins and shipments.",
     tabs: [
+      // US-039: first, so it is the Production landing tab.
+      { slug: "overview", label: "Overview", page: "productionOverview", legacy: [] },
       { slug: "calendar", label: "Production calendar", page: "productionCalendar", legacy: ["/production-calendar"] },
       { slug: "call-sheets", label: "Call sheets", page: "callSheets", legacy: ["/call-sheets"] },
       { slug: "casting", label: "Casting", page: "casting", legacy: ["/casting"], usesClient: true },

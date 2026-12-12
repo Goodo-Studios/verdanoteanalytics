@@ -8,7 +8,7 @@
 // link shows how often it was opened.
 // Not ported: Goodo OS's immutable published versions and the talent portal.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, TextField, TextareaField, useConfirm } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
@@ -119,6 +119,10 @@ function TalentEditor({ line, busy, onSave, onCancel }: { line: TalentLine; busy
 
 export default function CallSheetsPage() {
   const prefix = useRolePrefix();
+  // ?only=<client> (from Production > Overview, US-039): that client's shoots only.
+  const [params, setParams] = useSearchParams();
+  const only = params.get("only") ?? "";
+  const showAllClients = () => { const next = new URLSearchParams(params); next.delete("only"); setParams(next, { replace: true }); };
   const [data, setData] = useState<CallSheetsData | null>(null);
   const [names, setNames] = useState<Map<string, string>>(new Map());
   const [showPast, setShowPast] = useState(false);
@@ -145,7 +149,7 @@ export default function CallSheetsPage() {
     loadBrandsAndTeam().then((b) => setNames(new Map(b.brands.map((x) => [x.slug, x.name]))), () => setNames(new Map()));
   }, [load]);
 
-  const { upcoming, past } = useMemo(() => splitShoots(data?.shoots ?? [], today), [data, today]);
+  const { upcoming, past } = useMemo(() => splitShoots((data?.shoots ?? []).filter((s) => !only || s.client_slug === only), today), [data, today, only]);
   const crewNames = useMemo(() => new Map((data?.crew ?? []).map((c) => [c.id, `${c.name} (${c.role})`])), [data]);
 
   const run = async (fn: () => Promise<string>): Promise<boolean> => {
@@ -321,6 +325,12 @@ export default function CallSheetsPage() {
   return (
     <PageShell data-testid="call-sheets-page">
       <PageHeader title="Call sheets" description="One call sheet per shoot: call time, wrap, notes, crew, and a line for each confirmed talent." />
+      {only && (
+        <p className="flex flex-wrap items-center gap-2 rounded border bg-muted/40 px-2 py-1 text-sm" data-testid="only-client">
+          Showing {names.get(only) ?? only} only.
+          <Button type="button" size="sm" variant="link" className="h-auto p-0" onClick={showAllClients}>Show all clients</Button>
+        </p>
+      )}
       <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900" data-testid="call-sheets-old-dashboard-note">
         Crew and clients open call sheets on Verdanote with no login. Links never expire; Revoke stops a link at once. Talent lines, rate notes and internal notes are staff only and never appear on the public page.
       </p>
