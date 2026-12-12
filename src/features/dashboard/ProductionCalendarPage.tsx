@@ -6,6 +6,9 @@
 // schedule, edit and delete shoots, confirm and remove talent, and add, edit
 // and delete blocks, all through the checked functions. Casting itself is on
 // the Casting page and call sheets on the Call sheets page.
+// US-008: a shoot links to the ClickUp assets being shot (shoot_assets), several per shoot and
+// from more than one client on a shared day. The shoot dialogs have an Assets picker that searches
+// a client's ClickUp assets by name; each linked asset on the entry opens the asset's task panel.
 // The month view places shoots on their days; a day or the New shoot button opens
 // the shoot form. The list view is kept as a toggle. Not ported: the Google Calendar sync.
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -14,8 +17,14 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
-import { confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadCalendar, unconfirmTalent, updateBlock, updateShoot, type CalendarData } from "./productionApi";
+import { confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadCalendar, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type CalendarData } from "./productionApi";
+import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import {
+  addPicked,
+  assetLabel,
+  sortAssets,
+  type AssetOption,
+  type PickedAsset,
   EMPTY_BLOCK_FORM,
   activeClientOptions,
   monthGrid,
@@ -49,6 +58,62 @@ function messageOf(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
 }
 
+function AssetPicker({ picked, brands, defaultClient, onChange }: {
+  picked: PickedAsset[]; brands: BrandOption[]; defaultClient: string; onChange: (next: PickedAsset[]) => void;
+}) {
+  const [client, setClient] = useState(defaultClient);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<AssetOption[] | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const names = useMemo(() => new Map(brands.map((b) => [b.slug, b.name])), [brands]);
+  useEffect(() => { if (!client && defaultClient) setClient(defaultClient); }, [client, defaultClient]);
+  useEffect(() => {
+    if (!client) { setHits(null); return; }
+    let live = true;
+    const t = setTimeout(() => {
+      searchClientAssets(client, query).then(
+        (rows) => { if (live) { setHits(rows); setSearchError(null); } },
+        () => { if (live) { setHits([]); setSearchError("Could not search this client's assets."); } },
+      );
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [client, query]);
+  const pickedIds = new Set(picked.map((p) => p.clickup_task_id));
+  const open = (hits ?? []).filter((h) => !pickedIds.has(h.clickup_task_id));
+  return (
+    <fieldset className="space-y-2 rounded border p-2 sm:col-span-3" data-testid="asset-picker">
+      <legend className="px-1 text-xs font-semibold">Assets</legend>
+      {picked.length === 0 ? <p className="text-xs text-muted-foreground">No assets linked yet.</p> : (
+        <ul className="space-y-1 text-xs" aria-label="Linked assets">
+          {picked.map((p) => (
+            <li key={p.clickup_task_id} className="flex items-center gap-2" data-testid={`picked-${p.clickup_task_id}`}>
+              <span className="font-medium">{p.asset_name}</span>
+              <span className="text-muted-foreground">{names.get(p.client_slug) ?? p.client_slug}</span>
+              <Button type="button" variant="link" size="sm" className={LINK_BTN} aria-label={`Remove ${p.asset_name} from the shoot`} onClick={() => onChange(picked.filter((x) => x.clickup_task_id !== p.clickup_task_id))}>remove</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="grid gap-2 sm:grid-cols-2">
+        <SelectField label="Asset client" value={client} onChange={(e) => setClient(e.target.value)} placeholder="Pick a client" options={activeClientOptions(brands, client).map((b) => ({ value: b.slug, label: b.name }))} />
+        <TextField label="Search assets" placeholder="Asset name" value={query} disabled={!client} onChange={(e) => setQuery(e.target.value)} />
+      </div>
+      {searchError && <p className="text-xs text-destructive">{searchError}</p>}
+      {client && hits && (open.length === 0 ? <p className="text-xs text-muted-foreground">{hits.length === 0 ? "No ClickUp assets match." : "Every match is already linked."}</p> : (
+        <ul className="max-h-40 space-y-1 overflow-y-auto text-xs" aria-label="Matching assets">
+          {open.map((h) => (
+            <li key={h.clickup_task_id}>
+              <Button type="button" variant="outline" size="sm" className="h-auto px-2 py-0.5 text-xs" aria-label={`Add ${assetLabel(h)}`} onClick={() => onChange(addPicked(picked, h))}>
+                + {assetLabel(h)}{h.stage ? <span className="ml-1 text-muted-foreground">({h.stage})</span> : null}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </fieldset>
+  );
+}
+
 function ShootEditor({ initial, title, busy, brands, locations, fixedClient, onSave, onCancel }: {
   initial: ShootForm; title: string; busy: boolean; brands: BrandOption[]; locations: Option[]; fixedClient: boolean; onSave: (f: ShootForm) => void; onCancel: () => void;
 }) {
@@ -63,6 +128,7 @@ function ShootEditor({ initial, title, busy, brands, locations, fixedClient, onS
         <SelectField label="Shoot location" value={form.location_id} onChange={(e) => set({ location_id: e.target.value })} placeholder="Typed below, or none" options={locations.map((l) => ({ value: l.id, label: l.name }))} />
         {!form.location_id && <TextField label="Typed location" value={form.location} onChange={(e) => set({ location: e.target.value })} />}
         <TextField label="Shoot notes" className="sm:col-span-2" value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
+        <AssetPicker picked={form.assets} brands={brands} defaultClient={form.client_slug} onChange={(assets) => set({ assets })} />
       </div>
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving..." : "Save shoot"}</Button>
@@ -113,6 +179,8 @@ export default function ProductionCalendarPage() {
   const view = params.get("view") === "list" ? "list" : "month";
   const [editingShoot, setEditingShoot] = useState<string | null>(null);
   const [editingBlock, setEditingBlock] = useState<{ shootId: string; block: ShootBlock | null } | null>(null);
+  const [openAsset, setOpenAsset] = useState<string | null>(null);
+  const closeAsset = useCallback(() => setOpenAsset(null), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -171,10 +239,15 @@ export default function ProductionCalendarPage() {
       setError(e instanceof Error ? e.message : "Check the form.");
       return;
     }
+    const before = id ? data?.shoots.find((s) => s.id === id) : undefined;
+    const assetsChanged = JSON.stringify(sortAssets(before?.shoot_assets).map((a) => a.clickup_task_id)) !== JSON.stringify(form.assets.map((a) => a.clickup_task_id));
     void run(async () => {
+      let shootId = id;
       if (id) await updateShoot(id, args);
-      else await createShoot(args);
-      return `Shoot saved for ${names.get(args.p_client_slug) ?? args.p_client_slug} on ${formatDay(args.p_shoot_date)}.`;
+      else shootId = await createShoot(args);
+      if (shootId && assetsChanged) await setShootAssets(shootId, form.assets);
+      const n = form.assets.length;
+      return `Shoot saved for ${names.get(args.p_client_slug) ?? args.p_client_slug} on ${formatDay(args.p_shoot_date)}${n ? ` with ${n} ${n === 1 ? "asset" : "assets"}` : ""}.`;
     }).then((ok) => {
       if (!ok) return;
       setAdding(false);
@@ -279,6 +352,15 @@ export default function ProductionCalendarPage() {
                     <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void removeShoot(s)}>Delete shoot</Button>
                   </div>
                   {s.notes && <p className="text-xs text-muted-foreground">{s.notes}</p>}
+                  <div className="mt-1 text-xs" data-testid={`shoot-assets-${s.id}`}>
+                    <span className="font-semibold">Assets: </span>
+                    {sortAssets(s.shoot_assets).length === 0 ? <span className="text-muted-foreground">none linked.</span> : sortAssets(s.shoot_assets).map((a) => (
+                      <span key={a.clickup_task_id} className="mr-3" data-testid={`shoot-asset-${a.clickup_task_id}`}>
+                        <button type="button" className="underline" onClick={() => setOpenAsset(a.clickup_task_id)}>{assetLabel(a)}</button>
+                        <span className="ml-1 text-muted-foreground">({names.get(a.client_slug) ?? a.client_slug})</span>
+                      </span>
+                    ))}
+                  </div>
                   {editingShoot === s.id && (
                     <ShootEditor initial={shootToForm(s)} title="Edit shoot" busy={busy} brands={brands} locations={data.locations} fixedClient onSave={(f) => saveShoot(f, s.id)} onCancel={() => setEditingShoot(null)} />
                   )}
@@ -327,6 +409,7 @@ export default function ProductionCalendarPage() {
         </>
       )}
       {dialog}
+      <OpenAssetPanel clickupTaskId={openAsset} onClose={closeAsset} />
     </PageShell>
   );
 }
