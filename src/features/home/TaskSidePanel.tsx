@@ -230,7 +230,12 @@ export function TaskSidePanel({ task, today, onClose }: { task: MyTaskRow | null
                   </Section>
 
                   <Section title="ClickUp fields" testId="task-panel-fields">
-                    <CustomFields taskId={task.id} detail={detail ?? null} readOnly={!!task.read_only} />
+                    <CustomFields
+                      taskId={task.id}
+                      detail={detail ?? null}
+                      readOnly={!!task.read_only}
+                      commentAuthors={(data?.comments ?? []).map((c) => c.author)}
+                    />
                   </Section>
 
                   {detail?.content_type?.trim() ? <PlaybookLink contentType={detail.content_type} /> : null}

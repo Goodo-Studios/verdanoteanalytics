@@ -66,6 +66,25 @@ describe("parseBrief", () => {
     ]);
   });
 
+  it("folds an untitled column after Visual into Visual, so every column has a title", () => {
+    const text = [
+      "|  | Script | Visual |  |",
+      "| --- | --- | --- | --- |",
+      '| Hook | Half-used tub?<br> | Cabinet opens.<br><br> | "4 tubs bought. 0 finished." |',
+      "| Body | Four of them. | Tubs on the counter. |  |",
+    ].join("\n");
+    expect(parseBrief(text)).toEqual([
+      {
+        kind: "table",
+        header: ["", "Script", "Visual"],
+        rows: [
+          ["Hook", "Half-used tub?", 'Cabinet opens.\n\n"4 tubs bought. 0 finished."'],
+          ["Body", "Four of them.", "Tubs on the counter."],
+        ],
+      },
+    ]);
+  });
+
   it("drops an empty first column but keeps a column with content", () => {
     expect(parseBrief("| | Headline |\n|---|---|\n| | Drink your collagen |")).toEqual([
       { kind: "table", header: ["Headline"], rows: [["Drink your collagen"]] },

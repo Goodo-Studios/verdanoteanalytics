@@ -190,6 +190,13 @@ describe("what the modal shows", () => {
     expect(screen.queryByRole("button", { name: "Edit reviewed by" })).toBeNull();
   });
 
+  it("names a ClickUp person by ClickUp's own name when they have no Verdanote login", () => {
+    h.detail = { ...DETAIL, clickup_fields: [...FIELDS, { id: "ed", name: "Editor", type: "users", display: "pat@example.test, nobody@example.test" }] };
+    renderPanel();
+    // Pat is a ClickUp assignee but not staff; the unknown email stays as it is.
+    expect(within(row("task-cf-ed")).getByText("Pat Editor, nobody@example.test")).toBeInTheDocument();
+  });
+
   it("groups the ClickUp fields and folds the empty ones away", () => {
     renderPanel();
     const groupOf = (id: string) => row(id).closest("[data-testid^='task-cf-group-']")?.getAttribute("data-testid");
