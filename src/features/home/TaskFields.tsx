@@ -399,11 +399,11 @@ function BriefBlockView({ block }: { block: BriefBlock }) {
 }
 
 /** The brief laid out: headings, paragraphs, lists and the script and copy tables. */
-export function BriefView({ text }: { text: string }) {
+export function BriefView({ text, fullHeight = false }: { text: string; fullHeight?: boolean }) {
   const blocks = parseBrief(text);
   if (blocks.length === 0) return <p className="text-sm text-muted-foreground">No brief yet.</p>;
   return (
-    <div className="max-h-[36rem] space-y-3 overflow-y-auto text-sm leading-relaxed" data-testid="task-panel-brief-view">
+    <div className={fullHeight ? "space-y-3 text-sm leading-relaxed" : "max-h-[36rem] space-y-3 overflow-y-auto text-sm leading-relaxed"} data-testid="task-panel-brief-view">
       {blocks.map((b, i) => (
         <BriefBlockView key={i} block={b} />
       ))}

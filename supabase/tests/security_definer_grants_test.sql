@@ -137,7 +137,10 @@ INSERT INTO allow
     -- OS-021: client invites. Each refuses anyone who is not a builder.
     'os_client_invite_save_template', 'os_client_invite_approve_template', 'os_client_invite_create_batch',
     'os_client_invite_add_contact', 'os_client_invite_remove_contact', 'os_client_invite_approve_batch',
-    'os_client_invite_confirm_guest_removal', 'os_client_invite_pilot_status'
+    'os_client_invite_confirm_guest_removal', 'os_client_invite_pilot_status',
+    -- US-007: make or reuse an asset's brief link, and revoke it (20261221054632). Both refuse anyone
+    -- who is not builder or employee; tested in asset_brief_links_test.sql.
+    'asset_brief_link_for_task', 'revoke_asset_brief_link'
   ]);
 
 -- SECURITY DEFINER functions in public (extension functions excluded).

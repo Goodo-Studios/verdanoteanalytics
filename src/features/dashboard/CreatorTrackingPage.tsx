@@ -4,13 +4,15 @@
 // like her monthly tabs, every cell edited inline (saved on change, no form), and status cells
 // colored green (done), amber (in progress) or red (late) so anything not green stands out.
 // The client picker at the top of the section filters by client; the month, status and
-// "Not green" filters are on the page. Clicking a linked asset opens its task panel.
+// "Not green" filters are on the page. Clicking a linked asset opens its task panel, and a linked
+// asset has "Copy brief link" (US-007) for the creator's no-login brief.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, useConfirm } from "@/components/page-kit";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
+import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
 import {
@@ -67,7 +69,12 @@ function AssetCell({ row, onOpen, onLink }: { row: TrackingRow; onOpen: (id: str
   const [picking, setPicking] = useState(false);
   const name = (row.asset_name ?? "").trim();
   if (row.clickup_task_id) {
-    return <button type="button" className="w-full truncate text-left text-xs font-medium underline" title={name} onClick={() => onOpen(row.clickup_task_id!)}>{name || "Untitled asset"}</button>;
+    return (
+      <div className="text-xs">
+        <button type="button" className="w-full truncate text-left font-medium underline" title={name} onClick={() => onOpen(row.clickup_task_id!)}>{name || "Untitled asset"}</button>
+        <BriefLinkControls compact clickupTaskId={row.clickup_task_id} clientSlug={row.client_slug} />
+      </div>
+    );
   }
   return (
     <div className="text-xs">

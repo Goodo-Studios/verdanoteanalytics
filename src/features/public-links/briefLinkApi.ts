@@ -1,0 +1,54 @@
+// Staff side of the brief link per asset (US-007). Staff make or reuse one link per ClickUp asset,
+// copy it, see how often it was opened, and revoke it. Writes go through the checked functions of
+// migration 20261221054632 (staff only); the open count is read from public_link_registry.
+import { supabase } from "@/integrations/supabase/client";
+import { generateBoardToken } from "@/features/dashboard/approvalBoardsModel";
+import type { LinkStat } from "./linkStats";
+
+export interface BriefLink {
+  id: string;
+  clickup_task_id: string;
+  token: string;
+  created_at: string;
+}
+
+interface Result<T> {
+  data: T | null;
+  error: { message: string; code?: string } | null;
+}
+type Q<T> = PromiseLike<Result<T>> & {
+  eq(c: string, v: unknown): Q<T>;
+  maybeSingle(): PromiseLike<Result<T extends (infer R)[] ? R : T>>;
+};
+interface Untyped {
+  from(t: string): { select<T = unknown[]>(c: string): Q<T> };
+  rpc<T = unknown>(name: string, args: Record<string, unknown>): PromiseLike<Result<T>>;
+}
+const db = supabase as unknown as Untyped;
+
+function fail(e: { message: string } | null, fallback: string): never {
+  throw new Error(e?.message || fallback);
+}
+
+/** The asset's live link, or null when it has none. */
+export async function loadBriefLink(clickupTaskId: string): Promise<{ link: BriefLink | null; stat: LinkStat | null }> {
+  const { data, error } = await db.from("asset_brief_links").select<BriefLink[]>("id, clickup_task_id, token, created_at").eq("clickup_task_id", clickupTaskId).eq("revoked", false).maybeSingle();
+  if (error) fail(error, "The brief link could not load.");
+  if (!data) return { link: null, stat: null };
+  const s = await db.from("public_link_registry").select<LinkStat[]>("open_count, last_opened_at").eq("link_type", "asset_brief").eq("link_id", data.id).maybeSingle();
+  return { link: data, stat: s.data ?? null };
+}
+
+/** The asset's live link, made now when it has none. */
+export async function ensureBriefLink(clickupTaskId: string, clientSlug: string | null): Promise<BriefLink> {
+  const { data, error } = await db.rpc<BriefLink[]>("asset_brief_link_for_task", { p_clickup_task_id: clickupTaskId, p_new_token: generateBoardToken(), p_client_slug: clientSlug });
+  if (error) fail(error, "The brief link could not be made.");
+  const row = Array.isArray(data) ? data[0] : null;
+  if (!row) throw new Error("The brief link could not be made.");
+  return row;
+}
+
+export async function revokeBriefLink(id: string): Promise<void> {
+  const { error } = await db.rpc<boolean>("revoke_asset_brief_link", { p_id: id });
+  if (error) fail(error, "The brief link could not be revoked.");
+}

@@ -25,6 +25,13 @@ const SHEET = {
   crew: [{ id: UUID, name: "Bo", role: "DP", phone: "555-0101", email: "bo@example.test", rate_notes: "private" }],
 };
 
+// What the database function answers for a brief link, plus fields it must never pass on.
+const BRIEF = {
+  status: "ok", title: "December Asset 1", client_name: "Glow Co", brief: "## Goal / Angle\nMorning routine\n\n## Examples\nhttps://example.test/ref",
+  strategist_id: "private-person", hooks: ["private hook"], qa_checklist: [{ item: "private qa" }], stuck_reason: "private stuck",
+  comments: [{ body: "private comment" }], clickup_fields: { budget: "private field" }, due_date: "2026-12-20",
+};
+
 interface FakeOpts {
   /** Status the board functions answer for the token. */
   status?: string;
@@ -63,6 +70,11 @@ function fakeDb(opts: FakeOpts = {}) {
         const status = opts.status ?? "ok";
         if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
         return Promise.resolve({ data: name === "public_call_sheet_get" ? SHEET : LOCATIONS, error: null });
+      }
+      if (name === "public_asset_brief_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({ data: BRIEF, error: null });
       }
       if (name === "public_board_vote") {
         const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
@@ -310,6 +322,50 @@ Deno.test("a database error is a 500 with no detail", async () => {
   const orig = db.rpc.bind(db);
   db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_get" ? Promise.resolve({ data: null, error: { message: "secret detail" } }) : orig(name, args));
   const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 500);
+  assert(!(await res.text()).includes("secret detail"));
+});
+
+Deno.test("brief link: title, client and brief only, nothing internal", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  for (const bad of ["private", "strategist", "hooks", "qa_checklist", "stuck", "comments", "clickup_fields", "due_date", "2026-12-20"]) assert(!text.includes(bad), bad);
+  const body = JSON.parse(text);
+  assertEquals(Object.keys(body).sort(), ["brief", "client_name", "title"]);
+  assertEquals(body.title, "December Asset 1");
+  assert(body.brief.includes("Goal / Angle"));
+  const call = db.calls.find((c) => c.name === "public_asset_brief_get")!;
+  assertEquals(call.args.p_token_hash, await sha256Hex(TOKEN));
+  assertEquals(call.args.p_count_open, true);
+});
+
+Deno.test("brief link: a refresh does not count an open", async () => {
+  const db = fakeDb();
+  await mod.handler(req({ type: "brief", action: "get", token: TOKEN, refresh: true }), db);
+  assertEquals(db.calls.find((c) => c.name === "public_asset_brief_get")!.args.p_count_open, false);
+});
+
+Deno.test("brief link: unknown is 404, revoked is 410, and it is read only", async () => {
+  assertEquals((await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
+  const revoked = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ status: "revoked" }));
+  assertEquals(revoked.status, 410);
+  assertEquals((await revoked.json()).error, "revoked");
+  assertEquals((await mod.handler(req({ type: "brief", action: "get" }), fakeDb())).status, 404);
+  for (const action of ["vote", "photo"]) {
+    const db = fakeDb();
+    assertEquals((await mod.handler(req({ type: "brief", action, token: TOKEN }), db)).status, 400);
+    assert(!db.calls.some((c) => c.name === "public_asset_brief_get"));
+  }
+});
+
+Deno.test("brief link: rate limited, and a database error says nothing", async () => {
+  assertEquals((await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ limited: ["ip:"] }))).status, 429);
+  const db = fakeDb();
+  const orig = db.rpc.bind(db);
+  db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_asset_brief_get" ? Promise.resolve({ data: null, error: { message: "secret detail" } }) : orig(name, args));
+  const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), db);
   assertEquals(res.status, 500);
   assert(!(await res.text()).includes("secret detail"));
 });
