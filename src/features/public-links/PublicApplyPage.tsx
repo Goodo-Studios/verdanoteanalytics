@@ -235,7 +235,7 @@ export default function PublicApplyPage({ kind }: { kind: ApplyKind }) {
           <input type="file" accept={LIMITS.headshotTypes.join(",")} className="mt-1 block text-sm" disabled={!draft || filesBusy} onChange={(e) => void pick("headshot", e.currentTarget)} />
         </Field>
         <UploadList items={headshotItems} label="Photo upload" onRetry={(id) => void uploads.retry(id)} onRemove={uploads.remove} />
-        <Field label={`Videos (${videoItems.length} added, ${limits.min} to ${limits.max} needed)`} hint="MP4, MOV or WebM, up to 250 MB each. Keep this page open while they upload.">
+        <Field label={`Videos (${videoItems.length} added, ${limits.min} to ${limits.max} needed)`} hint="MP4, MOV or WebM, up to 500 MB each. Keep this page open while they upload.">
           <input type="file" multiple accept={LIMITS.videoTypes.join(",")} className="mt-1 block text-sm" disabled={!draft || filesBusy} onChange={(e) => void pick("video", e.currentTarget)} />
         </Field>
         <UploadList items={videoItems} label="Added videos" onRetry={(id) => void uploads.retry(id)} onRemove={uploads.remove} />

@@ -22,7 +22,7 @@ export const HONEYPOT_FIELD = "company_website";
 
 export const LIMITS = {
   headshotBytes: 5 * 1024 * 1024,
-  videoBytes: 250 * 1024 * 1024,
+  videoBytes: 500 * 1024 * 1024,
   resumeBytes: 10 * 1024 * 1024,
   videos: { creator: { min: 3, max: 8 }, actor: { min: 1, max: 8 } },
   headshotTypes: ["image/jpeg", "image/png", "image/webp"],
@@ -74,7 +74,7 @@ export function checkFile(file: { name?: string; type: string; size: number }, f
   const types: readonly string[] = fileKind === "headshot" ? LIMITS.headshotTypes : LIMITS.videoTypes;
   const max = fileKind === "headshot" ? LIMITS.headshotBytes : LIMITS.videoBytes;
   if (!types.includes(type)) return fileKind === "headshot" ? "Please use a JPG, PNG or WebP photo." : "Please use an MP4, MOV or WebM video.";
-  if (file.size > max) return fileKind === "headshot" ? "That photo is over 5 MB. Please use a smaller one." : "That video is over 250 MB. Please use a smaller one.";
+  if (file.size > max) return fileKind === "headshot" ? "That photo is over 5 MB. Please use a smaller one." : "That video is over 500 MB. Please use a smaller one.";
   if (file.size < 1) return "That file is empty.";
   return null;
 }
