@@ -186,6 +186,21 @@ describe("Production calendar page", () => {
 
   const renderAt = (q = "?month=2026-12&view=list") => render(<MemoryRouter initialEntries={[`/x${q}`]}><Routes><Route path="/x" element={<ProductionCalendarPage />} /></Routes></MemoryRouter>);
 
+  it("shows one client's shoots (and shoots carrying its assets) from an Overview link, and all again on request (US-039)", async () => {
+    const S3 = shoot("s3", "2026-12-20", { shoot_assets: [{ clickup_task_id: "cu-p", client_slug: "pine", asset_name: "Pine asset", position: 0 }] });
+    api.loadCalendar.mockResolvedValue({ shoots: [S1, S2, S3], castings: CASTINGS, locations: [], crew: [] });
+    renderAt("?month=2026-12&view=list&only=pine");
+    await screen.findByTestId("shoot-s2");
+    expect(screen.getByTestId("shoot-s3")).toBeTruthy();
+    expect(screen.queryByTestId("shoot-s1")).toBeNull();
+    expect(screen.getByTestId("only-client").textContent).toContain("Pinecrest");
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    await waitFor(() => expect(api.loadCalendar).toHaveBeenLastCalledWith("2027-01-01", "2027-01-31"));
+    expect(screen.getByTestId("only-client")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show all clients" }));
+    await waitFor(() => expect(screen.queryByTestId("only-client")).toBeNull());
+  });
+
   it("lists the month's shoots by day with talent, blocks in time order and call sheet state", async () => {
     renderAt();
     const s1 = await screen.findByTestId("shoot-s1");
