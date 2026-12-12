@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   commentError: null as null | { message: string },
   role: undefined as string | undefined,
   shootNotes: [] as unknown[],
+  deliveries: [] as { kind: string; state: string }[],
 }));
 
 vi.mock("@/integrations/supabase/client", () => {
@@ -53,6 +54,7 @@ vi.mock("@/integrations/supabase/client", () => {
         if (fn === "post_task_comment") return Promise.resolve({ data: h.commentError ? null : 1, error: h.commentError });
         if (fn === "os_task_status_options") return Promise.resolve({ data: [], error: null });
         if (fn === "list_task_shoot_notes") return Promise.resolve({ data: h.shootNotes, error: null });
+        if (fn === "os_my_clickup_delivery") return Promise.resolve({ data: h.deliveries, error: null });
         return Promise.resolve({ data: [], error: null });
       },
     },
@@ -157,6 +159,7 @@ beforeEach(() => {
   h.updateError = null;
   h.rpcError = null;
   h.commentError = null;
+  h.deliveries = [];
 });
 
 /** Every value shows as text first; its pencil button opens the input. */
@@ -164,6 +167,19 @@ const open = (label: string) => fireEvent.click(screen.getByRole("button", { nam
 const showEmpty = () => fireEvent.click(screen.getByRole("button", { name: /^Show \d+ empty fields?$/ }));
 
 describe("what the modal shows", () => {
+  it("warns staff before reposting a comment and distinguishes a pending status", async () => {
+    h.role = "employee";
+    h.deliveries = [{ kind: "comment", state: "failed" }, { kind: "status", state: "queued" }];
+    try {
+      renderPanel();
+      expect(await screen.findByText(/Your comment could not be confirmed/)).toBeTruthy();
+      expect(screen.getByText(/Your status change is waiting/)).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Check task in ClickUp" })).toHaveAttribute("href", "https://app.clickup.com/t/abc");
+    } finally {
+      h.role = undefined;
+    }
+  });
+
   it("shows the brief laid out, the details and the custom fields as text, not inputs", async () => {
     renderPanel();
     const brief = row("task-panel-brief");

@@ -10,6 +10,7 @@ import { useCachedMedia } from "@/hooks/useCachedMedia";
 import { safeExternalHref } from "@/lib/safe-url";
 
 import { CreativeMetrics } from "@/components/creative-detail/CreativeMetrics";
+import { ApprovedCut } from "@/features/cut-review/ApprovedCut";
 import { RetentionCurveChart } from "@/components/creative-detail/RetentionCurveChart";
 import { CreativeTagEditor } from "@/components/creative-detail/CreativeTagEditor";
 
@@ -435,6 +436,7 @@ export const CreativeDetailModal = forwardRef<HTMLDivElement, CreativeDetailModa
           vaultItemId={vaultItemId}
           vaultShareToken={vaultShareToken}
         />
+        {canEdit && open && <ApprovedCut accountId={creative.account_id} adId={creative.ad_id} />}
         <Tabs defaultValue="details" className="w-full">
           <TabsList className="w-full flex-wrap h-auto">
             <TabsTrigger value="details" className="flex-1">Details</TabsTrigger>

@@ -199,11 +199,17 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
     // Resume after the last list a time-limited run reached, unless the caller named a list.
     let resumeAfter = startAfterListId;
+    let previousReads = new Set<string>();
+    let backlog: string[] = [];
     if (!resumeAfter) {
       // This run's own row is already there (startRun), so look at the two latest and skip it.
       const prev = await db.from("os_sync_runs").select("id, counts").in("kind", ["full", "nightly"]).order("started_at", { ascending: false }).limit(2);
       const prevRow = (prev.data ?? []).find((r) => String(r.id) !== runId);
       const prevCounts = prevRow?.counts as Record<string, unknown> | null | undefined;
+      if (prevCounts?.mode === mode && prevCounts.commentBaseline === lastOkMs && Array.isArray(prevCounts.savedReads)) {
+        previousReads = new Set(prevCounts.savedReads.filter((key): key is string => typeof key === "string"));
+        if (Array.isArray(prevCounts.pendingIds)) backlog = prevCounts.pendingIds.filter((id): id is string => typeof id === "string");
+      }
       if (prevCounts?.partial === true && typeof prevCounts.nextListId === "string" && prevCounts.nextListId) resumeAfter = prevCounts.nextListId;
     }
     const resumed = resumeAfter !== null;
@@ -344,9 +350,21 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     }
 
     // Comments.
-    const commentTargets = [...tasks.values()].filter(({ task, mapped }) =>
-      mode === "full" ? mapped.row.is_asset : Number(task.date_updated ?? 0) > lastOkMs
-    );
+    // Only reuse reads persisted for the exact task revision in this unfinished walk.
+    const readKey = (task: CuTask) => JSON.stringify([task.id, task.date_updated]);
+    const savedReads = new Set<string>();
+    const commentTargets = [...tasks.values()].filter(({ task, mapped }) => {
+      if (!(mode === "full" ? mapped.row.is_asset : Number(task.date_updated ?? 0) > lastOkMs)) return false;
+      const key = readKey(task);
+      if (!previousReads.has(key)) return true;
+      savedReads.add(key);
+      return false;
+    }).map(({ task }) => String(task.id));
+    // A list cursor can advance even when comments from earlier lists still need fetching.
+    if (resumed) {
+      commentTargets.push(...backlog.filter((id) => !tasks.has(id) && existing.has(id)));
+    }
+    const pendingIds = new Set(commentTargets);
     const capped = Math.max(0, commentTargets.length - MAX_COMMENT_TASKS);
     const commentRows: CommentRow[] = [];
     let commentReadFailures = 0;
@@ -357,14 +375,17 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
         commentsDeferred = commentWork.length - i;
         break;
       }
-      const { task } = commentWork[i];
-      const appId = written.ids.get(String(task.id));
+      const id = commentWork[i];
+      const task = tasks.get(id)?.task;
+      const appId = task ? written.ids.get(id) : existing.get(id)?.id;
       if (!appId) continue;
       try {
-        commentRows.push(...await fetchComments(reader, String(task.id), appId, nowIso));
+        commentRows.push(...await fetchComments(reader, id, String(appId), nowIso));
+        pendingIds.delete(id);
+        if (task) savedReads.add(readKey(task));
       } catch (err) {
         commentReadFailures++;
-        console.error(`Comments of task ${task.id} could not be read:`, err);
+        console.error(`Comments of task ${id} could not be read:`, err);
       }
     }
     const comments = await upsertComments(db, commentRows);
@@ -372,7 +393,9 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     // Authoritative delete, only after a clean walk.
     // Never after a partial run: a walk that stopped early, resumed from a list, or left comments
     // unread has not seen every task.
-    const partial = partialWalk || commentsDeferred > 0;
+    const pendingComments = pendingIds.size > 0 || comments.failed;
+    const partial = partialWalk || pendingComments;
+    if (pendingComments && !partialWalk) nextListId = resumeAfter;
     const clean = failedSpaces.length === 0 && failedLists.length === 0 && !written.failed && tasks.size > 0 &&
       !partial && !resumed;
     let deleted = 0;
@@ -406,7 +429,10 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
       commentsCapped: capped,
       commentReadFailures,
       partial,
-      ...(partial ? { partialReason: "time budget", nextListId, commentsDeferred, resumeLost } : {}),
+      ...(partial ? {
+        partialReason: partialWalk || commentsDeferred ? "time budget" : capped ? "comment limit" : "comment error",
+        nextListId, commentsDeferred, resumeLost,
+      } : {}),
       resumedAfterListId: resumeAfter,
       comments: comments.written,
       deleted,
@@ -417,7 +443,11 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     });
     const ok = failedSpaces.length === 0 && failedLists.length === 0 && !written.failed && !comments.failed && !listStatusesFailed &&
       !partial;
-    await record({ ok, counts, discrepancyCount: discrepancies.length });
+    const progress = pendingComments
+      ? { commentBaseline: lastOkMs, savedReads: comments.failed ? [] : [...savedReads],
+        pendingIds: comments.failed ? commentTargets : [...pendingIds] }
+      : {};
+    await record({ ok, counts: { ...counts, ...progress }, discrepancyCount: discrepancies.length });
     return json({ success: ok, runId, discrepancies: discrepancies.length, ...counts });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Unknown error";

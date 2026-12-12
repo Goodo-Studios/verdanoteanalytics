@@ -434,6 +434,19 @@ Deno.test("decisions: a comment saying who decided, with the note; no status mov
   assertEquals(cu.writes().filter((c) => c.method === "PUT").length, 0);
 });
 
+Deno.test("review deliveries post once with the approved cut and keep the client note private", async () => {
+  const review = (decision: string, version: number | null) => outbox({
+    kind: "decision", field: "decision", payload: { review: true, decision, version, author: "Private", note: "Confidential" },
+  });
+  const db = setup([review("approved", 3), review("changes_requested", null)]);
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await Promise.all([runWriteback(db.supabase, envOf(ON), cu.fetch, NOW), runWriteback(db.supabase, envOf(ON), cu.fetch, NOW)]);
+  assertEquals(cu.writes().map((call) => call.body), [
+    { comment_text: "The client approved version 3 in Verdanote.", notify_all: false },
+    { comment_text: "The client requested changes. See the review in Verdanote.", notify_all: false },
+  ]);
+});
+
 Deno.test("a decision on a task with no app row (no list) is held", async () => {
   const db = setup([outbox({ task_id: null, clickup_list_id: null, kind: "decision", field: "decision", payload: { decision: "approved" } })]);
   const cu = fakeCu({ t1: cuTask("t1") });
@@ -891,4 +904,58 @@ Deno.test("project-views: the staging guard still holds the write", async () => 
   await runWriteback(db.supabase, envOf({ ...PV, SUPABASE_URL: STAGING_URL }), cu.fetch, NOW);
   assertEquals(cu.calls.length, 0);
   assertEquals(db.table("os_clickup_outbox")[0].last_error, HELD_GUARD);
+});
+
+Deno.test("overlapping workers post a comment exactly once", async () => {
+  const row = outbox({ kind: "comment", field: "comment", payload: { body: "Only once" } });
+  const db = setup([row]);
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await Promise.all([runWriteback(db.supabase, envOf(ON), cu.fetch, NOW), runWriteback(db.supabase, envOf(ON), cu.fetch, NOW)]);
+  assertEquals(cu.writes().length, 1);
+  assertEquals(one(db, row.id).clickup_ref, "cu-comment-1");
+});
+
+Deno.test("a crashed comment delivery without a receipt needs review before another POST", async () => {
+  const row = outbox({ kind: "comment", field: "comment", dispatching: true, payload: { body: "Uncertain" } });
+  const db = setup([row]);
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await runWriteback(db.supabase, envOf(ON), cu.fetch, NOW);
+  assertEquals(cu.writes().length, 0);
+  assertEquals(one(db, row.id).state, "failed");
+  assert(String(one(db, row.id).last_error).includes("Check the task"));
+});
+
+Deno.test("a later status edit stays queued when the first PUT finishes", async () => {
+  const row = outbox({});
+  const db = setup([row]);
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await runWriteback(db.supabase, envOf(ON), (url, init) => {
+    if (init?.method === "PUT") {
+      Object.assign(one(db, row.id), {
+        app_changed_at: NOW, payload: { from: "client review", to: "internal review" }, dispatching: false,
+      });
+    }
+    return cu.fetch(url, init);
+  }, NOW);
+  assertEquals(one(db, row.id).state, "queued");
+  await runWriteback(db.supabase, envOf(ON), cu.fetch, new Date(NOW_MS + 60_000).toISOString());
+  assertEquals(cu.writes().map((call) => call.body?.status), ["client review", "internal review"]);
+  assertEquals(one(db, row.id).state, "sent");
+});
+
+Deno.test("a missing ClickUp comment receipt requires review and never silently marks sent", async () => {
+  const row = outbox({ kind: "comment", field: "comment", payload: { body: "Verify" } });
+  const db = setup([row]);
+  await runWriteback(db.supabase, envOf(ON), () => Promise.resolve(new Response("{}")), NOW);
+  assertEquals(one(db, row.id).state, "failed");
+  assert(String(one(db, row.id).last_error).includes("no comment ID"));
+});
+
+Deno.test("the comment sync retries a failed receipt lookup without importing echoes", async () => {
+  const db = fakeDb({ fail: ["os_clickup_outbox:select"] });
+  const result = await upsertComments(db.supabase, [{
+    task_id: "app-t1", clickup_comment_id: "c1", thread: "internal", author: {}, body: "Once", created_at: null, synced_at: NOW,
+  }]);
+  assertEquals(result, { written: 0, failed: true });
+  assertEquals(db.table("os_task_comments"), []);
 });

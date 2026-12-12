@@ -121,3 +121,19 @@ Deno.test("refresh: at most the batch size per run", async () => {
   assertEquals(db.table("os_tasks").find((r) => r.clickup_task_id === "t1")!.status, "editing");
   assertEquals(db.table("os_tasks").find((r) => r.clickup_task_id === "t2")!.status, "shooting client");
 });
+
+Deno.test("a successful status read does not clear a failed comment read, even on a task echo", async () => {
+  const tables = seed([run("t1", false, 5, "taskCommentPosted"), run("t1", true, 2)]);
+  const db = fakeDb({ tables: { ...tables, os_clickup_outbox: [
+    { clickup_task_id: "t1", state: "sent", clickup_updated_at: NOW, sent_at: NOW, clickup_ref: "mine" },
+  ] } });
+  const cu = fakeClickUp({
+    "/task/t1": task("t1", "editing"),
+    "/task/t1/comment": { comments: [{ id: "mine", comment_text: "Local" }, { id: "other", comment_text: "External" }] },
+  });
+  const counts = await refreshFailedWebhookTasks(db.supabase, clickupReader("tok", cu.fetch), NOW);
+  assertEquals(counts.refreshed, 1);
+  assertEquals(db.table("os_task_comments").map((c) => c.body), ["External"]);
+  assertEquals(db.table("os_tasks")[0].status, "shooting client");
+  assertEquals(retryCandidates(db.table("os_sync_runs"), NOW_MS + 60_000), []);
+});

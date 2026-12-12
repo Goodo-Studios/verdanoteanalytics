@@ -18,6 +18,7 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("@/hooks/useClientPreviewMode", () => ({ useClientPreview: () => preview }));
 
 const invoke = vi.fn();
+const sourceAd = vi.fn();
 function chain(): unknown {
   // A query builder stand-in: every method returns another builder, and awaiting
   // it gives an empty result.
@@ -36,7 +37,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     functions: { invoke: (...args: unknown[]) => invoke(...args) },
     from: () => chain(),
-    rpc: () => chain(),
+    rpc: (name: string, args: unknown) => name === "os_ad_version" ? sourceAd(args) : chain(),
     auth: { getSession: () => Promise.resolve({ data: { session: null } }) },
   },
 }));
@@ -104,6 +105,9 @@ function setRole(role: "builder" | "employee" | "client") {
 }
 
 beforeEach(() => {
+  sourceAd.mockReset().mockResolvedValue({ data: {
+    task: "Sleep asset", clickupId: "task1", version: 3, url: "https://air.inc/a/review", previous: false,
+  }, error: null });
   invoke.mockReset();
   invoke.mockResolvedValue(LIST);
   setRole("employee");
@@ -111,6 +115,22 @@ beforeEach(() => {
 });
 
 describe("who sees the ClickUp buttons", () => {
+  it("resolves the approved cut by account and ad only in the staff modal", async () => {
+    const { unmount } = wrap(<CreativeDetailModal creative={creative} open onClose={() => {}} />);
+    expect(await screen.findByRole("link", { name: "Open cut" })).toHaveAttribute("href", "https://air.inc/a/review");
+    expect(screen.getByRole("link", { name: "Open ClickUp task" })).toHaveAttribute("href", "https://app.clickup.com/t/task1");
+    expect(sourceAd).toHaveBeenCalledWith({ p_account_id: "act_smoke", p_ad_id: "1203" });
+    unmount();
+    sourceAd.mockClear();
+    setRole("client");
+    const client = wrap(<CreativeDetailModal creative={creative} open onClose={() => {}} />);
+    expect(screen.queryByLabelText("Approved cut")).toBeNull();
+    client.unmount();
+    setRole("builder");
+    preview.isClientPreview = true;
+    wrap(<CreativeDetailModal creative={creative} open onClose={() => {}} />);
+    expect(sourceAd).not.toHaveBeenCalled();
+  });
   it("brief editor: employee and builder see Push to ClickUp, a client never does", () => {
     for (const role of ["employee", "builder"] as const) {
       setRole(role);

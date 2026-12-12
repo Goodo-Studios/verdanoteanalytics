@@ -96,6 +96,8 @@ export interface OutboxRow {
   state: string;
   attempts: number;
   clickup_ref?: string | null;
+  next_attempt_at: string;
+  dispatching?: boolean;
 }
 
 // ------------------------------------------------------------------ config
@@ -230,6 +232,11 @@ export function commentText(row: OutboxRow): string {
   const p = row.payload ?? {};
   const author = String(p.author ?? "Someone");
   if (row.kind === "decision") {
+    if (p.review === true) {
+      if (p.decision === "changes_requested") return "The client requested changes. See the review in Verdanote.";
+      return p.version == null ? "The client approved this task in Verdanote."
+        : `The client approved version ${p.version} in Verdanote.`;
+    }
     if (p.decision === "approved") return `Client decision in Goodo OS: approved by ${author}.`;
     return `Client decision in Goodo OS: changes requested by ${author}.\nNote: ${String(p.note ?? "")}`;
   }
@@ -253,9 +260,13 @@ const ms = (iso: string | null | undefined): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-async function update(db: SupabaseLike, id: number, values: Record<string, unknown>): Promise<void> {
-  const { error } = await db.from("os_clickup_outbox").update(values).eq("id", id).eq("state", "queued");
+// A later edit reuses the same row. Claim just this revision and due time.
+async function update(db: SupabaseLike, row: OutboxRow, values: Record<string, unknown>): Promise<boolean> {
+  const { data, error } = await db.from("os_clickup_outbox").update({ dispatching: false, ...values })
+    .eq("id", row.id).eq("state", "queued").eq("app_changed_at", row.app_changed_at)
+    .eq("next_attempt_at", row.next_attempt_at).select("id");
   if (error) throw new Error(`os_clickup_outbox update failed: ${error.message}`);
+  return !!data?.length;
 }
 
 /** ClickUp's date_updated after our latest sent write to this task, in ms. */
@@ -304,11 +315,13 @@ export async function isEchoOfOwnWrite(
 export async function keepPendingAppValues(db: SupabaseLike, row: OsTaskWrite): Promise<OsTaskWrite> {
   const { data: pending, error } = await db.from("os_clickup_outbox").select("field")
     .eq("clickup_task_id", row.clickup_task_id).in("state", ["queued", "held"]);
-  if (error || !pending || pending.length === 0) return row;
+  if (error) throw new Error(`Could not verify pending ClickUp edits: ${error.message}`);
+  if (!pending?.length) return row;
   const fields = new Set(pending.map((p) => String(p.field)));
-  const { data: app } = await db.from("os_tasks").select(
+  const { data: app, error: readError } = await db.from("os_tasks").select(
     "status, due_date, strategist_id, producer_id, editor_id, description, description_markdown, priority, start_date, clickup_fields",
   ).eq("clickup_task_id", row.clickup_task_id).limit(1);
+  if (readError) throw new Error(`Could not read pending task values: ${readError.message}`);
   const cur = app?.[0];
   if (!cur) return row;
   const out = { ...row } as OsTaskWrite & Record<string, unknown>;
@@ -436,8 +449,10 @@ async function applyClickUpValue(ctx: RunContext, row: OutboxRow, current: strin
     const people = await resolvePeople(ctx.db, [current]);
     values[`${row.field}_id`] = current ? people.get(current) ?? null : null;
   }
-  const { error } = await ctx.db.from("os_tasks").update(values).eq("id", row.task_id);
-  if (error) console.error(`os_tasks update after clash failed: ${error.message}`);
+  let patch = ctx.db.from("os_tasks").update(values).eq("id", row.task_id);
+  if (row.kind === "status") patch = patch.eq("status", row.payload.to);
+  const { error } = await patch;
+  if (error) throw new Error(`os_tasks update after clash failed: ${error.message}`);
 }
 
 /**
@@ -511,14 +526,14 @@ async function sendRow(ctx: RunContext, row: OutboxRow): Promise<{ outcome: Outc
       throw new Permanent("ClickUp could not confirm the comment. Check the task in ClickUp before retrying.");
     }
     const ref = str(res.id);
+    if (!ref) throw new Permanent("ClickUp returned no comment ID. Check the task in ClickUp before retrying.");
     // Keep ClickUp's comment id as soon as the POST succeeds, in its own update, so a later failure
     // (the GET below, or the final stamp) retries as a no-op instead of posting the comment again.
-    if (ref) {
-      try {
-        await update(ctx.db, row.id, { clickup_ref: ref });
-      } catch (err) {
-        console.error(`could not keep the ClickUp comment id: ${err instanceof Error ? err.message : err}`);
-      }
+    row.clickup_ref = ref;
+    try {
+      await update(ctx.db, row, { clickup_ref: ref, dispatching: true });
+    } catch (err) {
+      console.error(`could not keep the ClickUp comment id: ${err instanceof Error ? err.message : err}`);
     }
     // The follow-up read only supplies the echo timestamp; the comment is already posted, so a
     // failure here must not fail or retry the row.
@@ -671,21 +686,29 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
   for (const row of rows) {
     const task = row.task_id ? tasks.get(row.task_id) : undefined;
     if (task?.read_only === true) {
-      await update(db, row.id, { state: "skipped", last_error: "the task is read-only history" });
+      await update(db, row, { state: "skipped", last_error: "the task is read-only history" });
       counts.skipped++;
       continue;
     }
     const listId = str(task?.clickup_list_id) ?? row.clickup_list_id;
     const held = holdReason(cfg, listId, { spaceId: str(task?.clickup_space_id), listName: str(task?.clickup_list_name) });
     if (held) {
-      await update(db, row.id, { state: "held", last_error: held, clickup_list_id: listId });
+      await update(db, row, { state: "held", last_error: held, clickup_list_id: listId });
       counts.held++;
       continue;
     }
     if (counts.rateLimited) continue;
 
+    // Outlast one worker invocation. On expiry, re-read fields but never blindly
+    // repeat an interrupted comment POST.
+    const until = new Date(nowMs + 10 * 60_000).toISOString();
+    if (!await update(db, row, { next_attempt_at: until, dispatching: true })) continue;
+    row.next_attempt_at = until;
     const attempts = (row.attempts ?? 0) + 1;
     try {
+      if (row.dispatching && !row.clickup_ref && (row.kind === "comment" || row.kind === "decision")) {
+        throw new Permanent("Delivery was interrupted. Check the task in ClickUp before retrying.");
+      }
       const actor = row.changed_by ?? null;
       if (actor && !contexts.has(actor) && !actorsWithoutConnection.has(actor)) {
         const { data: connections, error: connectionError } = await db.rpc("os_clickup_token_for_actor", { p_user_id: actor });
@@ -704,10 +727,10 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
       if (!ctx) throw new Error("CLICKUP_API_TOKEN is not set");
       const r = await sendRow(ctx, row);
       if (r.outcome === "clash") {
-        await update(db, row.id, { state: "clash", attempts, last_error: "ClickUp changed this later; ClickUp's value was kept" });
+        await update(db, row, { state: "clash", attempts, last_error: "ClickUp changed this later; ClickUp's value was kept" });
         counts.clash++;
       } else {
-        await update(db, row.id, {
+        const stamped = await update(db, row, {
           state: "sent",
           attempts,
           last_error: null,
@@ -715,22 +738,30 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
           clickup_updated_at: r.clickupUpdatedMs === null ? null : new Date(r.clickupUpdatedMs).toISOString(),
           clickup_ref: r.ref,
         });
-        counts.sent++;
+        if (stamped) {
+          counts.sent++;
+        } else {
+          // A new field value replaced this revision during the PUT. Release
+          // only our lease so it can run next minute without waiting ten.
+          const { error } = await db.from("os_clickup_outbox").update({ next_attempt_at: nowIso })
+            .eq("id", row.id).eq("state", "queued").eq("next_attempt_at", until).eq("dispatching", false);
+          if (error) throw new Error(`Could not release superseded delivery: ${error.message}`);
+        }
       }
     } catch (err) {
       if (err instanceof ClickUpRateLimited) {
         counts.rateLimited = true;
-        await update(db, row.id, { last_error: "ClickUp rate limit, waiting", next_attempt_at: new Date(Math.max(err.retryAtMs, nowMs + 1000)).toISOString() });
+        await update(db, row, { last_error: "ClickUp rate limit, waiting", next_attempt_at: new Date(Math.max(err.retryAtMs, nowMs + 1000)).toISOString() });
         counts.retrying++;
         continue;
       }
       const message = err instanceof Error ? err.message : "Unknown error";
       const next = err instanceof Permanent ? { state: "failed" as const } : afterFailure(attempts, nowMs);
       if (next.state === "failed") {
-        await update(db, row.id, { state: "failed", attempts, last_error: message });
+        await update(db, row, { state: "failed", attempts, last_error: message });
         counts.failed++;
       } else {
-        await update(db, row.id, { attempts, last_error: message, next_attempt_at: next.nextAttemptAt });
+        await update(db, row, { attempts, last_error: message, next_attempt_at: next.nextAttemptAt, clickup_ref: row.clickup_ref ?? null });
         counts.retrying++;
       }
     }

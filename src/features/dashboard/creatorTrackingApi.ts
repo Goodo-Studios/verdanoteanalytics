@@ -13,9 +13,20 @@ export interface AssetChoice {
 
 /** One month's rows, for one client or (client "") for every client. */
 export async function loadTracking(month: string, clientSlug: string): Promise<TrackingRow[]> {
-  let q = db.from("creator_productions").select<TrackingRow[]>(TRACKING_COLUMNS).eq("month", month);
-  if (clientSlug) q = q.eq("client_slug", clientSlug);
-  return unwrap(q.order("created_at").range(0, 1999));
+  return fetchAllPages<TrackingRow>((from, to) => {
+    let q = db.from("creator_productions").select<TrackingRow[]>(TRACKING_COLUMNS).eq("month", month);
+    if (clientSlug) q = q.eq("client_slug", clientSlug);
+    return unwrap(q.order("created_at").order("id").range(from, to));
+  });
+}
+
+export type ProductHistoryRow = Pick<TrackingRow, "id" | "month" | "creator_name" | "asset_name" | "product" | "product_stage">;
+
+export function loadProductHistory(clientSlug: string): Promise<ProductHistoryRow[]> {
+  if (!clientSlug) throw new Error("Select a client first.");
+  return fetchAllPages<ProductHistoryRow>((from, to) =>
+    unwrap(db.from("creator_productions").select<ProductHistoryRow[]>("id,month,creator_name,asset_name,product,product_stage")
+      .eq("client_slug", clientSlug).not("product", "is", null).order("month", { ascending: false }).order("id").range(from, to)));
 }
 
 /** Saves one cell. A save that changed no row (row gone, or no access) is an error, not a silent no-op. */

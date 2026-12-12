@@ -46,7 +46,8 @@ export function useSetTaskStatus() {
       const { error } = await db().from("os_tasks").update({ status }).eq("id", id);
       if (error) throw new Error(error.message);
     },
-    onSettled: () => {
+    onSettled: (_data, _error, { id }) => {
+      void qc.invalidateQueries({ queryKey: ["clickup-delivery", id] });
       void qc.invalidateQueries({ queryKey: ["my-tasks"] });
       void qc.invalidateQueries({ queryKey: ["today-done"] });
       // The task modal and the by-ClickUp-id lookup read the same row.

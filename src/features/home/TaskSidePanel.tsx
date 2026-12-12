@@ -7,7 +7,7 @@
 // Export checklist (OS-023): shown only when the os_settings switch is on.
 // Status (list statuses): staff pick from the statuses of the task's own ClickUp list.
 // ClickUp fields: the brief, the details (dates, priority, people) and every ClickUp custom field
-// are edited in place (TaskFields.tsx). Edits to a ClickUp task are queued for write-back, which is off.
+// are edited in place (TaskFields.tsx). Edits to a ClickUp task are queued for write-back.
 // Brief link (US-007): staff copy the asset's one no-login brief link, see its opens, and revoke it.
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -20,7 +20,8 @@ import { useIsPhone, useTaskDetail, type TaskComment } from "@/hooks/useMyWork";
 import { useTaskTimer } from "@/hooks/useTimer";
 import { useAuth } from "@/contexts/AuthContext";
 import { TimerToggle } from "@/components/TimerToggle";
-import { shortDate } from "@/lib/homeData";
+import { clickupTaskUrl, shortDate } from "@/lib/homeData";
+import { supabase } from "@/integrations/supabase/client";
 import { isLateDue, type MyTaskRow } from "@/lib/myWork";
 import { PhaseDots } from "./PhaseDots";
 import { CutReview } from "@/features/cut-review/CutReview";
@@ -37,6 +38,41 @@ import { BriefEditor, CustomFields, TaskDetails } from "./TaskFields";
 import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { usePostTaskComment } from "@/hooks/useTaskEdit";
 import { loadTaskShootNotes } from "@/features/dashboard/callSheetsApi";
+
+function ClickUpDelivery({ taskId, clickupId, userId }: { taskId: string; clickupId: string; userId: string }) {
+  const delivery = useQuery({
+    queryKey: ["clickup-delivery", taskId, userId],
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const db = supabase as unknown as {
+        rpc(name: string, args: { p_task_id: string }): PromiseLike<{
+          data: { kind: string; state: string }[] | null;
+          error: { message: string } | null;
+        }>;
+      };
+      const { data, error } = await db.rpc("os_my_clickup_delivery", { p_task_id: taskId });
+      if (error) throw new Error(error.message);
+      return data ?? [];
+    },
+  });
+  if (!delivery.isError && !delivery.data?.length) return null;
+  return (
+    <div className="text-sm" role="status">
+      {delivery.isError ? <p>Could not check ClickUp delivery.</p> : delivery.data?.map(({ kind, state }) => (
+        <p key={`${kind}-${state}`}>
+          {kind === "comment" ? "Your comment" : "Your status change"}{" "}
+          {state === "queued" ? "is waiting for ClickUp. No need to resend."
+            : state === "held" ? "is saved only in Verdanote."
+            : state === "clash" ? "was superseded by a later ClickUp change."
+            : "could not be confirmed. Check ClickUp before trying again."}
+        </p>
+      ))}
+      <a href={clickupTaskUrl({ clickup_task_id: clickupId }) ?? undefined} target="_blank" rel="noopener noreferrer" className="underline">
+        Check task in ClickUp
+      </a>
+    </div>
+  );
+}
 
 function authorName(c: TaskComment): string {
   const a = c.author ?? {};
@@ -311,6 +347,9 @@ export function TaskSidePanel({ task, today, onClose }: { task: MyTaskRow | null
                 <p className="text-sm text-[var(--gos-late)]" data-testid="task-panel-error">The details could not load. Close and open the task to try again.</p>
               ) : (
                 <>
+                  {isStaff && user?.id && detail?.clickup_task_id ? (
+                    <ClickUpDelivery taskId={task.id} clickupId={detail.clickup_task_id} userId={user.id} />
+                  ) : null}
                   <Section title="Brief" testId="task-panel-brief">
                     <BriefEditor taskId={task.id} detail={detail ?? null} readOnly={!!task.read_only} />
                     {detail?.hooks && detail.hooks.length > 0 && !hasFieldEntries ? (
