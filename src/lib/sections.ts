@@ -45,7 +45,7 @@ export const SECTIONS: SectionDef[] = [
   {
     id: "production",
     label: "Production",
-    description: "Shoots, call sheets, casting, crew, locations, props and shipments.",
+    description: "Shoots, call sheets, casting, crew, contractor invoices, locations, props and shipments.",
     tabs: [
       { slug: "calendar", label: "Production calendar", page: "productionCalendar", legacy: ["/production-calendar"] },
       { slug: "call-sheets", label: "Call sheets", page: "callSheets", legacy: ["/call-sheets"] },
@@ -55,6 +55,8 @@ export const SECTIONS: SectionDef[] = [
       { slug: "actor-applications", label: "Actor applications", page: "actorApplications", legacy: [] },
       { slug: "crew", label: "Crew", page: "crew", legacy: ["/crew"] },
       { slug: "crew-applications", label: "Crew applications", page: "crewApplications", legacy: [] },
+      // Contractor invoices (US-043). The public form is /invoice.
+      { slug: "invoices", label: "Invoices", page: "invoices", legacy: [] },
       { slug: "locations", label: "Locations", page: "locations", legacy: ["/locations"] },
       { slug: "props", label: "Props", page: "props", legacy: ["/props"] },
       { slug: "shipments", label: "Shipments", page: "shipments", legacy: ["/shipments"] },

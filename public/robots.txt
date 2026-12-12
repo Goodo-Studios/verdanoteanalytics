@@ -12,6 +12,7 @@ Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: Bingbot
@@ -28,6 +29,7 @@ Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: Twitterbot
@@ -44,6 +46,7 @@ Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: facebookexternalhit
@@ -60,6 +63,7 @@ Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: *
@@ -76,4 +80,5 @@ Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply

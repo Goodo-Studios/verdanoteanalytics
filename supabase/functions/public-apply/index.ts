@@ -1,6 +1,7 @@
-// public-apply: the creator, actor and crew application forms (P8 part 3). Open to anyone by design.
+// public-apply: the creator, actor and crew application forms (P8 part 3) and the contractor
+// invoice form (US-043, kind invoice). Open to anyone by design.
 //
-//   POST { kind: creator | actor | crew, action: begin | upload_url | submit, ... }
+//   POST { kind: creator | actor | crew | invoice, action: begin | upload_url | submit, ... }
 //
 // The crew form's only file is a resume: upload_url for kind crew is refused before any database
 // call unless file_kind is resume.
@@ -11,12 +12,14 @@
 //   - the body is capped at 32 KB by bytes read, files go straight to storage on signed addresses
 //     that this function makes inside one application's folder, with size and type checked first;
 //   - a hidden field and a minimum fill time drop simple bots without telling them;
-//   - the only tables written are the application and application video tables, through
-//     service-only database functions. Nothing is emailed.
+//   - the only tables written are the application and application video tables, and for kind
+//     invoice the contractor invoice tables, through service-only database functions. Nothing is
+//     emailed.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { checkRequestLimits, clientKey, jsonResponse, readJsonBody } from "../_shared/public-link.ts";
 import { begin, submit, submitCrew, uploadResumeUrl, uploadUrl, type ApplyKind } from "../_shared/public-apply.ts";
+import { beginInvoice, invoiceUploadUrl, submitInvoice } from "../_shared/public-invoice.ts";
 
 const MAX_BODY = 32 * 1024;
 
@@ -33,7 +36,9 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
   if (!parsed.ok) return jsonResponse({ error: parsed.status === 413 ? "too_large" : "bad_request" }, parsed.status);
   const body = parsed.body;
 
-  const kind = body.kind === "creator" || body.kind === "actor" || body.kind === "crew" ? (body.kind as ApplyKind) : null;
+  const kind = body.kind === "creator" || body.kind === "actor" || body.kind === "crew" || body.kind === "invoice"
+    ? (body.kind as ApplyKind | "invoice")
+    : null;
   const action = typeof body.action === "string" ? body.action : "";
   if (!kind || !["begin", "upload_url", "submit"].includes(action)) return jsonResponse({ error: "bad_request" }, 400);
   if (kind === "crew" && action === "upload_url" && body.file_kind !== "resume") return jsonResponse({ error: "bad_request" }, 400);
@@ -43,6 +48,11 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
   if (limited) return limited;
 
   try {
+    if (kind === "invoice") {
+      if (action === "begin") return await beginInvoice(db, ip);
+      if (action === "upload_url") return await invoiceUploadUrl(db, ip, body);
+      return await submitInvoice(db, ip, body);
+    }
     if (action === "begin") return await begin(db, kind, ip);
     if (kind === "crew") return action === "upload_url" ? await uploadResumeUrl(db, ip, body) : await submitCrew(db, ip, body);
     if (action === "upload_url") return await uploadUrl(db, kind, ip, body);
