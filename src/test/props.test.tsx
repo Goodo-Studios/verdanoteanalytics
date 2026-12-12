@@ -6,6 +6,8 @@
  * - Add and edit through the checked prop functions; quick changes in the row
  *   (at studio, client supplied, outcome) each call their own function.
  * - Delete only after a confirm.
+ * - US-026: gone props (any outcome) are hidden until "Show gone" is ticked or an outcome is
+ *   picked; quantity and condition save through set_prop_inventory; the bin links to its page.
  * The row rules and functions are in supabase/tests/dashboard_props_page_test.sql.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -22,6 +24,7 @@ const { FakeDashboardError } = vi.hoisted(() => ({
   },
 }));
 const api = {
+  setPropInventory: vi.fn(),
   loadProps: vi.fn(),
   createProp: vi.fn(),
   updateProp: vi.fn(),
@@ -31,6 +34,7 @@ const api = {
   deleteProp: vi.fn(),
 };
 vi.mock("@/features/dashboard/api", () => ({ DashboardError: FakeDashboardError }));
+vi.mock("@/features/dashboard/inventoryApi", () => ({ setPropInventory: (...a: unknown[]) => api.setPropInventory(...a) }));
 vi.mock("@/features/dashboard/propsApi", () => ({
   loadProps: () => api.loadProps(),
   createProp: (...a: unknown[]) => api.createProp(...a),
@@ -41,13 +45,15 @@ vi.mock("@/features/dashboard/propsApi", () => ({
   deleteProp: (...a: unknown[]) => api.deleteProp(...a),
 }));
 
+import { MemoryRouter } from "react-router-dom";
 import { answerConfirm } from "@/test/productionConfirm";
-import PropsPage from "@/features/dashboard/PropsPage";
+import PropsPageInner from "@/features/dashboard/PropsPage";
 import { DEFAULT_PROP_FILTERS, EMPTY_PROP_FORM, filterProps, formToPropArgs, formatPrice, spentTotal } from "@/features/dashboard/propsModel";
 
+const PropsPage = () => <MemoryRouter><PropsPageInner /></MemoryRouter>;
 const prop = (id: string, name: string, extra: Partial<Prop> = {}): Prop => ({
   id, name, store: null, price: null, return_status: null, client: null, at_studio: true, client_supplied: false, bin_number: null, notes: null,
-  updated_at: "2026-11-01T00:00:00Z", ...extra,
+  updated_at: "2026-11-01T00:00:00Z", bin_id: null, quantity: 1, condition: null, photo_path: null, checked_at: null, ...extra,
 });
 const LAMP = prop("p1", "Brass lamp", { store: "Target", price: 40, client: "Harbor", bin_number: "B3" });
 const RUG = prop("p2", "Round rug", { store: "IKEA", price: 120, return_status: "Returned", at_studio: false });
@@ -56,11 +62,14 @@ const MUG = prop("p3", "Branded mug", { client: "Harbor", client_supplied: true,
 describe("props model", () => {
   it("filters and sorts", () => {
     const all = [LAMP, RUG, MUG];
-    expect(filterProps(all, DEFAULT_PROP_FILTERS).map((p) => p.id)).toEqual(["p3", "p1", "p2"]);
+    // Gone props (RUG was returned) are hidden by default, shown with showGone or when an outcome is picked.
+    expect(filterProps(all, DEFAULT_PROP_FILTERS).map((p) => p.id)).toEqual(["p3", "p1"]);
+    expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, showGone: true }).map((p) => p.id)).toEqual(["p3", "p1", "p2"]);
     expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, search: "b3" }).map((p) => p.id)).toEqual(["p1"]);
     expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, status: "open" }).map((p) => p.id)).toEqual(["p3", "p1"]);
     expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, status: "Returned" }).map((p) => p.id)).toEqual(["p2"]);
-    expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, where: "away" }).map((p) => p.id)).toEqual(["p2"]);
+    expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, where: "away" }).map((p) => p.id)).toEqual([]);
+    expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, where: "away", showGone: true }).map((p) => p.id)).toEqual(["p2"]);
     expect(filterProps(all, { ...DEFAULT_PROP_FILTERS, client: "Harbor", store: "Target" }).map((p) => p.id)).toEqual(["p1"]);
   });
 
@@ -81,14 +90,20 @@ describe("Props page", () => {
   beforeEach(() => {
     for (const f of Object.values(api)) f.mockReset();
     api.loadProps.mockResolvedValue([LAMP, RUG, MUG]);
-    for (const f of [api.createProp, api.updateProp, api.setAtStudio, api.setClientSupplied, api.setReturnStatus, api.deleteProp]) f.mockResolvedValue(undefined);
+    for (const f of [api.updateProp, api.setAtStudio, api.setClientSupplied, api.setReturnStatus, api.deleteProp, api.setPropInventory]) f.mockResolvedValue(undefined);
+    api.createProp.mockResolvedValue("new-id");
   });
 
   it("lists props with price, bin and outcome, and the total spent", async () => {
     render(<PropsPage />);
     const lamp = await screen.findByTestId("prop-row-p1");
     expect(within(lamp).getByText("$40.00")).toBeTruthy();
-    expect(within(lamp).getByText("B3")).toBeTruthy();
+    expect(within(lamp).getByText("B3").closest("a")?.getAttribute("href")).toBe("/production/bins?bin=B3");
+    // The returned rug is gone, so it is hidden until Show gone is ticked.
+    expect(screen.queryByTestId("prop-row-p2")).toBeNull();
+    expect(screen.getByTestId("props-count").textContent).toBe("2 of 3 props · $40.00 spent, not counting client supplied");
+    fireEvent.click(screen.getByLabelText("Show gone"));
+    expect(screen.getByTestId("prop-row-p2")).toBeTruthy();
     expect(screen.getByTestId("props-count").textContent).toBe("3 props · $160.00 spent, not counting client supplied");
     fireEvent.change(screen.getByLabelText("Where"), { target: { value: "away" } });
     expect(screen.getByTestId("props-count").textContent).toBe("1 of 3 props · $120.00 spent, not counting client supplied");
@@ -108,10 +123,37 @@ describe("Props page", () => {
 
   it("edits a prop with the row's current place and supplier", async () => {
     render(<PropsPage />);
+    await screen.findByTestId("prop-row-p1");
+    fireEvent.click(screen.getByLabelText("Show gone"));
     fireEvent.click(within(await screen.findByTestId("prop-row-p2")).getByText("Edit"));
     fireEvent.change(screen.getByLabelText("Bin"), { target: { value: "C1" } });
     fireEvent.click(screen.getByText("Save"));
     await waitFor(() => expect(api.updateProp).toHaveBeenCalledWith("p2", expect.objectContaining({ p_bin_number: "C1", p_return_status: "Returned" }), RUG));
+    // Quantity and condition did not change, so set_prop_inventory is not called.
+    expect(api.setPropInventory).not.toHaveBeenCalled();
+  });
+
+  it("saves quantity and condition through set_prop_inventory, and checks the quantity first", async () => {
+    render(<PropsPage />);
+    fireEvent.click(within(await screen.findByTestId("prop-row-p1")).getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "-2" } });
+    fireEvent.click(screen.getByText("Save"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/whole number/);
+    expect(api.updateProp).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Condition"), { target: { value: "Worn" } });
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(api.setPropInventory).toHaveBeenCalledWith("p1", 3, "Worn", null));
+  });
+
+  it("adds a prop with a quantity", async () => {
+    render(<PropsPage />);
+    await screen.findByTestId("prop-row-p1");
+    fireEvent.click(screen.getByText("Add prop"));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Coasters" } });
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "6" } });
+    fireEvent.click(screen.getByText("Save"));
+    await waitFor(() => expect(api.setPropInventory).toHaveBeenCalledWith("new-id", 6, null, null));
   });
 
   it("changes place, supplier and outcome from the row", async () => {

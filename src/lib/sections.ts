@@ -45,7 +45,7 @@ export const SECTIONS: SectionDef[] = [
   {
     id: "production",
     label: "Production",
-    description: "Shoots, call sheets, casting, crew, contractor invoices, locations, props and shipments.",
+    description: "Shoots, call sheets, casting, crew, contractor invoices, locations, props, products, bins and shipments.",
     tabs: [
       { slug: "calendar", label: "Production calendar", page: "productionCalendar", legacy: ["/production-calendar"] },
       { slug: "call-sheets", label: "Call sheets", page: "callSheets", legacy: ["/call-sheets"] },
@@ -59,6 +59,9 @@ export const SECTIONS: SectionDef[] = [
       { slug: "invoices", label: "Invoices", page: "invoices", legacy: [] },
       { slug: "locations", label: "Locations", page: "locations", legacy: ["/locations"] },
       { slug: "props", label: "Props", page: "props", legacy: ["/props"] },
+      // US-026: client products held at the studio, and the bins and shelves everything sits in.
+      { slug: "products", label: "Products", page: "productInventory", legacy: [] },
+      { slug: "bins", label: "Bins", page: "bins", legacy: [] },
       { slug: "shipments", label: "Shipments", page: "shipments", legacy: ["/shipments"] },
     ],
   },

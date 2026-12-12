@@ -85,6 +85,9 @@ INSERT INTO allow
     'publish_knowledge_correction', 'rollback_knowledge_source',
     -- Edit a Knowledge source or Brain page in place. Both refuse anyone who is not builder or employee.
     'edit_knowledge_source', 'edit_brain_page',
+    -- Studio inventory (20261212144702, US-026). Each refuses anyone who is not builder or employee.
+    'save_storage_bin', 'save_client_product', 'save_product_inventory', 'delete_product_inventory',
+    'set_prop_inventory', 'move_inventory_item', 'mark_inventory_item',
     -- Contractor invoices (20261212052932). Each refuses anyone who is not builder or employee.
     'set_contractor_invoice_status', 'set_contractor_invoice_notes',
     -- Document uploads (20261216570001). Each refuses anyone who is not builder or employee.
