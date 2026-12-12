@@ -289,6 +289,26 @@ describe("Bins page", () => {
     await waitFor(() => expect(api.moveItem).toHaveBeenCalledWith("prop", "p3", "b2"));
   });
 
+  it("adds a photo to an item already in the bin, even when the picker answers at once", async () => {
+    api.uploadPhoto.mockResolvedValue("product/i1/p.jpg");
+    renderAt("/production/bins?bin=B2");
+    const velvet = await screen.findByTestId("item-product-i1");
+    const file = new File(["x"], "velvet.jpg", { type: "image/jpeg" });
+    // Click the photo button and pick the file in the same tick, before any re-render.
+    fireEvent.click(within(velvet).getByLabelText("Add photo of Velvet blanket"));
+    const picker = document.querySelector('input[type="file"][aria-hidden="true"]') as HTMLInputElement;
+    fireEvent.change(picker, { target: { files: [file] } });
+    await waitFor(() => expect(api.uploadPhoto).toHaveBeenCalledWith("product", "i1", file));
+    await waitFor(() => expect(api.saveProductItem).toHaveBeenCalledWith("i1", expect.objectContaining({ photo_path: "product/i1/p.jpg", quantity: 2 })));
+  });
+
+  it("shows the No bin card before the first bin exists", async () => {
+    api.loadInventory.mockResolvedValue({ ...DATA, bins: [], items: [] });
+    renderAt("/production/bins");
+    expect(await screen.findByText("No bins yet.")).toBeTruthy();
+    expect(screen.getByTestId("bin-card-none").textContent).toContain("1 item to put away");
+  });
+
   it("says when a bin label does not exist", async () => {
     renderAt("/production/bins?bin=Z9");
     expect(await screen.findByText("There is no bin labelled Z9.")).toBeTruthy();
