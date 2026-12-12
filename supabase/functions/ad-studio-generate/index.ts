@@ -2,6 +2,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { type Caller, resolveCaller } from "../_shared/internal-auth.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
+import { readCapped } from "../_shared/ad-studio-references.ts";
+import { type LibraryRow, resolveStoredRefs, StoredRefError, type VaultRow } from "./stored-refs.ts";
 
 // Ad Studio generation (project verdanote-ad-studio, US-004).
 //
@@ -18,13 +20,20 @@ import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
 //
 // The key is never put in a response or a log line: Gemini errors are passed through with the key
 // scrubbed out, in case an upstream message ever echoes it.
+//
+// Stored references (US-012): a part of request.contents may be { storedRef: { source, id } }
+// naming a Vault item or a library image by row id instead of carrying base64. The server checks
+// the caller may use that row, downloads the file with the service role, checks it is an image and
+// sends it to Gemini as inlineData, like an uploaded reference (see stored-refs.ts). So Vault and
+// library picks no longer count against the request body. At most 8 stored references per call.
 
 export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 export const IMAGE_MODEL = "gemini-nano-banana-3";
 export const ALLOWED_MODELS = new Set([IMAGE_MODEL, "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash"]);
 export const KINDS = new Set(["generate", "layers", "recognize"]);
 export const ASPECTS = new Set(["1:1", "4:5", "9:16"]);
-// Reference images arrive base64 inside the body; keep the request well under the 256 MB edge limit.
+// Uploaded reference images arrive base64 inside the body; keep the request well under the 256 MB
+// edge limit. Stored references are resolved on the server and do not count here.
 export const MAX_BODY_BYTES = 30 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -49,6 +58,12 @@ export interface Deps {
   log?: (row: GenerationLog) => Promise<void>;
   accountExists?: (id: string) => Promise<boolean>;
   now?: () => number;
+  /** A Vault row read with the caller's own Authorization header, so the row rules decide. */
+  loadVaultItem?: (authorization: string, id: string) => Promise<VaultRow | null>;
+  /** A library row (service role). */
+  loadLibraryRow?: (id: string) => Promise<LibraryRow | null>;
+  /** A stored file's bytes (service role); null when missing. */
+  download?: (bucket: string, path: string, maxBytes: number) => Promise<Uint8Array | null>;
 }
 
 const json = (body: unknown, status = 200) =>
@@ -78,6 +93,59 @@ async function defaultAccountExists(id: string): Promise<boolean> {
   const { data, error } = await serviceClient().from("ad_accounts").select("id").eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   return !!data;
+}
+
+/** A client that runs as the caller: the anon key plus the caller's Authorization header. */
+function callerClient(authorization: string) {
+  const url = Deno.env.get("SUPABASE_URL");
+  const anon = Deno.env.get("SUPABASE_ANON_KEY");
+  if (!url || !anon) throw new Error("Server misconfigured");
+  return createClient(url, anon, {
+    global: { headers: { Authorization: authorization } },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+async function defaultLoadVaultItem(authorization: string, id: string): Promise<VaultRow | null> {
+  const { data, error } = await callerClient(authorization)
+    .from("inspiration_items")
+    .select("id, thumbnail_path, file_path, thumbnail_url")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as VaultRow | null) ?? null;
+}
+
+async function defaultLoadLibraryRow(id: string): Promise<LibraryRow | null> {
+  const { data, error } = await serviceClient()
+    .from("ad_studio_references")
+    .select("id, account_id, storage_path")
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as LibraryRow | null) ?? null;
+}
+
+/** Download a stored file with the service role, reading at most maxBytes. */
+async function defaultDownload(bucket: string, path: string, maxBytes: number): Promise<Uint8Array | null> {
+  const url = Deno.env.get("SUPABASE_URL");
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) throw new Error("Server misconfigured");
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  const res = await fetchWithTimeout(
+    `${url}/storage/v1/object/authenticated/${bucket}/${encoded}`,
+    { method: "GET", headers: { Authorization: `Bearer ${key}`, apikey: key } },
+    { timeoutMs: 30_000, retries: 1 },
+  );
+  if (res.status === 400 || res.status === 404) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`storage answered ${res.status}`);
+  }
+  return await readCapped(res, maxBytes);
 }
 
 function isStaffLogin(caller: Caller): caller is Extract<Caller, { kind: "user" }> {
@@ -161,6 +229,19 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   if (!key) {
     await record(false, "GEMINI_API_KEY is not set");
     return json({ error: "Ad Studio is not set up on this server yet (no Gemini key)." }, 503);
+  }
+
+  // Stored references: checked and loaded here, replaced with inlineData before anything is sent.
+  const authorization = req.headers.get("Authorization") ?? "";
+  try {
+    await resolveStoredRefs(request, accountId, {
+      loadVaultItem: (id) => (deps.loadVaultItem ?? defaultLoadVaultItem)(authorization, id),
+      loadLibraryRow: deps.loadLibraryRow ?? defaultLoadLibraryRow,
+      download: deps.download ?? defaultDownload,
+    });
+  } catch (e) {
+    if (e instanceof StoredRefError) return json({ error: e.message }, e.status);
+    return json({ error: "The saved references could not be loaded." }, 500);
   }
 
   const fetcher: FetchLike = deps.fetch ??

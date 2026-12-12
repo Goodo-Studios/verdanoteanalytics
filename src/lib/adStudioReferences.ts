@@ -10,6 +10,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { db, unwrap } from "@/features/dashboard/api";
 import { BRAND_ASSETS_BUCKET } from "@/lib/brand-fonts";
+import { buildIlikeOr, VAULT_ITEM_SEARCH_COLUMNS, VAULT_TEXT_SEARCH_MIN_LENGTH } from "@/features/vault/utils/textSearch";
 
 export const REFERENCE_KINDS = ["product", "lifestyle", "packaging", "logo", "other"] as const;
 export type ReferenceKind = (typeof REFERENCE_KINDS)[number];
@@ -217,12 +218,84 @@ export async function searchReferences(args: { accountId: string; query: string;
 }
 
 const IMAGE_PATH = /\.(png|jpe?g|webp)$/i;
+const OTHER_IMAGE_PATH = /\.(gif|avif|heic|heif|bmp|tiff?)$/i;
 
-/** The Vault picture to show and add: the thumbnail, else the file when it is an image. */
-export function vaultImagePath(item: Pick<VaultSearchMatch, "thumbnail_path" | "file_path">): string | null {
+/**
+ * The storage path inside a Supabase Storage URL of the Vault bucket, or null. An uploaded video
+ * keeps its thumbnail frame only as a signed URL (thumbnail_url), which names the path.
+ */
+export function vaultPathFromUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return null;
+  }
+  const match = pathname.match(/^\/storage\/v1\/object\/(?:sign|public|authenticated)\/([^/]+)\/(.+)$/);
+  if (!match || match[1] !== VAULT_BUCKET) return null;
+  try {
+    return match[2].split("/").map(decodeURIComponent).join("/");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The Vault picture to show and add: the thumbnail, else the file when it is an image, else the
+ * thumbnail frame saved for an uploaded video. ad-studio-generate picks the same one on the server.
+ */
+export function vaultImagePath(item: Pick<VaultSearchMatch, "thumbnail_path" | "file_path"> & { thumbnail_url?: string | null }): string | null {
   if (item.thumbnail_path) return item.thumbnail_path;
   if (item.file_path && IMAGE_PATH.test(item.file_path)) return item.file_path;
-  return null;
+  return vaultPathFromUrl(item.thumbnail_url);
+}
+
+/** A Vault item as the Ad Studio picker lists it. */
+export interface VaultPickerItem {
+  id: string;
+  title: string | null;
+  brand_name: string | null;
+  platform: string | null;
+  thumbnail_path: string | null;
+  thumbnail_url: string | null;
+  file_path: string | null;
+  status: string;
+  created_at: string;
+}
+
+/** The picture a picker item adds, or why it cannot be added. */
+export function vaultPickerPicture(item: VaultPickerItem): { path: string; reason: null } | { path: null; reason: string } {
+  const path = vaultImagePath(item);
+  if (path) return { path, reason: null };
+  if (item.file_path && OTHER_IMAGE_PATH.test(item.file_path)) return { path: null, reason: "Only png, jpeg or webp images can be used" };
+  if (item.file_path) return { path: null, reason: "This video has no thumbnail yet" };
+  return { path: null, reason: "No saved image" };
+}
+
+export const VAULT_PICKER_PAGE_SIZE = 24;
+const PICKER_COLUMNS = "id, title, brand_name, platform, thumbnail_path, thumbnail_url, file_path, status, created_at";
+
+/**
+ * One page of the caller's own Vault items, newest first (the Vault library shows the same set),
+ * optionally filtered by the Vault's plain-text search over the item columns.
+ */
+export async function listVaultPickerItems(args: { query?: string; offset?: number; limit?: number } = {}): Promise<{
+  items: VaultPickerItem[];
+  nextOffset: number | null;
+}> {
+  const offset = args.offset ?? 0;
+  const limit = args.limit ?? VAULT_PICKER_PAGE_SIZE;
+  const { data: auth } = await supabase.auth.getSession();
+  const userId = auth.session?.user.id;
+  if (!userId) throw new Error("Sign in to see the Vault.");
+  let q = supabase.from("inspiration_items").select(PICKER_COLUMNS).eq("user_id", userId);
+  const term = (args.query ?? "").trim();
+  if (term.length >= VAULT_TEXT_SEARCH_MIN_LENGTH) q = q.or(buildIlikeOr(term, VAULT_ITEM_SEARCH_COLUMNS));
+  const { data, error } = await q.order("created_at", { ascending: false }).range(offset, offset + limit - 1);
+  if (error) throw new Error(error.message);
+  const items = (data ?? []) as unknown as VaultPickerItem[];
+  return { items, nextOffset: items.length < limit ? null : offset + items.length };
 }
 
 /** Signed URLs for Vault pictures in one call. Paths that fail are left out. */

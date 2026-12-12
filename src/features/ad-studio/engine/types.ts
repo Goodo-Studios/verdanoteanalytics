@@ -60,11 +60,20 @@ export interface NativeSvgLayer extends LayerBase {
 
 export type Layer = TextLayer | RgbaLayer | NativeSvgLayer;
 
+/** A saved image the server loads by row id (US-012): a Vault item or a client library image. */
+export interface StoredReference {
+  source: "vault" | "library";
+  id: string;
+}
+
 export interface ReferenceImage {
   id: string;
   name: string;
+  /** For an upload, the image sent to Gemini; for a stored reference, only the on-screen thumbnail. */
   dataUrl: string;
   mimeType: string;
+  /** Set for Vault and library picks: the request names the row and the server loads the file. */
+  stored?: StoredReference;
 }
 
 /** Everything the canvas draws (also what history snapshots). */

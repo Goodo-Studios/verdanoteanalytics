@@ -608,10 +608,18 @@ export async function decomposeFlatAdIntoLayers(args: {
   return { bgDataUrl: bgRes?.dataUrl || null, layers, nativeSvgDefs: "", ...summarize(layers) };
 }
 
-/** Parts for the Generate request: each reference (label + image), then the brief. */
+/**
+ * Parts for the Generate request: each reference (label + image), then the brief. A Vault or
+ * library pick is sent by row id (the server loads the file); an upload is sent inline.
+ */
 export function buildGenerateParts(aspect: Aspect, brief: string, refs: ReferenceImage[]): GeminiRequestPart[] {
   const parts: GeminiRequestPart[] = [];
   refs.forEach((ref) => {
+    if (ref.stored) {
+      parts.push({ text: `Reference image: ${ref.name}` });
+      parts.push({ storedRef: { source: ref.stored.source, id: ref.stored.id } });
+      return;
+    }
     const { mimeType, data } = extractBase64Parts(ref.dataUrl, ref.mimeType);
     if (data) {
       parts.push({ text: `Reference image: ${ref.name}` });

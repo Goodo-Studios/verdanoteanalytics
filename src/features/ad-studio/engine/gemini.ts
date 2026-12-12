@@ -3,15 +3,21 @@
  * ad-studio-generate edge function); nothing here knows about API keys or endpoints.
  * Ported from app.js L1562-1732 and L2002-2073.
  */
-import { GeminiCallError, type Aspect, type GeminiCall, type GeminiPart, type GeminiResponse } from "./types";
+import { GeminiCallError, type Aspect, type GeminiCall, type GeminiPart, type GeminiResponse, type StoredReference } from "./types";
 
 /** Image model (generation, transparent layers, svg_layering). */
 export const IMAGE_MODEL = "gemini-nano-banana-3";
 /** Text/vision model for OCR. Replaces the source's model discovery. */
 export const FAST_VISION_MODEL = "gemini-2.5-flash";
 
-/** A part of a generateContent request. */
-export type GeminiRequestPart = { text: string } | { inlineData: { mimeType: string; data: string } };
+/**
+ * A part of a generateContent request. `storedRef` names a saved image by row id; the
+ * ad-studio-generate function replaces it with the image before the request reaches Gemini.
+ */
+export type GeminiRequestPart =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } }
+  | { storedRef: StoredReference };
 
 export interface GeminiImage {
   dataUrl: string;

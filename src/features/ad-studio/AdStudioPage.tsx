@@ -7,6 +7,8 @@
  * kit: its fonts are registered from private storage, listed first in the font menu and used for
  * new and recognized text; its colors become swatches and go into the brief. Its saved reference
  * library (US-010) shows as a strip under the reference images; a click adds one as a reference.
+ * "Add from Vault" (US-012) opens a picker of the caller's Vault items. Vault and library picks are
+ * sent to the server by row id (stored references); only uploaded files go inline.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
@@ -33,6 +35,7 @@ import { ReferenceLibraryStrip } from "./ReferenceLibraryStrip";
 import { ReferenceSearch } from "./ReferenceSearch";
 import { sanitizeSvgFragment } from "./sanitizeSvg";
 import { useBrandKit, useBrandKitAccounts } from "./useBrandKit";
+import { VaultReferencePicker } from "./VaultReferencePicker";
 
 const EMPTY: Composition = { aspect: "1:1", bgDataUrl: null, bgFallbackColor: "#F3EFE6", layers: [], nativeSvgDefs: "" };
 const ASPECT_LIST: Aspect[] = ["1:1", "4:5", "9:16"];
@@ -98,6 +101,9 @@ export default function AdStudioPage({
   const [history, setHistory] = useState<History>(() => createHistory(EMPTY));
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [refs, setRefs] = useState<ReferenceImage[]>([]);
+  const [vaultOpen, setVaultOpen] = useState(false);
+  /** Add a picked reference once, up to six. */
+  const addRef = useCallback((ref: ReferenceImage) => setRefs((r) => (r.some((x) => x.id === ref.id) || r.length >= 6 ? r : [...r, ref])), []);
   const [brief, setBrief] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
@@ -421,23 +427,19 @@ export default function AdStudioPage({
                 </div>
               ))}
             </div>
-            <Button variant="outline" size="sm" onClick={() => refInput.current?.click()} disabled={refs.length >= 6}>
-              Add images
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={() => refInput.current?.click()} disabled={refs.length >= 6}>
+                Add images
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setVaultOpen(true)} disabled={refs.length >= 6} data-testid="ad-studio-add-from-vault">
+                Add from Vault
+              </Button>
+            </div>
+            <VaultReferencePicker open={vaultOpen} onOpenChange={setVaultOpen} refs={refs} max={6} onAdd={addRef} />
             {account && (
               <>
-                <ReferenceSearch
-                  accountId={account.account_id}
-                  refs={refs}
-                  max={6}
-                  onAdd={(ref) => setRefs((r) => (r.some((x) => x.id === ref.id) || r.length >= 6 ? r : [...r, ref]))}
-                />
-                <ReferenceLibraryStrip
-                  accountId={account.account_id}
-                  refs={refs}
-                  max={6}
-                  onAdd={(ref) => setRefs((r) => (r.some((x) => x.id === ref.id) || r.length >= 6 ? r : [...r, ref]))}
-                />
+                <ReferenceSearch accountId={account.account_id} refs={refs} max={6} onAdd={addRef} />
+                <ReferenceLibraryStrip accountId={account.account_id} refs={refs} max={6} onAdd={addRef} />
               </>
             )}
           </section>
