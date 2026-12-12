@@ -59,12 +59,12 @@ export const SECTIONS: SectionDef[] = [
       { slug: "crew-applications", label: "Crew applications", page: "crewApplications", legacy: [] },
       // Contractor invoices (US-043). The public form is /invoice.
       { slug: "invoices", label: "Invoices", page: "invoices", legacy: [] },
-      { slug: "locations", label: "Locations", page: "locations", legacy: ["/locations"] },
       { slug: "props", label: "Props", page: "props", legacy: ["/props"] },
       // US-026: client products held at the studio, and the bins and shelves everything sits in.
       { slug: "products", label: "Products", page: "productInventory", legacy: [] },
       { slug: "bins", label: "Bins", page: "bins", legacy: [] },
       { slug: "shipments", label: "Shipments", page: "shipments", legacy: ["/shipments"] },
+      { slug: "locations", label: "Locations (optional reference)", page: "locations", legacy: ["/locations"] },
     ],
   },
   {

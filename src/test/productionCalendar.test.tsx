@@ -242,9 +242,30 @@ describe("Production calendar page", () => {
     fireEvent.click(screen.getByText("Save shoot"));
     expect((await screen.findByRole("alert")).textContent).toMatch(/date/);
     fireEvent.change(screen.getByLabelText("Shoot date"), { target: { value: "2026-12-20" } });
-    fireEvent.change(screen.getByLabelText("Shoot location"), { target: { value: "l1" } });
+    expect(screen.queryByLabelText("Shoot location")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Typed location"), { target: { value: "Studio West" } });
     fireEvent.click(screen.getByText("Save shoot"));
-    await waitFor(() => expect(api.createShoot).toHaveBeenCalledWith({ p_client_slug: "harbor", p_shoot_date: "2026-12-20", p_location_id: "l1", p_location: null, p_notes: null }));
+    await waitFor(() => expect(api.createShoot).toHaveBeenCalledWith({ p_client_slug: "harbor", p_shoot_date: "2026-12-20", p_location_id: null, p_location: "Studio West", p_notes: null }));
+  });
+
+  it("keeps an existing linked Locations row when editing other shoot details", async () => {
+    api.loadCalendar.mockResolvedValue({
+      shoots: [{ ...S1, location: null }],
+      castings: CASTINGS,
+      locations: [{ id: "l1", name: "Demo Loft" }],
+      crew: [],
+    });
+    renderAt();
+    const card = await screen.findByTestId("shoot-s1");
+    expect(within(card).getByText("Demo Loft")).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: "Edit shoot" }));
+    const editor = within(card).getByRole("form", { name: "Edit shoot" });
+    expect(within(editor).getByText("Linked location: Demo Loft")).toBeTruthy();
+    fireEvent.change(within(editor).getByLabelText("Shoot notes"), { target: { value: "Use the side door" } });
+    fireEvent.click(within(editor).getByRole("button", { name: "Save shoot" }));
+    await waitFor(() => expect(api.updateShoot).toHaveBeenCalledWith("s1", expect.objectContaining({
+      p_location_id: "l1", p_location: null, p_notes: "Use the side door",
+    })));
   });
 
   it("adds a block with talent and crew, and refuses one that ends before it starts", async () => {
