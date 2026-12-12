@@ -1,7 +1,7 @@
 // Tests for generate-gear-list (US-016) and _shared/gear-list.ts. The model is a stubbed fetch and
 // the database an in-memory store; nothing reaches the network. Covered:
 //   * gate: staff for one sheet; the service role only for the daily run; 401 passthrough
-//   * fail closed 503 without ANTHROPIC_API_KEY (no request, no read)
+//   * fail closed 503 without GEMINI_API_KEY (no request, no read)
 //   * the shot list, shot count, day length and notes go to the model
 //   * the battery line comes from the day's length, whatever the model says
 //   * a reviewed or edited list is not replaced unless replace; no shots is a 422
@@ -10,7 +10,8 @@
 //
 //   deno test -A supabase/functions/generate-gear-list/index.test.ts
 import { assert, assertEquals, assertStringIncludes } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { ANTHROPIC_URL, BATTERY_ITEM, batteriesForDay, dayLengthMinutes, type DraftGear, type GearInput, validateGear } from "../_shared/gear-list.ts";
+import { BATTERY_ITEM, batteriesForDay, dayLengthMinutes, type DraftGear, type GearInput, validateGear } from "../_shared/gear-list.ts";
+import { CHECKLIST_MODEL, CHECKLIST_MODEL_URL } from "../_shared/checklist-model.ts";
 import type { Caller } from "../_shared/internal-auth.ts";
 
 Deno.env.set("GENERATE_GEAR_LIST_NO_SERVE", "1");
@@ -66,7 +67,11 @@ function store(sheets: Record<string, SheetState | null> = { [SHEET_ID]: {} }, d
 }
 
 const reply = (gear: unknown, extra: Record<string, unknown> = {}) =>
-  new Response(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ gear }) }], ...extra }), { status: 200 });
+  new Response(JSON.stringify({
+    status: "completed",
+    steps: [{ type: "model_output", content: [{ type: "text", text: JSON.stringify({ gear }) }] }],
+    ...extra,
+  }), { status: 200 });
 
 function stubFetch(r: () => Response) {
   const calls: { url: string; init: RequestInit }[] = [];
@@ -74,7 +79,7 @@ function stubFetch(r: () => Response) {
 }
 
 const req = (body: unknown) => new Request("https://fn.test", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) });
-const env = (key: string | undefined) => (name: string) => (name === "ANTHROPIC_API_KEY" ? key : undefined);
+const env = (key: string | undefined) => (name: string) => (name === "GEMINI_API_KEY" ? key : undefined);
 
 const MODEL_GEAR = [
   { item: "Cinema camera body", quantity: 1, category: "camera" },
@@ -91,9 +96,11 @@ Deno.test("drafts gear from the shot list, with batteries for the day's length",
   const f = stubFetch(() => reply(MODEL_GEAR));
   const res = await handler(req({ call_sheet_id: SHEET_ID }), { resolveCaller: () => Promise.resolve(STAFF), env: env("sk"), fetch: f.fn, store: s });
   assertEquals(res.status, 200);
-  assertEquals(f.calls[0].url, ANTHROPIC_URL);
+  assertEquals(f.calls[0].url, CHECKLIST_MODEL_URL);
   const sent = JSON.parse(String(f.calls[0].init.body));
-  const content: string = sent.messages[0].content;
+  assertEquals(sent.model, CHECKLIST_MODEL);
+  assertEquals(sent.store, false);
+  const content: string = sent.input;
   assertStringIncludes(content, "\"shot_count\":3");
   assertStringIncludes(content, "\"day_length_minutes\":540");
   assertStringIncludes(content, "Macro close-up of the label stitching");
@@ -116,7 +123,7 @@ Deno.test("authored camera settings reach the model and keep required gear even 
   });
   assertEquals(res.status, 200);
   const sent = JSON.parse(String(f.calls[0].init.body));
-  const content = JSON.parse(sent.messages[0].content.split("\n")[1]);
+  const content = JSON.parse(sent.input.split("\n")[1]);
   assertEquals([content.shots[0].lens, content.shots[0].support, content.shots[0].camera_motion], ["25mm", "dolly", "push in"]);
   assertEquals(content.shots[2].lens, undefined);
   assertEquals(content.already_included, ["25mm lens", "Dolly"]);
@@ -195,8 +202,8 @@ Deno.test("the daily run drafts sheets two days out that have shots and no gear,
 
 Deno.test("a refusal, bad output or provider error changes nothing", async () => {
   const replies = [
-    () => reply([], { stop_reason: "refusal" }),
-    () => new Response(JSON.stringify({ stop_reason: "end_turn", content: [{ type: "text", text: "nope" }] }), { status: 200 }),
+    () => reply(MODEL_GEAR, { status: "failed" }),
+    () => new Response(JSON.stringify({ status: "completed", steps: [{ type: "model_output", content: [{ type: "text", text: "nope" }] }] }), { status: 200 }),
     () => new Response("boom", { status: 500 }),
     () => new Response("no", { status: 403 }),
   ];

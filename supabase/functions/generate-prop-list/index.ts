@@ -2,7 +2,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { type Caller, resolveCaller } from "../_shared/internal-auth.ts";
 import type { FetchLike } from "../_shared/meeting-recaps.ts";
-import { DEFAULT_PROP_MODEL, draftPropList, type DraftProp, PropModelError, type PropSource } from "../_shared/prop-list.ts";
+import { draftPropList, type DraftProp, type PropSource } from "../_shared/prop-list.ts";
+import { CHECKLIST_MODEL, ChecklistModelError } from "../_shared/checklist-model.ts";
 
 // generate-prop-list (US-015): drafts a call sheet's prop checklist from each linked asset's
 // brief (ClickUp, as on the brief link page) and the script typed on the sheet.
@@ -14,7 +15,7 @@ import { DEFAULT_PROP_MODEL, draftPropList, type DraftProp, PropModelError, type
 //   - On success every prop of the sheet is replaced by the new draft (origin 'ai', no sourcing,
 //     unchecked, unlinked). People set sourcing and "have it" afterwards.
 //
-// Fails closed: without ANTHROPIC_API_KEY it answers 503 and makes no request and no read.
+// Fails closed: without GEMINI_API_KEY it answers 503 and makes no request and no read.
 // Gate: a builder or employee login (Chloe, Mariah and the rest of staff). Clients, logins with
 // no role and the service role get 403.
 
@@ -129,9 +130,8 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   const replaceEdited = body.replace_edited === true;
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
-  const apiKey = env("ANTHROPIC_API_KEY")?.trim();
-  if (!apiKey) return json({ error: "The prop model is not connected in this environment: ANTHROPIC_API_KEY is not set." }, 503);
-  const model = env("ANTHROPIC_PROP_MODEL")?.trim() || DEFAULT_PROP_MODEL;
+  const apiKey = env("GEMINI_API_KEY")?.trim();
+  if (!apiKey) return json({ error: "The prop model is not connected in this environment." }, 503);
 
   let store: PropStore;
   let sheet: SheetForProps | null;
@@ -152,10 +152,10 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   let props: DraftProp[];
   try {
-    props = await draftPropList({ apiKey, model, sources: sheet.sources, fetch: deps.fetch });
+    props = await draftPropList({ apiKey, sources: sheet.sources, fetch: deps.fetch });
   } catch (error) {
-    if (error instanceof PropModelError && error.code === "auth_failed") return json({ error: "The model provider rejected ANTHROPIC_API_KEY." }, 503);
-    const code = error instanceof PropModelError ? error.code : "provider_error";
+    if (error instanceof ChecklistModelError && error.code === "auth_failed") return json({ error: "The model provider rejected the checklist configuration." }, 503);
+    const code = error instanceof ChecklistModelError ? error.code : "provider_error";
     return json({ error: `The prop list could not be drafted (${code.replace(/_/g, " ")}). Nothing was changed.` }, 502);
   }
 
@@ -169,7 +169,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     console.error("generate-prop-list save:", error instanceof Error ? error.message : error);
     return json({ error: "The prop list could not be saved." }, 500);
   }
-  return json({ items: props.length, model });
+  return json({ items: props.length, model: CHECKLIST_MODEL });
 }
 
 // Tests import the handler with GENERATE_PROP_LIST_NO_SERVE set.
