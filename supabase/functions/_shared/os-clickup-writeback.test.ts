@@ -946,7 +946,7 @@ Deno.test("a later status edit stays queued when the first PUT finishes", async 
 Deno.test("a missing ClickUp comment receipt requires review and never silently marks sent", async () => {
   const row = outbox({ kind: "comment", field: "comment", payload: { body: "Verify" } });
   const db = setup([row]);
-  await runWriteback(db.supabase, envOf(ON), async () => new Response("{}"), NOW);
+  await runWriteback(db.supabase, envOf(ON), () => Promise.resolve(new Response("{}")), NOW);
   assertEquals(one(db, row.id).state, "failed");
   assert(String(one(db, row.id).last_error).includes("no comment ID"));
 });
