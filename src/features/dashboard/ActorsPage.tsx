@@ -5,16 +5,24 @@
 // Staff add an actor by hand here; applicants become actors when an actor
 // application is approved.
 //
-// Not ported: the profile-gap and age-band filters, sortable headers and the
-// add-to-shoot dialog (casting moves with step 5c).
+// US-034 adds row selection with "Add to brand" (casting) and "Mark do not
+// use", the age-band and profile-gap filters, and sortable column headers that
+// sort the whole filtered list, not just the page.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, TextField, type DataColumn } from "@/components/page-kit";
+import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm, type DataColumn } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
-import { createActor, loadActorRoster, type ActorCasting } from "./rosterApi";
+import { addToBrand, bulkMarkDoNotUse, createActor, loadActorRoster, type ActorCasting } from "./rosterApi";
+import { AgeBandMenu, GapChecks, RosterBulkBar } from "./RosterBulkControls";
 import {
+  ACTOR_SORT_DIRS,
+  addToBrandSummary,
+  ageBandOptions,
+  doNotUseSummary,
+  nextSort,
+  type ActorSort,
   actorFiltersFromParams,
   actorFiltersToParams,
   actorStageLabel,
@@ -42,12 +50,18 @@ export default function ActorsPage() {
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [adding, setAdding] = useState(false);
+  const [withVideo, setWithVideo] = useState<Set<string> | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async () => {
     try {
       const [roster, base] = await Promise.all([loadActorRoster(), loadBrandsAndTeam()]);
       setActors(roster.actors);
       setCastings(roster.castings);
+      setWithVideo(roster.withVideo ?? null);
       setBrands(base.brands);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load actors.");
@@ -76,8 +90,74 @@ export default function ActorsPage() {
   }, [castings]);
   const genders = useMemo(() => genderOptions(actors ?? []), [actors]);
   const skills = useMemo(() => skillOptions(actors ?? []), [actors]);
-  const visible = useMemo(() => sortActors(filterActors(actors ?? [], filters), filters.sort), [actors, filters]);
+  const ages = useMemo(() => ageBandOptions(actors ?? []), [actors]);
+  const visible = useMemo(() => sortActors(filterActors(actors ?? [], filters, { withVideo }), filters.sort, filters.dir), [actors, filters, withVideo]);
   const paged = paginate(visible, filters.page);
+  const headerSort = (key: string) => set(nextSort(filters, key as ActorSort, ACTOR_SORT_DIRS));
+
+  const toggleOne = (id: string, on: boolean) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+  const pageIds = paged.rows.map((r) => r.id);
+  const selectPage = (on: boolean) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      for (const id of pageIds) {
+        if (on) n.add(id);
+        else n.delete(id);
+      }
+      return n;
+    });
+
+  const addSelected = async (slug: string) => {
+    setBusy(true);
+    setBulkMsg(null);
+    try {
+      const r = await addToBrand("actor", slug, [...selected]);
+      setBulkMsg(addToBrandSummary(r.added, r.skipped, "actor", brandNames.get(slug) ?? slug));
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      setBulkMsg(e instanceof DashboardError ? errorText(e.code, e.message) : "The actors were not added. Nothing changed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const markSelected = async () => {
+    const targets = (actors ?? []).filter((r) => selected.has(r.id));
+    if (!targets.length) return;
+    const ok = await confirm({
+      title: `Mark ${targets.length} actor${targets.length === 1 ? "" : "s"} do not use?`,
+      description: "They are hidden from this list unless Show do not use is ticked. The flag can be cleared on each actor's page.",
+      actionLabel: "Mark do not use",
+    });
+    if (!ok) return;
+    setBusy(true);
+    setBulkMsg(null);
+    try {
+      const done = await bulkMarkDoNotUse("actor", targets.map((t) => t.id));
+      setBulkMsg(doNotUseSummary(targets, done, "actor"));
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      setBulkMsg(e instanceof DashboardError ? errorText(e.code, e.message) : "No actors were marked.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectColumn: DataColumn<RosterActor> = {
+    key: "select",
+    header: "Select",
+    srOnlyHeader: true,
+    className: "w-8",
+    cell: (r) => <input type="checkbox" aria-label={`Select ${r.name}`} checked={selected.has(r.id)} onChange={(e) => toggleOne(r.id, e.target.checked)} />,
+  };
 
   const add = async () => {
     const name = newName.trim();
@@ -101,9 +181,11 @@ export default function ActorsPage() {
   };
 
   const columns: DataColumn<RosterActor>[] = [
+    selectColumn,
     {
-      key: "actor",
+      key: "name",
       header: "Actor",
+      sortable: true,
       cell: (a) => (
         <>
           <Link to={hrefFor(a.id)} preventScrollReset className="font-medium underline">{a.name}</Link>
@@ -111,8 +193,8 @@ export default function ActorsPage() {
         </>
       ),
     },
-    { key: "gender", header: "Gender", cell: (a) => a.gender ?? "" },
-    { key: "age", header: "Age range", cell: (a) => a.age_range.join(", ") },
+    { key: "gender", header: "Gender", sortable: true, cell: (a) => a.gender ?? "" },
+    { key: "age", header: "Age range", sortable: true, cell: (a) => a.age_range.join(", ") },
     { key: "skills", header: "Skills", cell: (a) => a.skills.join(", ") },
     {
       key: "cast",
@@ -137,8 +219,10 @@ export default function ActorsPage() {
         <SelectField label="Gender" hideLabel value={filters.gender} onChange={(e) => set({ gender: e.target.value })} placeholder="Any gender" options={genders.map((g) => ({ value: g, label: g }))} />
         <SelectField label="Skill" hideLabel value={filters.skill} onChange={(e) => set({ skill: e.target.value })} placeholder="Any skill" options={skills.map((s) => ({ value: s, label: s }))} />
         <SelectField label="Dog owner" hideLabel value={filters.dog} onChange={(e) => set({ dog: e.target.value as ActorFilters["dog"] })} placeholder="Dog owner: any" options={[{ value: "yes", label: "Dog owner: yes" }, { value: "no", label: "Dog owner: no" }]} />
-        <SelectField label="Sort" hideLabel value={filters.sort} onChange={(e) => set({ sort: e.target.value as ActorFilters["sort"] })} options={[{ value: "name", label: "Name" }, { value: "newest", label: "Newest first" }]} />
+        <AgeBandMenu options={ages} selected={filters.ageBands} onChange={(ageBands) => set({ ageBands })} />
+        <SelectField label="Sort" hideLabel value={filters.sort} onChange={(e) => { const sort = e.target.value as ActorSort; set({ sort, dir: ACTOR_SORT_DIRS[sort] }); }} options={[{ value: "name", label: "Name" }, { value: "gender", label: "Gender" }, { value: "age", label: "Age range" }, { value: "newest", label: "Newest first" }]} />
         <label className="flex h-10 items-center gap-1.5 text-sm"><input type="checkbox" checked={filters.showDoNotUse} onChange={(e) => set({ showDoNotUse: e.target.checked })} /> Show do not use</label>
+        <GapChecks gaps={filters.gaps} onChange={(gaps) => set({ gaps })} videoLoaded={!!withVideo} />
       </FilterBar>
 
       {error && !actors ? <ErrorState message={error} onRetry={() => { setError(null); void load(); }} /> : error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
@@ -149,10 +233,23 @@ export default function ActorsPage() {
           <p className="text-sm text-muted-foreground" data-testid="actors-count">
             {visible.length === actors.length ? `${actors.length} actors` : `${visible.length} of ${actors.length} actors`}
           </p>
+          <RosterBulkBar
+            noun="actors"
+            selectedCount={selected.size}
+            pageIds={pageIds}
+            selected={selected}
+            onSelectPage={selectPage}
+            onClear={() => setSelected(new Set())}
+            brands={brands}
+            busy={busy}
+            onAddToBrand={(slug) => void addSelected(slug)}
+            onMarkDoNotUse={() => void markSelected()}
+            message={bulkMsg}
+          />
           {visible.length === 0 ? (
             <EmptyState title="No actors match these filters." />
           ) : (
-            <DataTable label="Actors" columns={columns} rows={paged.rows} rowKey={(a) => a.id} rowTestId={(a) => `actor-row-${a.id}`} />
+            <DataTable label="Actors" columns={columns} rows={paged.rows} rowKey={(a) => a.id} rowTestId={(a) => `actor-row-${a.id}`} sort={{ key: filters.sort, direction: filters.dir }} onSort={headerSort} />
           )}
           {paged.pages > 1 && (
             <nav aria-label="Pages" className="flex items-center gap-2 text-sm">
@@ -166,6 +263,7 @@ export default function ActorsPage() {
       <RecordModal open={!!openId} label="Actor" onClose={() => { navigate(hrefFor(null), { replace: true, preventScrollReset: true }); void load(); }}>
         {openId ? <ActorDetailPage actorId={openId} embedded /> : null}
       </RecordModal>
+      {dialog}
     </PageShell>
   );
 }

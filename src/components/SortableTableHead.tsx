@@ -36,6 +36,7 @@ export function SortableTableHead({
   return (
     <TableHead
       className={`font-label text-[11px] uppercase tracking-[0.04em] text-slate font-semibold cursor-pointer select-none hover:text-foreground transition-colors ${isDragTarget ? "bg-accent/60 border-l-2 border-primary" : ""} ${isDragging ? "opacity-40" : ""} ${className}`}
+      aria-sort={isActive && currentSort.direction ? (currentSort.direction === "asc" ? "ascending" : "descending") : undefined}
       onClick={() => onSort(sortKey)}
       draggable={draggable}
       onDragStart={(e) => {
