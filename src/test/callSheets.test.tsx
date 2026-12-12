@@ -176,6 +176,45 @@ describe("call sheets page", () => {
     expect(await screen.findByText(/Call sheet made for Demo Pine/)).toBeTruthy();
   });
 
+  it("copies a talent email with their assigned brief and invoice link", async () => {
+    const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard }));
+    try {
+      const asset = { id: "sa1", clickup_task_id: "task1", asset_name: "Studio demo", client_slug: "harbor", position: 0, created_at: "2026-11-01" };
+      api.loadCallSheets.mockResolvedValue({
+        ...DATA,
+        shoots: [{ ...S1, shoot_assets: [asset], call_sheets: [sheet("cs1", {
+          location_address: "12 Elm St",
+          call_sheet_talent_entries: [{ ...ENTRY, person_number: 2 }],
+          call_sheet_talent_assets: [{ actor_assignment_id: "a1", shoot_asset_id: asset.id }],
+        })] }],
+        briefTokens: new Map([["task1", "brief-token"]]),
+      });
+      renderPage();
+      const line = await screen.findByTestId("talent-line-a1");
+      fireEvent.click(within(line).getByRole("button", { name: "Copy email" }));
+      await screen.findByText("Email copied.");
+      const text = clipboard.writeText.mock.calls[0][0];
+      expect(text).toContain("Subject: Demo Harbor shoot details for Dec 4, 2099");
+      expect(text).toContain("Call time: 9:00 AM");
+      expect(text).toContain("Address: 12 Elm St");
+      expect(text).toContain("Wardrobe: Blue sweater");
+      expect(text).toContain("Person number: 2");
+      expect(text).toContain(`Studio demo: ${window.location.origin}/brief/brief-token`);
+      expect(text).toContain(`Call sheet: ${window.location.origin}/call-sheet/tok-cs1`);
+      expect(text).toContain(`Invoice (fill this out after the shoot): ${window.location.origin}/invoice`);
+      expect(text).not.toContain("$400 flat");
+      expect(text).not.toContain("Second booking");
+      const other = await screen.findByTestId("talent-line-a2");
+      fireEvent.click(within(other).getByRole("button", { name: "Copy email" }));
+      expect(clipboard.writeText.mock.calls[1][0]).toContain("Wardrobe: not set yet");
+      expect(clipboard.writeText.mock.calls[1][0]).toContain("Brief links: not set yet");
+      await screen.findByText("Email copied.");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("edits and revokes a call sheet", async () => {
     renderPage();
     const card = await screen.findByTestId("call-sheet-shoot-s1");

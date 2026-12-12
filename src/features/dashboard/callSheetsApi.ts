@@ -29,6 +29,7 @@ export interface CallSheetsData {
   stats?: Record<string, LinkStat>;
   /** Staff names by login id, for "got it by" (US-009). */
   staffNames?: Map<string, string>;
+  briefTokens?: Map<string, string>;
 }
 
 /** Shoots from `from` onward with their call sheets, the castings confirmed onto them, crew and location names. */
@@ -50,9 +51,25 @@ export async function loadCallSheets(from: string): Promise<CallSheetsData> {
   ]);
   const castings = new Map<string, ShootCasting>();
   for (const c of [...confirmed, ...linked]) castings.set(c.id, c);
-  const stats = await loadLinkStats(shoots.flatMap((s) => s.call_sheets.map((c) => c.id)), "call_sheet").catch(() => ({}));
+  const assignedAssetIds = new Set(shoots.flatMap((s) => s.call_sheets.flatMap((c) =>
+    (c.call_sheet_talent_assets ?? []).map((a) => a.shoot_asset_id))));
+  const assignedTaskIds = [...new Set(shoots.flatMap((s) => (s.shoot_assets ?? [])
+    .filter((a) => assignedAssetIds.has(a.id)).map((a) => a.clickup_task_id)))];
+  const briefTokens = new Map<string, string>();
+  const briefRequests = [];
+  for (let i = 0; i < assignedTaskIds.length; i += 100) {
+    briefRequests.push(unwrap(db.from("asset_brief_links")
+      .select<{ clickup_task_id: string; token: string }[]>("clickup_task_id, token")
+      .in("clickup_task_id", assignedTaskIds.slice(i, i + 100)).eq("revoked", false)
+      .is("creator_production_id", null)).catch(() => []));
+  }
+  const [stats, briefs] = await Promise.all([
+    loadLinkStats(shoots.flatMap((s) => s.call_sheets.map((c) => c.id)), "call_sheet").catch(() => ({})),
+    Promise.all(briefRequests),
+  ]);
+  for (const row of briefs.flat()) briefTokens.set(row.clickup_task_id, row.token);
   const staffNames = new Map(staff.filter((u) => u.auth_user_id).map((u) => [u.auth_user_id as string, u.name]));
-  return { shoots, castings: [...castings.values()], crew, locations: new Map(locations.map((l) => [l.id, l.name])), stats, staffNames };
+  return { shoots, castings: [...castings.values()], crew, locations: new Map(locations.map((l) => [l.id, l.name])), stats, staffNames, briefTokens };
 }
 
 export async function createCallSheet(shootId: string, a: SheetArgs): Promise<string> {
