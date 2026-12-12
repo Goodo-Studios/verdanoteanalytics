@@ -42,7 +42,8 @@ interface ErrorInfo {
   setupSlug: string | null;
 }
 
-async function errorInfo(error: unknown, fallback: string): Promise<ErrorInfo> {
+/** The function's own error message (and Setup link) from a failed invoke. Shared with the vault send dialog. */
+export async function clickUpErrorInfo(error: unknown, fallback: string): Promise<ErrorInfo> {
   const context = (error as { context?: unknown })?.context;
   if (context instanceof Response) {
     try {
@@ -89,7 +90,7 @@ export function PushToClickUpDialog({
       });
       if (cancelled) return;
       if (invokeError) {
-        const info = await errorInfo(invokeError, "Could not load ClickUp tasks");
+        const info = await clickUpErrorInfo(invokeError, "Could not load ClickUp tasks");
         if (cancelled) return;
         setError(info.message);
         setSetupSlug(info.setupSlug);
@@ -123,7 +124,7 @@ export function PushToClickUpDialog({
       if (invokeError) throw invokeError;
       setResult({ url: data.url, task_name: data.task_name, note: typeof data.note === "string" ? data.note : undefined });
     } catch (err) {
-      const info = await errorInfo(err, "Push to ClickUp failed");
+      const info = await clickUpErrorInfo(err, "Push to ClickUp failed");
       setError(info.message);
       setSetupSlug(info.setupSlug);
     } finally {

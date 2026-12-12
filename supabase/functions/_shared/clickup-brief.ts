@@ -131,3 +131,73 @@ export function buildBriefDescription(body: string, creative?: CreativeReference
 
 /** Matches any HTML-like tag. Used by tests and as a last check before sending. */
 export const HTML_TAG = /<\/?[a-z][^>]*>/i;
+
+// ── Vault items (US-042) ────────────────────────────────────────────────────
+
+export const SAFE_ITEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Each analysis is cut to this many characters in a task description. */
+export const MAX_VAULT_ANALYSIS_CHARS = 6_000;
+
+export interface VaultItemForClickUp {
+  id: string;
+  title?: string | null;
+  source_url?: string | null;
+  platform?: string | null;
+  brand_name?: string | null;
+  creator_handle?: string | null;
+  script_analysis?: string | null;
+  visual_analysis?: string | null;
+}
+
+/** The item's link, only when it is an http(s) URL. */
+export function vaultItemLink(item: VaultItemForClickUp): string | null {
+  const url = (item.source_url ?? "").trim();
+  return /^https?:\/\/\S+$/i.test(url) ? url : null;
+}
+
+/** A one-line label for the item: its title, else the brand, else its link. */
+export function vaultItemLabel(item: VaultItemForClickUp): string {
+  return cleanTitle(item.title || "") || cleanTitle(item.brand_name || "") || vaultItemLink(item) || "Vault item";
+}
+
+function cut(text: string, max: number): string {
+  const t = toPlainMarkdown(text).trim();
+  return t.length > max ? `${t.slice(0, max).trimEnd()}...` : t;
+}
+
+/** The Verdanote page of a vault item. */
+export function vaultItemPageUrl(itemId: string): string {
+  return `https://www.verdanote.com/builder/ad-library/${itemId}`;
+}
+
+/** Markdown for a new task made from a vault item: title, link and analysis. */
+export function buildVaultItemDescription(item: VaultItemForClickUp): string {
+  const parts: string[] = [`**Reference:** ${vaultItemLabel(item)}`];
+  const meta = [
+    item.brand_name ? `Brand: ${cleanTitle(item.brand_name)}` : null,
+    item.platform ? `Platform: ${cleanTitle(item.platform)}` : null,
+    item.creator_handle ? `Creator: @${cleanTitle(item.creator_handle).replace(/^@/, "")}` : null,
+  ].filter(Boolean);
+  if (meta.length) parts.push(meta.join("\n"));
+  const link = vaultItemLink(item);
+  if (link) parts.push(`**Link:** ${link}`);
+  if (item.script_analysis?.trim()) {
+    parts.push(`**Script analysis**\n${cut(item.script_analysis, MAX_VAULT_ANALYSIS_CHARS)}`);
+  }
+  if (item.visual_analysis?.trim()) {
+    parts.push(`**Visual analysis**\n${cut(item.visual_analysis, MAX_VAULT_ANALYSIS_CHARS)}`);
+  }
+  parts.push(`*Sent from the Verdanote vault: ${vaultItemPageUrl(item.id)}*`);
+  return parts.join("\n\n");
+}
+
+/** Plain-text comment that adds a vault item's link to an existing task. */
+export function buildVaultItemComment(item: VaultItemForClickUp): string {
+  const link = vaultItemLink(item);
+  return [
+    `Reference from the Verdanote vault: ${vaultItemLabel(item)}`,
+    link ? `Link: ${link}` : null,
+    `Vault: ${vaultItemPageUrl(item.id)}`,
+  ].filter(Boolean).join("\n");
+}

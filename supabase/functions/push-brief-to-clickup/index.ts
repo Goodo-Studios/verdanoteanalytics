@@ -13,6 +13,11 @@ import {
 import {
   BRIEF_STATUS,
   buildBriefDescription,
+  buildVaultItemComment,
+  buildVaultItemDescription,
+  SAFE_ITEM_ID,
+  type VaultItemForClickUp,
+  vaultItemLabel,
   type ClickUpBriefTask,
   cleanTitle,
   type CreativeReference,
@@ -55,6 +60,19 @@ import {
 // Only the description and status are written (plus the name on a new task).
 // Assignees and every other field are left alone.
 //
+// Vault items (US-042), by client slug only:
+// POST { action: "vault_tasks", client_slug }
+//   -> every asset task in the client's Project View list, newest number first. Read-only.
+// POST { action: "vault_send", client_slug, item_id, target, title? }
+//   target = "new": creates "{Current month} Asset {next N} - {title}" (title defaults to the
+//            item's title) with the item's title, link and analysis as description and status
+//            "brief creation", typed "Asset" like a new brief task.
+//   target = a ClickUp task id in that list: adds the item's link as a comment. The
+//            description is never touched.
+//   Each send is recorded in vault_clickup_sends (item, client, list, task, mode, sender).
+//   -> { task_id, task_name, url, created, mode, recorded, note? }
+// Writes go through the same ClickUp write guard as a brief push.
+//
 // The client's ClickUp folder is resolved the same way as sync-clickup-tasks:
 // an active source_mappings row first, then the name rules. No folder, or two,
 // is refused.
@@ -78,6 +96,7 @@ interface QueryResult {
 interface QueryBuilder extends PromiseLike<QueryResult> {
   select(columns: string): QueryBuilder;
   eq(column: string, value: unknown): QueryBuilder;
+  insert?(row: Record<string, unknown>): PromiseLike<{ error: { message: string } | null }>;
 }
 export interface SupabaseLike {
   from(table: string): QueryBuilder;
@@ -152,26 +171,57 @@ function makeClickUp(token: string, fetchImpl: FetchLike, refuseAllWrites = fals
 
 type ClickUp = ReturnType<typeof makeClickUp>;
 
+type Action = "list" | "push" | "vault_tasks" | "vault_send";
+const ACTIONS: readonly Action[] = ["list", "push", "vault_tasks", "vault_send"];
+
 interface Input {
-  action: "list" | "push";
+  action: Action;
   clientSlug: string | null;
   accountId: string | null;
   title: string;
   body: string;
   creative: CreativeReference | null;
   target: "new" | string | null;
+  itemId: string | null;
+}
+
+function parseTarget(target: unknown): "new" | string | null {
+  if (target === "new") return "new";
+  if (typeof target === "string" && SAFE_TASK_ID.test(target.trim())) return target.trim();
+  return null;
 }
 
 function parseInput(raw: Record<string, unknown>): Input | string {
-  const action = raw.action;
-  if (action !== "list" && action !== "push") return 'action must be "list" or "push"';
+  const action = raw.action as Action;
+  if (!ACTIONS.includes(action)) return 'action must be "list", "push", "vault_tasks" or "vault_send"';
   const clientSlug = typeof raw.client_slug === "string" && raw.client_slug.trim() ? raw.client_slug.trim() : null;
   const accountId = typeof raw.account_id === "string" && raw.account_id.trim() ? raw.account_id.trim() : null;
+  const isVault = action === "vault_tasks" || action === "vault_send";
+  if (isVault && !clientSlug) return "client_slug is required";
   if (!clientSlug && !accountId) return "client_slug or account_id is required";
   if (clientSlug && !SAFE_CLIENT_SLUG.test(clientSlug)) return "client_slug is not valid";
   if (accountId && !SAFE_ACCOUNT_ID.test(accountId)) return "account_id is not valid";
-  const input: Input = { action, clientSlug, accountId, title: "", body: "", creative: null, target: null };
-  if (action === "list") return input;
+  const input: Input = {
+    action,
+    clientSlug,
+    accountId: isVault ? null : accountId,
+    title: "",
+    body: "",
+    creative: null,
+    target: null,
+    itemId: null,
+  };
+  if (action === "list" || action === "vault_tasks") return input;
+
+  if (action === "vault_send") {
+    const itemId = typeof raw.item_id === "string" ? raw.item_id.trim() : "";
+    if (!SAFE_ITEM_ID.test(itemId)) return "item_id is not valid";
+    input.itemId = itemId;
+    input.title = typeof raw.title === "string" ? cleanTitle(raw.title) : "";
+    input.target = parseTarget(raw.target);
+    if (!input.target) return 'target must be "new" or a ClickUp task id';
+    return input;
+  }
 
   input.body = typeof raw.body === "string" ? raw.body : "";
   if (!input.body.trim()) return "body (the brief) is required";
@@ -312,6 +362,108 @@ export async function resolveAssetTaskTypeId(clickup: ClickUp): Promise<number |
   return null;
 }
 
+/** Creates "{month} Asset {N} - {title}" in the list, typed "Asset" when that type can be found. */
+async function createAssetTask(
+  clickup: ClickUp,
+  listId: string,
+  title: string,
+  description: string,
+  nowFn?: () => Date,
+) {
+  const names = (await listTasks(clickup, listId)).map((t) => t.name);
+  const now = (nowFn ?? (() => new Date()))();
+  const name = newTaskName(currentMonthName(now), nextAssetNumber(names), title);
+  const typeId = await resolveAssetTaskTypeId(clickup);
+  const created = (await clickup(`/list/${listId}/task`, {
+    method: "POST",
+    body: {
+      name,
+      markdown_content: description,
+      status: BRIEF_STATUS,
+      ...(typeId === null ? {} : { custom_item_id: typeId }),
+    },
+  })) as unknown as ClickUpBriefTask;
+  return {
+    task_id: created.id,
+    task_name: created.name ?? name,
+    url: taskUrl(created),
+    created: true,
+    task_type: typeId === null ? null : ASSET_TASK_TYPE_NAME,
+    ...(typeId === null ? { note: NO_TASK_TYPE_NOTE } : {}),
+  };
+}
+
+const VAULT_ITEM_COLUMNS = "id, title, source_url, platform, brand_name, creator_handle, script_analysis, visual_analysis";
+export const NOT_RECORDED_NOTE =
+  "ClickUp was updated, but Verdanote could not record the send on the item. The ClickUp link above is correct.";
+
+async function sendVaultItem(
+  clickup: ClickUp,
+  db: SupabaseLike,
+  input: Input,
+  slug: string,
+  list: { id: string; name: string },
+  caller: Caller,
+  nowFn?: () => Date,
+) {
+  const rows = await read("inspiration_items", db.from("inspiration_items").select(VAULT_ITEM_COLUMNS).eq("id", input.itemId));
+  const item = rows[0] as unknown as VaultItemForClickUp | undefined;
+  if (!item) throw new Refusal(404, "Vault item not found.");
+
+  let result: { task_id: string; task_name: string; url: string; created: boolean; note?: string };
+  let mode: "task" | "link";
+  if (input.target === "new") {
+    const title = input.title || vaultItemLabel(item);
+    const description = buildVaultItemDescription(item);
+    if (HTML_TAG.test(description)) throw new Error("vault description still contains an HTML tag");
+    result = await createAssetTask(clickup, list.id, title, description, nowFn);
+    mode = "task";
+  } else {
+    const taskId = input.target!;
+    let task: ClickUpBriefTask;
+    try {
+      task = (await clickup(`/task/${taskId}`)) as unknown as ClickUpBriefTask;
+    } catch (error) {
+      if (error instanceof ClickUpError && error.status === 404) throw new Refusal(404, "ClickUp task not found.");
+      throw error;
+    }
+    if (task.list?.id !== list.id) throw new Refusal(409, "That task is not in this client's Project View list.");
+    await clickup(`/task/${taskId}/comment`, {
+      method: "POST",
+      body: { comment_text: buildVaultItemComment(item), notify_all: false },
+    });
+    result = { task_id: taskId, task_name: task.name ?? "", url: taskUrl(task), created: false };
+    mode = "link";
+  }
+
+  // Record where the item went. ClickUp has already changed, so a failed record is reported, not thrown.
+  let recorded = false;
+  const builder = db.from("vault_clickup_sends");
+  if (builder.insert) {
+    const { error } = await builder.insert({
+      item_id: item.id,
+      client_slug: slug,
+      list_id: list.id,
+      list_name: list.name,
+      task_id: result.task_id,
+      task_name: result.task_name,
+      task_url: result.url,
+      mode,
+      sent_by: caller.kind === "user" ? caller.userId : null,
+    });
+    if (error) console.error("vault_clickup_sends insert failed:", error.message);
+    else recorded = true;
+  }
+  const notes = [result.note, recorded ? null : NOT_RECORDED_NOTE].filter(Boolean);
+  return {
+    client_slug: slug,
+    ...result,
+    mode,
+    recorded,
+    ...(notes.length ? { note: notes.join(" ") } : {}),
+  };
+}
+
 function checkedDescription(input: Input): string {
   const description = buildBriefDescription(input.body, input.creative);
   // toPlainMarkdown already removes tags; never send one if that ever changes.
@@ -357,8 +509,21 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     const { slug, clients, mappings } = await loadClients(db, input);
     const list = await resolveProjectList(clickup, slug, clients, mappings);
 
-    if (input.action === "push" && !mayWriteToList(writePolicy, list.id)) {
+    const writes = input.action === "push" || input.action === "vault_send";
+    if (writes && !mayWriteToList(writePolicy, list.id)) {
       throw new Refusal(403, READ_ONLY_MESSAGE, { read_only: true });
+    }
+
+    if (input.action === "vault_tasks") {
+      const tasks = (await listTasks(clickup, list.id))
+        .filter((t) => isAssetTask(t.name))
+        .sort((a, b) => (assetNumber(b.name) ?? 0) - (assetNumber(a.name) ?? 0))
+        .map((t) => ({ id: t.id, name: t.name ?? "", status: taskStatus(t), url: taskUrl(t) }));
+      return json({ client_slug: slug, list: { id: list.id, name: list.name }, tasks });
+    }
+
+    if (input.action === "vault_send") {
+      return json(await sendVaultItem(clickup, db, input, slug, list, caller, deps.now));
     }
 
     if (input.action === "list") {
@@ -372,28 +537,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     const description = checkedDescription(input);
 
     if (input.target === "new") {
-      const names = (await listTasks(clickup, list.id)).map((t) => t.name);
-      const now = (deps.now ?? (() => new Date()))();
-      const name = newTaskName(currentMonthName(now), nextAssetNumber(names), input.title);
-      const typeId = await resolveAssetTaskTypeId(clickup);
-      const created = (await clickup(`/list/${list.id}/task`, {
-        method: "POST",
-        body: {
-          name,
-          markdown_content: description,
-          status: BRIEF_STATUS,
-          ...(typeId === null ? {} : { custom_item_id: typeId }),
-        },
-      })) as unknown as ClickUpBriefTask;
-      return json({
-        client_slug: slug,
-        task_id: created.id,
-        task_name: created.name ?? name,
-        url: taskUrl(created),
-        created: true,
-        task_type: typeId === null ? null : ASSET_TASK_TYPE_NAME,
-        ...(typeId === null ? { note: NO_TASK_TYPE_NOTE } : {}),
-      });
+      return json({ client_slug: slug, ...(await createAssetTask(clickup, list.id, input.title, description, deps.now)) });
     }
 
     const taskId = input.target!;

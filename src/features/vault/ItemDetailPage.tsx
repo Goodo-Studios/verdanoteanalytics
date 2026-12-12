@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Loader2,
   RefreshCw,
+  Send,
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -28,6 +29,8 @@ import { useItemStatus } from "./hooks/useItemStatus";
 import { FrameworkPanel, type FrameworkRow } from "./components/FrameworkPanel";
 import { TagInput } from "./components/TagInput";
 import { AddToBoardModal } from "./components/AddToBoardModal";
+import { SendToClickUpDialog } from "./components/SendToClickUpDialog";
+import { ClickUpSends } from "./components/ClickUpSends";
 import { CopyButton } from "./components/CopyButton";
 import { VaultShareControl } from "./components/VaultShareControl";
 import { safeExternalHref } from "@/lib/safe-url";
@@ -73,6 +76,7 @@ export default function ItemDetailPage() {
   // before the item row's status flips on the server.
   const [reanalyzeInFlight, setReanalyzeInFlight] = useState(false);
   const [addToBoardOpen, setAddToBoardOpen] = useState(false);
+  const [clickUpOpen, setClickUpOpen] = useState(false);
   // The src the player gave up on. Compared to the current src so a fresh signed URL gets a fresh try.
   const [failedVideoSrc, setFailedVideoSrc] = useState<string | null>(null);
 
@@ -564,6 +568,10 @@ export default function ItemDetailPage() {
                 <LayoutGrid className="w-3.5 h-3.5" />
                 Add to board
               </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setClickUpOpen(true)}>
+                <Send className="w-3.5 h-3.5" />
+                Send to ClickUp
+              </Button>
               <VaultShareControl itemId={data.id} shareToken={data.share_token} />
               {!frameworkRow && !isProcessing && (
                 <span className="text-xs text-muted-foreground">
@@ -571,6 +579,8 @@ export default function ItemDetailPage() {
                 </span>
               )}
             </div>
+
+            <ClickUpSends itemId={data.id} />
 
             <Tabs.Root
               defaultValue={
@@ -723,6 +733,14 @@ export default function ItemDetailPage() {
         itemId={data.id}
         open={addToBoardOpen}
         onOpenChange={setAddToBoardOpen}
+      />
+
+      <SendToClickUpDialog
+        open={clickUpOpen}
+        onOpenChange={setClickUpOpen}
+        itemId={data.id}
+        itemTitle={data.title || data.brand_name || ""}
+        onSent={() => queryClient.invalidateQueries({ queryKey: ["vault-clickup-sends", data.id] })}
       />
     </>
   );
