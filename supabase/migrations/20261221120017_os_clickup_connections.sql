@@ -91,4 +91,5 @@ revoke all on function public.os_clickup_delete_connection_secret() from public,
 revoke all on function public.os_clickup_token_for_actor(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.os_clickup_connect(uuid, text, text, text) to service_role;
 grant execute on function public.os_clickup_disconnect(uuid) to service_role;
+grant execute on function public.os_clickup_delete_connection_secret() to service_role;
 grant execute on function public.os_clickup_token_for_actor(uuid) to service_role;
