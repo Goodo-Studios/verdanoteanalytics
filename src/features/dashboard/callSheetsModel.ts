@@ -6,6 +6,9 @@
 // call_sheet_talent_entries (migration 20261110220001), one line per talent
 // confirmed onto the sheet's shoot. Pure helpers only.
 import { publicLinkUrl } from "@/features/public-links/publicLinkApi";
+import { fmtDate } from "@/lib/formatters";
+import { invoiceFormLink } from "./invoicesModel";
+import { formatTime } from "./productionModel";
 
 export interface TalentEntry {
   actor_assignment_id: string;
@@ -285,6 +288,47 @@ export interface TalentAsset {
 
 export function assetLabel(a: Pick<ShootAsset, "asset_name"> | null | undefined): string {
   return a?.asset_name?.trim() || "Untitled asset";
+}
+
+export function talentEmail(
+  shoot: SheetShoot,
+  sheet: CallSheet,
+  line: TalentLine,
+  client: string,
+  assets: ShootAsset[],
+  briefTokens?: ReadonlyMap<string, string>,
+): string {
+  const gap = "not set yet";
+  const date = fmtDate(shoot.shoot_date, gap);
+  const entry = line.entry;
+  const callTime = entry?.call_time || sheet.call_time;
+  const briefs = (sheet.call_sheet_talent_assets ?? [])
+    .filter((assignment) => assignment.actor_assignment_id === line.assignmentId)
+    .map((assignment) => {
+      const asset = assets.find((item) => item.id === assignment.shoot_asset_id);
+      const token = asset && briefTokens?.get(asset.clickup_task_id);
+      return `${assetLabel(asset)}: ${token ? publicLinkUrl("brief", token) : gap}`;
+    });
+  return [
+    `Subject: ${client.trim() || gap} shoot details for ${date}`,
+    "",
+    `Hi ${line.name},`,
+    "",
+    "Here are your details for the shoot.",
+    `Date: ${date}`,
+    `Call time: ${callTime ? formatTime(callTime) : gap}`,
+    `Address: ${sheet.location_address?.trim() || gap}`,
+    `Client: ${client.trim() || gap}`,
+    `Wardrobe: ${entry?.wardrobe?.trim() || gap}`,
+    `Person number: ${entry?.person_number ?? gap}`,
+    ...(briefs.length ? ["Brief links:", ...briefs] : [`Brief links: ${gap}`]),
+    `Call sheet: ${sheet.revoked ? "link revoked" : callSheetUrl(sheet.token)}`,
+    "",
+    `Invoice (fill this out after the shoot): ${invoiceFormLink()}`,
+    "",
+    "Thanks!",
+    "Chloe",
+  ].join("\n");
 }
 
 /** Shots in running order. */

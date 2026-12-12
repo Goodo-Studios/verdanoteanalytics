@@ -216,13 +216,21 @@ describe("Production calendar page", () => {
   });
 
   it("offers only the client's open castings to confirm, and confirms and removes talent", async () => {
+    let resolveConfirmation!: () => void;
+    api.confirmTalent.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveConfirmation = resolve;
+    }));
     renderAt();
     const s1 = await screen.findByTestId("shoot-s1");
     const select = within(s1).getByLabelText("Confirm talent for s1");
     expect(within(select).queryByText(/Lane Foster/)).toBeNull();
     fireEvent.change(select, { target: { value: "a2" } });
     await waitFor(() => expect(api.confirmTalent).toHaveBeenCalledWith("a2", "s1"));
-    fireEvent.click(within(screen.getByTestId("shoot-s1")).getByLabelText("Remove Indigo Reyes from the shoot"));
+    const remove = within(screen.getByTestId("shoot-s1")).getByRole("button", { name: "Remove Indigo Reyes from the shoot" });
+    expect(remove).toBeDisabled();
+    resolveConfirmation();
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
     await waitFor(() => expect(api.unconfirmTalent).toHaveBeenCalledWith("a1"));
   });
 

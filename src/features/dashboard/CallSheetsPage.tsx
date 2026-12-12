@@ -33,6 +33,7 @@ import {
   parsePersonNumber,
   sheetToForm,
   splitShoots,
+  talentEmail,
   talentLines,
   type CallSheet,
   type CrewOption,
@@ -163,6 +164,7 @@ export default function CallSheetsPage() {
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [manualEmail, setManualEmail] = useState<{ key: string; text: string } | null>(null);
   const { confirm, dialog } = useConfirm();
   const today = useMemo(() => isoDay(new Date()), []);
   const from = useMemo(() => isoDay(new Date(Date.now() - PAST_DAYS * 86_400_000)), []);
@@ -233,6 +235,17 @@ export default function CallSheetsPage() {
 
   const copy = (url: string) => {
     void navigator.clipboard?.writeText(url).then(() => setNotice("Link copied."), () => setNotice(`Copy the link: ${url}`));
+  };
+
+  const copyEmail = async (key: string, text: string) => {
+    setManualEmail(null);
+    setNotice(null);
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice("Email copied.");
+    } catch {
+      setManualEmail({ key, text });
+    }
   };
 
   const saveLine = (s: SheetShoot, sheet: CallSheet, line: TalentLine, form: TalentForm, section: TalentSectionForm) => {
@@ -356,8 +369,12 @@ export default function CallSheetsPage() {
                             </span>
                           ) : <span className="text-muted-foreground">No line saved yet</span>}
                           {!line.stale && <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => { setEditingLine(key); setError(null); setNotice(null); }}>{e ? "Edit line" : "Add line"}</Button>}
+                          {!line.stale && <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => void copyEmail(key, talentEmail(s, sheet, line, clientName(s), assets, data?.briefTokens))}>Copy email</Button>}
                           {e && <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void removeLine(sheet, line)}>Remove line</Button>}
                         </div>
+                      )}
+                      {editingLine !== key && manualEmail?.key === key && (
+                        <TextareaField label="Copy this email manually" rows={8} readOnly value={manualEmail.text} onFocus={(event) => event.currentTarget.select()} />
                       )}
                     </li>
                   );
