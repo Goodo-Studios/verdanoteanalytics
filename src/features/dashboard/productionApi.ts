@@ -4,10 +4,10 @@
 // the casting's shoot (and its date and location) through
 // confirm_actor_for_shoot, which refuses a casting of another client.
 import { DashboardError, db, unwrap, unwrapOne } from "./api";
-import type { BlockArgs, Casting, Option, Shoot, ShootArgs } from "./productionModel";
+import { likePattern, pickedToArgs, type AssetOption, type BlockArgs, type Casting, type Option, type PickedAsset, type Shoot, type ShootArgs } from "./productionModel";
 
 const SHOOT_COLUMNS =
-  "id, client_slug, shoot_date, location, location_id, notes, shoot_schedule_blocks(id, label, start_time, end_time, location, notes, shoot_schedule_block_talent(actor_assignment_id), shoot_schedule_block_crew(crew_member_id)), call_sheets(id, revoked)";
+  "id, client_slug, shoot_date, location, location_id, notes, shoot_schedule_blocks(id, label, start_time, end_time, location, notes, shoot_schedule_block_talent(actor_assignment_id), shoot_schedule_block_crew(crew_member_id)), call_sheets(id, revoked), shoot_assets(clickup_task_id, client_slug, asset_name, position)";
 
 export interface CalendarData {
   shoots: Shoot[];
@@ -63,4 +63,19 @@ export async function updateBlock(id: string, a: BlockArgs): Promise<void> {
 
 export async function deleteBlock(id: string): Promise<void> {
   await unwrap(db.rpc("delete_shoot_schedule_block", { p_id: id }));
+}
+
+/**
+ * One client's ClickUp assets whose name matches the search (pipeline_tasks, the Work tab source),
+ * at most 25. An empty search lists the client's assets by name.
+ */
+export async function searchClientAssets(clientSlug: string, query: string): Promise<AssetOption[]> {
+  let q = db.from("pipeline_tasks").select<AssetOption[]>("clickup_task_id, task_name, client_slug, stage").eq("client_slug", clientSlug).not("clickup_task_id", "is", null);
+  if (query.trim()) q = q.ilike("task_name", likePattern(query));
+  return unwrap(q.order("task_name").range(0, 24));
+}
+
+/** Replaces the shoot's linked assets with this list (US-008). ClickUp itself is never changed. */
+export async function setShootAssets(shootId: string, assets: PickedAsset[]): Promise<void> {
+  await unwrap(db.rpc("set_shoot_assets", { p_shoot_id: shootId, p_assets: pickedToArgs(assets) }));
 }
