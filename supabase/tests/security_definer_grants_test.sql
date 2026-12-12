@@ -85,6 +85,11 @@ INSERT INTO allow
     'publish_knowledge_correction', 'rollback_knowledge_source',
     -- Edit a Knowledge source or Brain page in place. Both refuse anyone who is not builder or employee.
     'edit_knowledge_source', 'edit_brain_page',
+    -- Studio inventory (20261212144702, US-026). Each refuses anyone who is not builder or employee.
+    'save_storage_bin', 'save_client_product', 'save_product_inventory', 'delete_product_inventory',
+    'set_prop_inventory', 'move_inventory_item', 'mark_inventory_item',
+    -- Contractor invoices (20261212052932). Each refuses anyone who is not builder or employee.
+    'set_contractor_invoice_status', 'set_contractor_invoice_notes',
     -- Document uploads (20261216570001). Each refuses anyone who is not builder or employee.
     'add_client_bid', 'upload_knowledge_document', 'upload_brain_page',
     'save_engagement_template', 'create_engagement_from_template', 'record_engagement_kickoff',
@@ -137,7 +142,17 @@ INSERT INTO allow
     -- OS-021: client invites. Each refuses anyone who is not a builder.
     'os_client_invite_save_template', 'os_client_invite_approve_template', 'os_client_invite_create_batch',
     'os_client_invite_add_contact', 'os_client_invite_remove_contact', 'os_client_invite_approve_batch',
-    'os_client_invite_confirm_guest_removal', 'os_client_invite_pilot_status'
+    'os_client_invite_confirm_guest_removal', 'os_client_invite_pilot_status',
+    -- US-007: make or reuse an asset's brief link, and revoke it (20261221054632). Both refuse anyone
+    -- who is not builder or employee; tested in asset_brief_links_test.sql.
+    'asset_brief_link_for_task', 'revoke_asset_brief_link',
+    -- US-017: a Tracking row's own brief link (20261221100001). Refuses anyone who is not builder
+    -- or employee; tested in asset_brief_links_test.sql.
+    'creator_production_brief_link',
+    -- US-012 and US-013: one location box, and a talent person's number and assets
+    -- (20261221073001). Both refuse anyone who is not builder or employee; tested in
+    -- call_sheet_live_test.sql.
+    'set_call_sheet_location_field', 'set_call_sheet_talent_section'
   ]);
 
 -- SECURITY DEFINER functions in public (extension functions excluded).

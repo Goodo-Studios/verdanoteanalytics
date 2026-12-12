@@ -28,6 +28,7 @@ interface DbResult<T> {
 }
 type Query<T> = PromiseLike<DbResult<T>> & {
   eq(column: string, value: unknown): Query<T>;
+  is(column: string, value: null): Query<T>;
   in(column: string, values: unknown[]): Query<T>;
   or(filters: string): Query<T>;
   not(column: string, op: string, value: unknown): Query<T>;

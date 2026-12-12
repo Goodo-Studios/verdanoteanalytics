@@ -11,6 +11,8 @@ export interface DataColumn<T> {
   cell: (row: T) => ReactNode;
   /** Makes the column sortable. Return the value to compare, `null` sorts last. */
   sortValue?: (row: T) => string | number | null | undefined;
+  /** Shows a sort header for a table sorted by its page (controlled `sort`), without a sortValue. */
+  sortable?: boolean;
   align?: "left" | "right";
   className?: string;
   /** Hide the title visually but keep it for screen readers. */
@@ -31,6 +33,12 @@ interface DataTableProps<T> {
   stickyHeader?: boolean;
   /** Start sorted by this column. */
   defaultSort?: SortConfig;
+  /**
+   * Controlled sort: the page sorts the rows itself (for example the whole list
+   * before paging) and the table only draws the headers and reports clicks.
+   */
+  sort?: SortConfig;
+  onSort?: (key: string) => void;
   /** Minimum width before the table scrolls sideways, as a Tailwind class. */
   minWidthClass?: string;
   className?: string;
@@ -73,12 +81,17 @@ export function DataTable<T>({
   empty = "Nothing to show yet.",
   stickyHeader = false,
   defaultSort,
+  sort: controlledSort,
+  onSort,
   minWidthClass = "min-w-[40rem]",
   className,
 }: DataTableProps<T>) {
-  const [sort, setSort] = useState<SortConfig>(defaultSort ?? { key: "", direction: null });
+  const [ownSort, setSort] = useState<SortConfig>(defaultSort ?? { key: "", direction: null });
+  const controlled = controlledSort !== undefined;
+  const sort = controlledSort ?? ownSort;
 
   const shown = useMemo(() => {
+    if (controlled) return rows;
     const col = columns.find((c) => c.key === sort.key);
     if (!col?.sortValue || !sort.direction) return rows;
     const get = col.sortValue;
@@ -92,10 +105,10 @@ export function DataTable<T>({
       if (aNone || bNone) return compare(ca, cb);
       return dir * compare(ca, cb);
     });
-  }, [rows, columns, sort]);
+  }, [rows, columns, sort, controlled]);
 
   const toggle = (key: string) =>
-    setSort((s) => (s.key !== key ? { key, direction: "asc" } : s.direction === "asc" ? { key, direction: "desc" } : { key: "", direction: null }));
+    onSort ? onSort(key) : setSort((s) => (s.key !== key ? { key, direction: "asc" } : s.direction === "asc" ? { key, direction: "desc" } : { key: "", direction: null }));
 
   const clickable = (row: T) =>
     onRowClick
@@ -118,7 +131,7 @@ export function DataTable<T>({
         <TableHeader className={cn(stickyHeader && KIT_STICKY_HEADER)}>
           <TableRow>
             {columns.map((c) =>
-              c.sortValue ? (
+              c.sortValue || c.sortable ? (
                 <SortableTableHead
                   key={c.key}
                   label={c.header}

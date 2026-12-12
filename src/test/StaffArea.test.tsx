@@ -54,6 +54,8 @@ vi.mock("@/features/knowledge/KnowledgePage", () => pageMock("knowledge"));
 vi.mock("@/features/brain/BrainPage", () => pageMock("brain"));
 vi.mock("@/features/dashboard/FollowUpsPage", () => pageMock("follow-ups"));
 vi.mock("@/features/dashboard/CreatorPipelinePage", () => pageMock("creator-pipeline"));
+vi.mock("@/features/dashboard/CreatorTrackingPage", () => pageMock("creator-tracking"));
+vi.mock("@/features/dashboard/CreatorCalendarPage", () => pageMock("creator-calendar"));
 vi.mock("@/features/dashboard/ClientDetailPage", () => pageMock("clientDetail"));
 vi.mock("@/features/clients/ClientWorkTab", () => pageMock("client-work"));
 vi.mock("@/features/clients/ClientPerformanceTab", () => pageMock("client-performance"));
@@ -62,10 +64,14 @@ vi.mock("@/features/dashboard/OverviewPage", () => pageMock("client-overview"));
 vi.mock("@/features/dashboard/ApprovalBoardsPage", () => pageMock("approval-boards"));
 vi.mock("@/features/dashboard/LocationsPage", () => pageMock("locations"));
 vi.mock("@/features/dashboard/PropsPage", () => pageMock("props"));
+vi.mock("@/features/dashboard/ProductInventoryPage", () => pageMock("products"));
+vi.mock("@/features/dashboard/BinsPage", () => pageMock("bins"));
 vi.mock("@/features/dashboard/CrewPage", () => pageMock("crew"));
 vi.mock("@/features/dashboard/CrewApplicationsPage", () => pageMock("crew-applications"));
+vi.mock("@/features/dashboard/InvoicesPage", () => pageMock("invoices"));
 vi.mock("@/features/dashboard/ShipmentsPage", () => pageMock("shipments"));
 vi.mock("@/features/dashboard/ProductionCalendarPage", () => pageMock("production-calendar"));
+vi.mock("@/features/dashboard/ProductionOverviewPage", () => pageMock("production-overview"));
 vi.mock("@/features/dashboard/CastingPage", () => pageMock("casting"));
 vi.mock("@/features/dashboard/CallSheetsPage", () => pageMock("call-sheets"));
 vi.mock("@/features/dashboard/ApplicationsPage", () => pageMock("applications"));
@@ -209,9 +215,9 @@ const STAFF_PAGES: Array<{ path: string; marker: string; builderOnly?: boolean; 
 
 /** The marker each tab's page renders in these tests. A tab whose page has no marker fails below. */
 const PAGE_MARKER: Record<string, string> = {
-  productionCalendar: "production-calendar", callSheets: "call-sheets", casting: "casting", crew: "crew", crewApplications: "crew-applications", locations: "locations",
-  props: "props", shipments: "shipments", creators: "creators", actors: "actors", applications: "applications",
-  creatorPipeline: "creator-pipeline", actorApplications: "applications", approvalBoards: "approval-boards", overview: "overview",
+  productionCalendar: "production-calendar", productionOverview: "production-overview", callSheets: "call-sheets", casting: "casting", crew: "crew", crewApplications: "crew-applications", invoices: "invoices", locations: "locations",
+  props: "props", productInventory: "products", bins: "bins", shipments: "shipments", creators: "creators", actors: "actors", applications: "applications",
+  creatorPipeline: "creator-pipeline", creatorTracking: "creator-tracking", creatorCalendar: "creator-calendar", actorApplications: "applications", approvalBoards: "approval-boards", overview: "overview",
   agencyDashboard: "agency", creatives: "creatives", creativeLibrary: "creative-library", analytics: "analytics", matrix: "matrix",
   tagging: "tagging", briefs: "briefs", reports: "reports", landingPages: "landing-pages", creativeRotation: "creative-rotation",
   entityReport: "entities", adLibrary: "ad-library", boards: "boards", hooks: "hooks", knowledge: "knowledge", brain: "brain", learning: "learning",

@@ -41,7 +41,7 @@ function fields(a: Application): [string, string][] {
 }
 
 function links(a: Application): string[] {
-  const raw = "categories" in a ? [a.website] : [a.social_url, a.additional_social_url];
+  const raw = "categories" in a ? [a.website, a.socials?.youtube ?? null] : [a.social_url, a.additional_social_url];
   return raw.map(safeHref).filter((x): x is string => !!x);
 }
 

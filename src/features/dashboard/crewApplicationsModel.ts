@@ -40,10 +40,15 @@ export interface CrewApplication {
   gear: string | null;
   experience: string | null;
   experience_link: string | null;
+  resume_path: string | null;
+  resume_name: string | null;
   submitted_at: string;
 }
 
-export const CREW_APPLICATION_COLUMNS = "id, name, email, phone, city, positions, rates, notes, gear, experience, experience_link, submitted_at";
+export const CREW_APPLICATION_COLUMNS = "id, name, email, phone, city, positions, rates, notes, gear, experience, experience_link, resume_path, resume_name, submitted_at";
+
+/** The private bucket crew resumes go in (migration 20261220090001). Staff read it through signed links. */
+export const CREW_RESUME_BUCKET = "crew-application-resumes";
 
 /** The longest link the database stores. */
 export const MAX_EXPERIENCE_LINK = 500;
@@ -167,6 +172,7 @@ export function crewFieldProblem(field: string | undefined): string {
     case "positions": return "Please choose at least one position.";
     case "rates": return "Please add your rates.";
     case "experience_link": return LINK_PROBLEM;
+    case "resume": return "Your resume did not arrive. Please add it again.";
     default: return "Please check your answers and try again.";
   }
 }

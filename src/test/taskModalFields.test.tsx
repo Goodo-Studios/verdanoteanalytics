@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   updateError: null as null | { message: string },
   rpcError: null as null | { message: string },
   commentError: null as null | { message: string },
+  role: undefined as string | undefined,
 }));
 
 vi.mock("@/integrations/supabase/client", () => {
@@ -64,7 +65,7 @@ vi.mock("@/hooks/useMyWork", () => ({
   }),
 }));
 vi.mock("@/hooks/useTimer", () => ({ useTaskTimer: () => ({ runningTaskId: null, toggle: vi.fn() }) }));
-vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "u1" } }) }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "u1" }, role: h.role }) }));
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
 vi.mock("@/features/cut-review/CutReview", () => ({ CutReview: () => <div>cut review</div> }));
 
@@ -493,5 +494,35 @@ describe("a brief made from the ClickUp template", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     expect(within(table).getByText("Half-used tub?")).toBeInTheDocument();
     expect(view.textContent).not.toMatch(/<br>|\||---|###/);
+  });
+});
+
+describe("task modal: brief link (US-007)", () => {
+  beforeEach(() => {
+    h.detail = DETAIL;
+    h.staff = STAFF;
+    h.rpcs = [];
+  });
+
+  it("shows staff 'Copy brief link' for a ClickUp asset", async () => {
+    h.role = "employee";
+    renderPanel();
+    const section = await screen.findByTestId("task-panel-brief-link");
+    expect(within(section).getByRole("button", { name: "Copy brief link" })).toBeTruthy();
+    h.role = undefined;
+  });
+
+  it("does not show it to a non-staff login or for a task with no ClickUp id", async () => {
+    h.role = "client";
+    const { unmount } = renderPanel();
+    await screen.findByTestId("task-panel-brief");
+    expect(screen.queryByTestId("task-panel-brief-link")).toBeNull();
+    unmount();
+    h.role = "builder";
+    h.detail = { ...DETAIL, clickup_task_id: null };
+    renderPanel();
+    await screen.findByTestId("task-panel-brief");
+    expect(screen.queryByTestId("task-panel-brief-link")).toBeNull();
+    h.role = undefined;
   });
 });

@@ -27,6 +27,56 @@ export interface Shoot {
   notes: string | null;
   shoot_schedule_blocks: ShootBlock[];
   call_sheets: { id: string; revoked: boolean }[];
+  /** ClickUp assets being shot (US-008), several per shoot and possibly several clients. */
+  shoot_assets?: ShootAsset[];
+}
+
+/** One ClickUp asset linked to a shoot (shoot_assets). */
+export interface ShootAsset {
+  clickup_task_id: string;
+  client_slug: string;
+  asset_name: string | null;
+  position: number;
+}
+
+/** An asset as picked in the shoot dialog, before it is saved. */
+export interface PickedAsset {
+  clickup_task_id: string;
+  client_slug: string;
+  asset_name: string;
+}
+
+/** An asset search hit: one ClickUp task of a client (pipeline_tasks, the Work tab source). */
+export interface AssetOption {
+  clickup_task_id: string;
+  task_name: string | null;
+  client_slug: string;
+  stage: string | null;
+}
+
+/** A shoot's assets in their saved order. */
+export function sortAssets(assets: ShootAsset[] | undefined): ShootAsset[] {
+  return [...(assets ?? [])].sort((a, b) => a.position - b.position || a.clickup_task_id.localeCompare(b.clickup_task_id));
+}
+
+export function assetLabel(a: { asset_name?: string | null; task_name?: string | null }): string {
+  return (a.asset_name ?? a.task_name ?? "").trim() || "Untitled asset";
+}
+
+/** Adds an asset to the picked list once; picking the same ClickUp task again changes nothing. */
+export function addPicked(list: PickedAsset[], a: AssetOption): PickedAsset[] {
+  if (list.some((p) => p.clickup_task_id === a.clickup_task_id)) return list;
+  return [...list, { clickup_task_id: a.clickup_task_id, client_slug: a.client_slug, asset_name: assetLabel(a) }];
+}
+
+/** The picked list as set_shoot_assets takes it; its order is the saved position. */
+export function pickedToArgs(list: PickedAsset[]): PickedAsset[] {
+  return list.map((p) => ({ clickup_task_id: p.clickup_task_id, client_slug: p.client_slug, asset_name: p.asset_name }));
+}
+
+/** Escapes the LIKE wildcards in a search so a typed % or _ matches itself. */
+export function likePattern(q: string): string {
+  return `%${q.trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
 export interface Casting {
@@ -139,12 +189,17 @@ export interface ShootForm {
   location_id: string;
   location: string;
   notes: string;
+  /** Assets being shot, in order. Saved with set_shoot_assets after the shoot itself. */
+  assets: PickedAsset[];
 }
 
-export const EMPTY_SHOOT_FORM: ShootForm = { client_slug: "", shoot_date: "", location_id: "", location: "", notes: "" };
+export const EMPTY_SHOOT_FORM: ShootForm = { client_slug: "", shoot_date: "", location_id: "", location: "", notes: "", assets: [] };
 
 export function shootToForm(s: Shoot): ShootForm {
-  return { client_slug: s.client_slug, shoot_date: s.shoot_date, location_id: s.location_id ?? "", location: s.location_id ? "" : s.location ?? "", notes: s.notes ?? "" };
+  return {
+    client_slug: s.client_slug, shoot_date: s.shoot_date, location_id: s.location_id ?? "", location: s.location_id ? "" : s.location ?? "", notes: s.notes ?? "",
+    assets: sortAssets(s.shoot_assets).map((a) => ({ clickup_task_id: a.clickup_task_id, client_slug: a.client_slug, asset_name: assetLabel(a) })),
+  };
 }
 
 export interface ShootArgs {
@@ -202,4 +257,79 @@ export function formToBlockArgs(f: BlockForm): BlockArgs {
   if (!/^\d{2}:\d{2}$/.test(f.start_time) || !/^\d{2}:\d{2}$/.test(f.end_time)) throw new Error("A block needs both a start time and an end time.");
   if (f.end_time <= f.start_time) throw new Error("A block must end after it starts. A block that runs past midnight is entered as two blocks.");
   return { p_label: label, p_start_time: f.start_time, p_end_time: f.end_time, p_location: f.location.trim() || null, p_notes: f.notes.trim() || null, p_actor_assignment_ids: f.talent, p_crew_member_ids: f.crew };
+}
+
+// ---------------------------------------------------------------- who is free on a date (US-031)
+
+/** One actor confirmed onto a shoot, with that shoot's client and date. */
+export interface Booking {
+  assignment_id: string;
+  actor_id: string;
+  actor_name: string;
+  client_slug: string;
+  shoot_id: string;
+  shoot_date: string;
+}
+
+/**
+ * Actors already confirmed on another shoot on `date`, keyed by actor id.
+ * Advisory only, as in the old dashboard: two shoots on one day can be real,
+ * so a producer sees the warning and decides. The shoot being edited never
+ * counts against itself.
+ */
+export function busyOnDate(bookings: Booking[], date: string, excludeShootId?: string | null): Map<string, Booking> {
+  const out = new Map<string, Booking>();
+  if (!date) return out;
+  for (const b of bookings) {
+    if (b.shoot_date !== date || (excludeShootId && b.shoot_id === excludeShootId) || out.has(b.actor_id)) continue;
+    out.set(b.actor_id, b);
+  }
+  return out;
+}
+
+/** Bookings from a loaded month: every casting confirmed onto one of the month's shoots. */
+export function bookingsFromCalendar(shoots: Shoot[], castings: Casting[]): Booking[] {
+  const byId = new Map(shoots.map((s) => [s.id, s]));
+  return castings.flatMap((c) => {
+    const s = c.shoot_id ? byId.get(c.shoot_id) : undefined;
+    return s ? [{ assignment_id: c.id, actor_id: c.actor_id, actor_name: c.actors?.name ?? "Actor", client_slug: s.client_slug, shoot_id: s.id, shoot_date: s.shoot_date }] : [];
+  });
+}
+
+/** "Indigo Reyes is already booked with Bearaby that day." */
+export function bookingWarning(name: string, other: Booking, clientName: (slug: string) => string): string {
+  return `${name} is already booked with ${clientName(other.client_slug)} that day.`;
+}
+
+// ---------------------------------------------------------------- day view (US-035)
+
+/** A real YYYY-MM-DD, or null. */
+export function parseDay(value: string | null): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? value : null;
+}
+
+export function shiftDay(day: string, by: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + by));
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+/** "09:30:00" -> 570. */
+export function minutesOf(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + (m || 0);
+}
+
+/** Hours the day view's time grid covers: 7 AM to 7 PM, stretched to fit every block. */
+export function dayHours(shoots: Shoot[]): { startHour: number; endHour: number } {
+  let start = 7;
+  let end = 19;
+  for (const b of shoots.flatMap((s) => s.shoot_schedule_blocks)) {
+    start = Math.min(start, Math.floor(minutesOf(b.start_time) / 60));
+    end = Math.max(end, Math.ceil(minutesOf(b.end_time) / 60));
+  }
+  return { startHour: start, endHour: Math.min(end, 24) };
 }

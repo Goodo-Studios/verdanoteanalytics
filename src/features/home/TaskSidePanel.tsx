@@ -8,6 +8,7 @@
 // Status (list statuses): staff pick from the statuses of the task's own ClickUp list.
 // ClickUp fields: the brief, the details (dates, priority, people) and every ClickUp custom field
 // are edited in place (TaskFields.tsx). Edits to a ClickUp task are queued for write-back, which is off.
+// Brief link (US-007): staff copy the asset's one no-login brief link, see its opens, and revoke it.
 import { useEffect, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BookOpen, ExternalLink, X } from "lucide-react";
@@ -32,6 +33,7 @@ import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { useSetTaskStatus } from "@/hooks/useToday";
 import { toFieldEntries } from "@/lib/taskFields";
 import { BriefEditor, CustomFields, TaskDetails } from "./TaskFields";
+import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { usePostTaskComment } from "@/hooks/useTaskEdit";
 
 function authorName(c: TaskComment): string {
@@ -231,7 +233,8 @@ function ExportChecklistSection({ taskId, readOnly }: { taskId: string; readOnly
 
 export function TaskSidePanel({ task, today, onClose }: { task: MyTaskRow | null; today: string; onClose: () => void }) {
   const phone = useIsPhone();
-  const { user } = useAuth();
+  const { user, role } = useAuth();
+  const isStaff = role === "builder" || role === "employee";
   const timer = useTaskTimer(user?.id);
   const { data, isLoading, isError } = useTaskDetail(task?.id ?? null);
   const late = task ? isLateDue(task.due_date, today) : false;
@@ -291,6 +294,12 @@ export function TaskSidePanel({ task, today, onClose }: { task: MyTaskRow | null
                       </ul>
                     ) : null}
                   </Section>
+
+                  {isStaff && detail?.clickup_task_id ? (
+                    <Section title="Brief link" testId="task-panel-brief-link">
+                      <BriefLinkControls clickupTaskId={detail.clickup_task_id} clientSlug={task.client_slug} />
+                    </Section>
+                  ) : null}
 
                   <Section title="Details" testId="task-panel-details">
                     <TaskDetails taskId={task.id} detail={detail ?? null} readOnly={!!task.read_only} fallbackDue={task.due_date} />

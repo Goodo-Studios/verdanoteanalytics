@@ -45,8 +45,10 @@ export const SECTIONS: SectionDef[] = [
   {
     id: "production",
     label: "Production",
-    description: "Shoots, call sheets, casting, crew, locations, props and shipments.",
+    description: "Shoots, call sheets, casting, crew, contractor invoices, locations, props, products, bins and shipments.",
     tabs: [
+      // US-039: first, so it is the Production landing tab.
+      { slug: "overview", label: "Overview", page: "productionOverview", legacy: [] },
       { slug: "calendar", label: "Production calendar", page: "productionCalendar", legacy: ["/production-calendar"] },
       { slug: "call-sheets", label: "Call sheets", page: "callSheets", legacy: ["/call-sheets"] },
       { slug: "casting", label: "Casting", page: "casting", legacy: ["/casting"], usesClient: true },
@@ -55,16 +57,26 @@ export const SECTIONS: SectionDef[] = [
       { slug: "actor-applications", label: "Actor applications", page: "actorApplications", legacy: [] },
       { slug: "crew", label: "Crew", page: "crew", legacy: ["/crew"] },
       { slug: "crew-applications", label: "Crew applications", page: "crewApplications", legacy: [] },
-      { slug: "locations", label: "Locations", page: "locations", legacy: ["/locations"] },
+      // Contractor invoices (US-043). The public form is /invoice.
+      { slug: "invoices", label: "Invoices", page: "invoices", legacy: [] },
       { slug: "props", label: "Props", page: "props", legacy: ["/props"] },
+      // US-026: client products held at the studio, and the bins and shelves everything sits in.
+      { slug: "products", label: "Products", page: "productInventory", legacy: [] },
+      { slug: "bins", label: "Bins", page: "bins", legacy: [] },
       { slug: "shipments", label: "Shipments", page: "shipments", legacy: ["/shipments"] },
+      { slug: "locations", label: "Locations (optional reference)", page: "locations", legacy: ["/locations"] },
     ],
   },
   {
     id: "talent",
     label: "Creators",
-    description: "Creators, their applications and the creator pipeline.",
+    description: "Creator tracking, creators, their applications and the creator pipeline.",
     tabs: [
+      // US-001: first, so it is the default Creators view. Once a creator is client approved, all
+      // progress is tracked here (Ellie's sheet), not in pipeline stages.
+      { slug: "tracking", label: "Tracking", page: "creatorTracking", legacy: [], usesClient: true },
+      // US-030: the creator calendar the old dashboard had for Ellie, read from the tracking table.
+      { slug: "calendar", label: "Calendar", page: "creatorCalendar", legacy: [], usesClient: true },
       { slug: "creators", label: "Creators", page: "creators", legacy: ["/creators"] },
       { slug: "applications", label: "Applications", page: "applications", legacy: ["/applications"] },
       { slug: "pipeline", label: "Creator pipeline", page: "creatorPipeline", legacy: ["/creator-pipeline"], usesClient: true },

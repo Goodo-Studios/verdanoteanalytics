@@ -14,6 +14,7 @@ vi.mock("@/features/dashboard/media/mediaApi", () => ({
   deleteMediaItem: (...a: unknown[]) => deleteMediaItem(...a),
   removeHeadshot: (...a: unknown[]) => removeHeadshot(...a),
   setMainLocationPhoto: (...a: unknown[]) => setMainLocationPhoto(...a),
+  saveMediaOrder: vi.fn(),
   insertMediaRow: vi.fn(),
   setHeadshot: vi.fn(),
   removeObjects: vi.fn(),

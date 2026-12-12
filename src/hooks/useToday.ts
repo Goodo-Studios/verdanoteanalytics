@@ -52,6 +52,8 @@ export function useSetTaskStatus() {
       // The task modal and the by-ClickUp-id lookup read the same row.
       void qc.invalidateQueries({ queryKey: ["task-by-clickup-id"] });
       void qc.invalidateQueries({ queryKey: ["my-task-detail"] });
+      // Status chips on shoots and Tracking rows (US-023).
+      void qc.invalidateQueries({ queryKey: ["asset-statuses"] });
     },
   });
 }

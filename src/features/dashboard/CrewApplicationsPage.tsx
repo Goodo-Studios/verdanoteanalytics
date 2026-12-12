@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, type DataColumn } from "@/components/page-kit";
 import { DashboardError } from "./api";
 import { createCrewMember } from "./crewApi";
-import { loadCrewApplications, type CrewApplicationsData } from "./crewApplicationsApi";
+import { loadCrewApplications, resumeDownloadLink, type CrewApplicationsData } from "./crewApplicationsApi";
 import {
   DEFAULT_CREW_APPLICATION_FILTERS,
   applicationToCrewArgs,
@@ -56,6 +56,16 @@ export default function CrewApplicationsPage() {
   const onCrew = useMemo(() => crewEmails(data?.crew ?? []), [data]);
   const set = (patch: Partial<CrewApplicationFilters>) => setFilters((f) => ({ ...f, ...patch }));
 
+  const openResume = async (a: CrewApplication) => {
+    if (!a.resume_path) return;
+    setError(null);
+    try {
+      window.location.assign(await resumeDownloadLink(a.resume_path, a.resume_name));
+    } catch (e) {
+      setError(messageOf(e, "The resume could not be opened."));
+    }
+  };
+
   const copyLink = async () => {
     setError(null);
     try {
@@ -100,7 +110,7 @@ export default function CrewApplicationsPage() {
       header: "Gear & experience",
       cell: (a) => {
         const link = safeHttpLink(a.experience_link);
-        if (!a.gear && !a.experience && !link) return <span className="text-xs text-muted-foreground">None given</span>;
+        if (!a.gear && !a.experience && !link && !a.resume_path) return <span className="text-xs text-muted-foreground">None given</span>;
         return (
           <div className="max-w-xs space-y-1 text-xs">
             {a.gear && <div className="whitespace-pre-line"><span className="font-medium">Gear: </span>{a.gear}</div>}
@@ -109,6 +119,11 @@ export default function CrewApplicationsPage() {
               <a href={link} target="_blank" rel="noopener noreferrer nofollow" className="block break-all text-primary underline">
                 {link}
               </a>
+            )}
+            {a.resume_path && (
+              <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" disabled={busy !== null} onClick={() => void openResume(a)}>
+                Download resume{a.resume_name ? ` (${a.resume_name})` : ""}
+              </Button>
             )}
           </div>
         );

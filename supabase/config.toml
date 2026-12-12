@@ -453,3 +453,8 @@ verify_jwt = true
 # Ad Studio US-011: find reference images (and optionally Vault items) by typing a sentence. Staff only; validates the user JWT and roles internally via resolveCaller, then searches with the caller's JWT so row rules apply.
 [functions.ad-studio-reference-search]
 verify_jwt = true
+
+# US-040: one Google Calendar event per shoot. Staff login (one shoot) or the service role (cron
+# sweep); gated inside the function.
+[functions.shoot-calendar-sync]
+verify_jwt = false

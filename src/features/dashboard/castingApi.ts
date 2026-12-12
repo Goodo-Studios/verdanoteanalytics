@@ -57,9 +57,9 @@ export async function removeCasting(id: string): Promise<void> {
   if (!rows.length) throw new DashboardError({ message: "That casting no longer exists or cannot be removed." });
 }
 
-export async function createCastingLink(slug: string, expiresAt: Date): Promise<ApprovalBoard> {
+export async function createCastingLink(slug: string): Promise<ApprovalBoard> {
   const row = await unwrapOne(
-    db.from("approval_boards").insert<ApprovalBoard[]>({ client_slug: slug, board_type: ACTOR_BOARD_TYPE, token: generateBoardToken(), expires_at: expiresAt.toISOString() }).select(BOARD_COLUMNS).maybeSingle(),
+    db.from("approval_boards").insert<ApprovalBoard[]>({ client_slug: slug, board_type: ACTOR_BOARD_TYPE, token: generateBoardToken() }).select(BOARD_COLUMNS).maybeSingle(),
   );
   if (!row) throw new DashboardError({ message: "The link was not created." });
   return row;

@@ -13,7 +13,7 @@
 -- whatever a client login is linked to.
 
 BEGIN;
-SELECT plan(24);
+SELECT plan(37);
 
 -- ---------------------------------------------------------------- fixtures
 INSERT INTO auth.users (id, email) VALUES
@@ -89,6 +89,52 @@ SELECT lives_ok(
 SELECT throws_ok(
   $$INSERT INTO public.creator_assignments (creator_id, client_slug) VALUES ('b2c00000-0000-4000-8000-0000000000c1', 'b2c-alpha')$$,
   '23505', NULL, 'adding a creator to a brand they are already on is refused');
+
+-- ---------------------------------------------------------------- US-018: four-stage pipeline
+-- Applied (sourced), Shortlisted, Strategist approved, Client approved. Old stage values stay
+-- valid; after client approval the creator's progress lives in creator_productions.
+SELECT lives_ok(
+  $$UPDATE public.creator_assignments SET stage = 'strategist_approved' WHERE id = 'b2c00000-0000-4000-8000-0000000000d1'$$,
+  'employee moves a creator to strategist approved');
+SELECT is(
+  (SELECT next_follow_up_at FROM public.creator_assignments WHERE id = 'b2c00000-0000-4000-8000-0000000000d1'),
+  (now() AT TIME ZONE 'utc')::date + 2,
+  'the stage rule sets the follow-up two days out for strategist approved');
+SELECT is(
+  (SELECT next_follow_up_source FROM public.creator_assignments WHERE id = 'b2c00000-0000-4000-8000-0000000000d1'),
+  'stage_rule', 'and labels it stage_rule');
+SELECT throws_ok(
+  $$SELECT public.add_creator_assignment_to_tracking('b2c00000-0000-4000-8000-0000000000d1', 'task-us018-a', 'Asset A')$$,
+  '22023', 'Only client-approved creators go on tracking.', 'a creator who is not client approved cannot go on tracking');
+SELECT lives_ok(
+  $$UPDATE public.creator_assignments SET stage = 'client_approved' WHERE id = 'b2c00000-0000-4000-8000-0000000000d1'$$,
+  'employee moves the creator to client approved');
+SELECT is(
+  (SELECT count(*)::int FROM public.creator_productions WHERE creator_assignment_id = 'b2c00000-0000-4000-8000-0000000000d1' AND clickup_task_id IS NULL),
+  1, 'client approval starts one tracking row with no asset yet');
+SELECT lives_ok(
+  $$SELECT public.add_creator_assignment_to_tracking('b2c00000-0000-4000-8000-0000000000d1', 'task-us018-a', 'Asset A')$$,
+  'Add to tracking for an asset');
+SELECT is(
+  (SELECT count(*)::int FROM public.creator_productions WHERE creator_id = 'b2c00000-0000-4000-8000-0000000000c1'),
+  1, 'it fills in the started row instead of adding a second one');
+SELECT is(
+  (SELECT clickup_task_id || ' / ' || asset_name || ' / ' || creator_email FROM public.creator_productions WHERE creator_assignment_id = 'b2c00000-0000-4000-8000-0000000000d1'),
+  'task-us018-a / Asset A / b2c-creator@example.test', 'the row has the asset and the creator details');
+SELECT throws_ok(
+  $$SELECT public.add_creator_assignment_to_tracking('b2c00000-0000-4000-8000-0000000000d1', 'task-us018-a', 'Asset A')$$,
+  '23505', 'This creator is already on tracking for that asset.', 'the same creator and asset cannot go on tracking twice');
+SELECT lives_ok(
+  $$SELECT public.add_creator_assignment_to_tracking('b2c00000-0000-4000-8000-0000000000d1', 'task-us018-b', 'Asset B')$$,
+  'a second asset adds a second row');
+SELECT lives_ok(
+  $$UPDATE public.creator_assignments SET stage = 'contract_sent' WHERE id = 'b2c00000-0000-4000-8000-0000000000d1'$$,
+  'the old stage values are still valid');
+
+SELECT set_config('request.jwt.claim.sub', 'b2c00000-0000-4000-8000-000000000003', true);
+SELECT throws_ok(
+  $$SELECT public.add_creator_assignment_to_tracking('b2c00000-0000-4000-8000-0000000000d1', 'task-us018-c', 'Asset C')$$,
+  '42501', NULL, 'a client login cannot add a creator to tracking');
 
 SELECT * FROM finish();
 ROLLBACK;

@@ -1,30 +1,78 @@
-// The page crew and talent open from a call sheet link. View only.
+// The page crew and talent open from a call sheet link (no login). The live production document
+// (US-009 to US-014, call-features.md CS1 to CS3): one link per shoot that stays current, so late
+// details (Wi-Fi, door code, a timing change) show without re-sending anything.
 //
-// Traditional layout (Chloe, #03-production-planning, 2026-12-09: "lean to
-// more traditional style so that when we make it to the big show, it's more
-// familiar"): a header box with the date and the day's times, a location box,
-// the schedule as a table, then Talent and Crew tables where each person has
-// their own call time, phone and email. The location box shows what staff
-// typed on the call sheet (migration 20261218060001), only the filled-in rows.
-import type { ReactNode } from "react";
+// Traditional layout (Chloe, #03-production-planning, 2026-12-09): a header box with the date and
+// the day's times, the location at the top, the schedule as a table, then the shot list with a
+// "got it" tick per shot, scripts with a font size control, a section per talent person, the
+// Director, Production/props and Camera/gear sections, crew and the notes and changes log.
+//
+// - The page reads the link again every 20 seconds and shows "Updated 10:42" (US-011).
+// - Ticking "got it" writes through the public-link function; the last change wins (US-009).
+// - The script font size (16 to 40 px) and each section's open state are kept per link in this
+//   browser (US-010, US-014).
+// - Location boxes are typed on the sheet, never pulled from Locations (policy
+//   goodo-studios-call-sheet-location-typed-not-pulled).
+// - Talent sections show name, email and phone (decision 1, 2026-12-11). Rate notes and internal
+//   notes never reach this page: the database function does not read them.
+// - The invoice link comes from one setting, invoiceFormLink() (US-043's Verdanote invoice form),
+//   in each talent section and in the Invoices box that ends every sheet.
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { PublicLinkFailure } from "./PublicLinkFailure";
 import { PublicShell } from "./PublicShell";
 import { usePublicLink } from "./usePublicLink";
+import { callPublicLink, publicLinkUrl } from "./publicLinkApi";
+import { invoiceFormLink } from "@/features/dashboard/invoicesModel";
+import {
+  FONT_MAX,
+  FONT_MIN,
+  FONT_STEP,
+  clock,
+  mapsUrl,
+  readFontSize,
+  readOpenState,
+  runningOrder,
+  updatedLabel,
+  writeFontSize,
+  writeOpenState,
+  type SheetBlock,
+} from "./callSheetLive";
 
-interface Block { id: string; label: string; start_time: string; end_time: string; location: string | null; notes: string | null; talent: { name: string }[]; crew: { id: string; name: string }[] }
+/** How often an open sheet reads the link again (US-011: within 30 seconds). */
+export const POLL_MS = 20_000;
 
-interface Sheet {
+interface Talent {
+  name: string;
+  phone: string | null;
+  email: string | null;
+  person_number: number | null;
+  call_time: string | null;
+  wardrobe: string | null;
+  talent_notes: string | null;
+  asset_ids: string[];
+}
+interface Asset { id: string; name: string; brief_token: string | null }
+interface Shot { id: string; asset_id: string | null; description: string; est_minutes: number | null; got_it: boolean; got_it_at: string | null }
+interface Note { id: string; kind: "note" | "change"; body: string; created_at: string | null }
+
+export interface Sheet {
   call_time: string | null;
   wrap_time_estimate: string | null;
   general_notes: string | null;
   shoot_date: string | null;
   shoot_location: string | null;
   client_name: string;
-  talent: { name: string; phone: string | null; email: string | null }[];
+  updated_at?: string | null;
+  talent: Talent[];
   location: { name: string | null; address: string | null; entry_instructions: string | null; parking_instructions: string | null; wifi: string | null; contact: string | null; nearest_hospital: string | null } | null;
-  schedule: Block[];
+  schedule: SheetBlock[];
   crew: { id: string; name: string; role: string | null; phone: string | null; email: string | null }[];
+  assets?: Asset[];
+  shots?: Shot[];
+  scripts?: { asset_id: string; body: string }[];
+  notes?: Note[];
+  roles?: { director: string | null; production: string | null; camera: string | null };
 }
 
 /** The location rows in the order the sheet prints them. The staff form uses the same labels. */
@@ -38,27 +86,26 @@ const LOCATION_ROWS = [
   ["nearest_hospital", "Nearest hospital"],
 ] as const;
 
-/** "8:00 AM" from "08:00" or "08:00:00". */
-function clock(t: string | null | undefined): string {
-  const m = t ? /^(\d{2}):(\d{2})/.exec(t) : null;
-  if (!m) return "";
-  const h = Number(m[1]);
-  return `${h % 12 === 0 ? 12 : h % 12}:${m[2]} ${h >= 12 ? "PM" : "AM"}`;
-}
-
-/** A person's call: the start of the earliest block that names them, else the day's call time. */
-function personCall(blocks: Block[], inBlock: (b: Block) => boolean, dayCall: string | null): string | null {
+/** A person's call: their own call time, else the start of the earliest block that names them, else the day's call. */
+function personCall(blocks: SheetBlock[], inBlock: (b: SheetBlock) => boolean, dayCall: string | null): string | null {
   const starts = blocks.filter(inBlock).map((b) => b.start_time).sort();
   return starts[0] ?? dayCall;
 }
 
 const day = (d: string | null) => (d ? new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "");
 
-function Box({ label, children }: { label: string; children: ReactNode }) {
+const Coming = ({ what = "Details coming" }: { what?: string }) => <p className="text-sm text-muted-foreground">{what}</p>;
+
+/** A collapsible section. Its open state is kept per link (US-014); the jump menu opens it. */
+function Section({ id, label, open, onToggle, children }: { id: string; label: string; open: boolean; onToggle: (id: string, open: boolean) => void; children: ReactNode }) {
   return (
-    <section className="mt-4 rounded-xl border bg-card p-4" aria-label={label}>
-      <h2 className="mb-2 border-b-2 border-foreground/70 pb-1 text-sm font-semibold uppercase tracking-wide">{label}</h2>
-      {children}
+    <section id={id} className="mt-4 scroll-mt-4 rounded-xl border bg-card" aria-label={label}>
+      <details open={open}>
+        <summary className="cursor-pointer list-none p-4 pb-2" onClick={(e) => { e.preventDefault(); onToggle(id, !open); }}>
+          <h2 className="border-b-2 border-foreground/70 pb-1 text-sm font-semibold uppercase tracking-wide">{label}</h2>
+        </summary>
+        <div className="px-4 pb-4">{children}</div>
+      </details>
     </section>
   );
 }
@@ -87,17 +134,82 @@ function Table({ head, children }: { head: string[]; children: ReactNode }) {
   );
 }
 
+function ScriptView({ token, scripts, assetName }: { token: string; scripts: { asset_id: string; body: string }[]; assetName: (id: string) => string }) {
+  const [size, setSize] = useState(() => readFontSize(token));
+  const [pick, setPick] = useState(scripts[0]?.asset_id ?? "");
+  useEffect(() => writeFontSize(token, size), [token, size]);
+  const current = scripts.find((s) => s.asset_id === pick) ?? scripts[0];
+  if (!current) return <Coming />;
+  return (
+    <div>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        {scripts.length > 1 && scripts.map((s) => (
+          <button key={s.asset_id} type="button" aria-pressed={s.asset_id === current.asset_id} className={`rounded border px-2 py-1 text-sm ${s.asset_id === current.asset_id ? "bg-foreground text-background" : ""}`} onClick={() => setPick(s.asset_id)}>
+            {assetName(s.asset_id)}
+          </button>
+        ))}
+        <span className="ml-auto flex items-center gap-1">
+          <button type="button" className="rounded border px-3 py-1 text-sm font-semibold" aria-label="Smaller script text" disabled={size <= FONT_MIN} onClick={() => setSize((v) => Math.max(FONT_MIN, v - FONT_STEP))}>A-</button>
+          <span className="w-12 text-center text-xs tabular-nums text-muted-foreground" data-testid="script-size">{size}px</span>
+          <button type="button" className="rounded border px-3 py-1 text-sm font-semibold" aria-label="Larger script text" disabled={size >= FONT_MAX} onClick={() => setSize((v) => Math.min(FONT_MAX, v + FONT_STEP))}>A+</button>
+        </span>
+      </div>
+      {scripts.length === 1 && <p className="mb-1 text-xs font-medium uppercase tracking-wide text-muted-foreground">{assetName(current.asset_id)}</p>}
+      <div data-testid="script-text" className="whitespace-pre-wrap break-words leading-snug [overflow-wrap:anywhere]" style={{ fontSize: `${size}px` }}>{current.body}</div>
+    </div>
+  );
+}
+
 export default function PublicCallSheetPage() {
   const { token = "" } = useParams<{ token: string }>();
-  const { data, failure, reload } = usePublicLink<Sheet>("call-sheet", token);
+  const { data, failure, reload, refresh, setData } = usePublicLink<Sheet>("call-sheet", token, { pollMs: POLL_MS });
+  const [open, setOpen] = useState<Record<string, boolean>>(() => readOpenState(token));
+  const [tickError, setTickError] = useState<string | null>(null);
+  const toggle = (id: string, now: boolean) => setOpen((o) => { const next = { ...o, [id]: now }; writeOpenState(token, next); return next; });
+  const isOpen = (id: string) => open[id] ?? true;
+
+  const shots = useMemo(() => data?.shots ?? [], [data]);
+  const order = useMemo(() => (data ? runningOrder(shots, data.schedule, data.call_time) : []), [data, shots]);
+
   if (failure && !data) return <PublicLinkFailure failure={failure} onRetry={() => void reload()} />;
   if (!data) return <PublicShell title="Loading"><p role="status" className="text-muted-foreground">Loading your page</p></PublicShell>;
+
   const loc = data.location;
   const rows = LOCATION_ROWS.filter(([key]) => loc?.[key]?.trim());
-  const hasPlace = rows.some(([key]) => key === "name" || key === "address");
   const blocks = data.schedule;
   const crewOnBlocks = new Set(blocks.flatMap((b) => b.crew.map((c) => c.id)));
   const generalCrew = blocks.length ? data.crew.filter((c) => !crewOnBlocks.has(c.id)) : [];
+  const assets = data.assets ?? [];
+  const assetName = (id: string | null) => assets.find((a) => a.id === id)?.name ?? (id ? "Asset" : "General");
+  const scripts = data.scripts ?? [];
+  const notes = data.notes ?? [];
+  const roles = data.roles ?? { director: null, production: null, camera: null };
+  const updated = updatedLabel(data.updated_at);
+  const talentId = (i: number) => `talent-${i + 1}`;
+  const personLabel = (t: Talent, i: number) => (t.person_number ? `Person ${t.person_number}: ${t.name}` : t.name || `Talent ${i + 1}`);
+
+  const jumps: [string, string][] = [
+    ["location", "Location"], ["schedule", "Schedule"], ["shots", "Shot list"], ["script", "Script"],
+    ...data.talent.map((t, i): [string, string] => [talentId(i), personLabel(t, i)]),
+    ["director", "Director"], ["production", "Production/props"], ["camera", "Camera/gear"], ["crew", "Crew"], ["notes", "Notes and changes"],
+  ];
+  const jump = (id: string) => {
+    if (!isOpen(id)) toggle(id, true);
+    window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+  };
+
+  const tick = async (shot: Shot, gotIt: boolean) => {
+    setTickError(null);
+    // Show it at once; the next read settles it.
+    setData((d) => (d ? { ...d, shots: (d.shots ?? []).map((s) => (s.id === shot.id ? { ...s, got_it: gotIt } : s)) } : d));
+    const r = await callPublicLink<{ ok: true }>({ type: "call-sheet", action: "tick", token, shot_id: shot.id, got_it: gotIt });
+    if (!r.ok) {
+      setData((d) => (d ? { ...d, shots: (d.shots ?? []).map((s) => (s.id === shot.id ? { ...s, got_it: !gotIt } : s)) } : d));
+      setTickError(r.reason === "rate_limited" ? "Too many ticks at once. Wait a minute and try again." : "That tick did not save. Try again.");
+      return;
+    }
+    void refresh();
+  };
 
   return (
     <PublicShell title={data.client_name ? `Call sheet for ${data.client_name}` : "Call sheet"}>
@@ -105,6 +217,7 @@ export default function PublicCallSheetPage() {
         <div className="p-4">
           <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{data.client_name} · Call sheet · Goodo Studios</p>
           <p className="text-xl font-semibold">{day(data.shoot_date) || "Shoot date TBD"}</p>
+          {updated && <p className="mt-1 text-xs text-muted-foreground" data-testid="updated-marker">Updated {updated}</p>}
         </div>
         <dl className="grid grid-cols-2 gap-x-6 border-t-2 border-foreground/70 bg-muted/30 p-4 sm:grid-cols-1 sm:border-l-2 sm:border-t-0">
           <div><dt className="text-xs uppercase tracking-wide text-muted-foreground">General call</dt><dd className="text-lg font-semibold tabular-nums">{clock(data.call_time) || "TBD"}</dd></div>
@@ -112,22 +225,34 @@ export default function PublicCallSheetPage() {
         </dl>
       </section>
 
-      <Box label="Location">
-        {!hasPlace && <p className="mb-2">{data.shoot_location || "TBD"}</p>}
-        {rows.length > 0 && (
+      <nav aria-label="Jump to" className="mt-3">
+        <label className="flex items-center gap-2 text-sm">
+          <span className="font-medium">Jump to</span>
+          <select className="min-w-0 flex-1 rounded border bg-background px-2 py-1" value="" onChange={(e) => { if (e.target.value) jump(e.target.value); }}>
+            <option value="">Pick a section</option>
+            {jumps.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+      </nav>
+
+      <Section id="location" label="Location" open={isOpen("location")} onToggle={toggle}>
+        {rows.length === 0 ? <Coming what="Location details coming" /> : (
           <dl className="divide-y">
             {rows.map(([key, label]) => (
               <div key={key} className="grid gap-1 py-2 first:pt-0 sm:grid-cols-[10rem_1fr] sm:gap-3">
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>
-                <dd className="whitespace-pre-wrap break-words text-sm">{loc?.[key]}</dd>
+                <dd className="whitespace-pre-wrap break-words text-sm">
+                  {loc?.[key]}
+                  {key === "address" && loc?.address && <> <a className="ml-1 whitespace-nowrap underline" href={mapsUrl(loc.address)} target="_blank" rel="noopener noreferrer">Open in Maps</a></>}
+                </dd>
               </div>
             ))}
           </dl>
         )}
-      </Box>
+      </Section>
 
-      {blocks.length > 0 && (
-        <Box label="Schedule">
+      <Section id="schedule" label="Schedule" open={isOpen("schedule")} onToggle={toggle}>
+        {blocks.length === 0 ? <Coming /> : (
           <Table head={["Time", "Block", "Who"]}>
             {blocks.map((b) => (
               <tr key={b.id}>
@@ -136,6 +261,9 @@ export default function PublicCallSheetPage() {
                   <p className="font-medium">{b.label}</p>
                   {b.location && <p className="text-muted-foreground">{b.location}</p>}
                   {b.notes && <p className="whitespace-pre-wrap text-muted-foreground">{b.notes}</p>}
+                  {order.filter((o) => o.blockId === b.id).length > 0 && (
+                    <p className="text-xs text-muted-foreground">Shots: {order.filter((o) => o.blockId === b.id).map((o) => `${o.index}. ${o.shot.description}`).join(" · ")}</p>
+                  )}
                 </td>
                 <td className="py-2 align-top text-muted-foreground">
                   {b.talent.length > 0 && <p>Talent: {b.talent.map((t) => t.name).join(", ")}</p>}
@@ -151,25 +279,90 @@ export default function PublicCallSheetPage() {
               </tr>
             )}
           </Table>
-        </Box>
-      )}
+        )}
+      </Section>
 
-      {data.talent.length > 0 && (
-        <Box label="Talent">
-          <Table head={["Name", "Call", "Phone", "Email"]}>
-            {data.talent.map((t, i) => (
-              <tr key={i}>
-                <td className="py-2 pr-3 align-top font-medium">{t.name}</td>
-                <td className="py-2 pr-3 align-top tabular-nums">{clock(personCall(blocks, (b) => b.talent.some((x) => x.name === t.name), data.call_time)) || "-"}</td>
-                <Contact phone={t.phone} email={t.email} />
-              </tr>
-            ))}
-          </Table>
-        </Box>
-      )}
+      <Section id="shots" label="Shot list" open={isOpen("shots")} onToggle={toggle}>
+        {tickError && <p role="alert" className="mb-2 text-sm text-destructive">{tickError}</p>}
+        {order.length === 0 ? <Coming /> : (
+          <>
+            <p className="mb-2 text-xs text-muted-foreground">{shots.filter((s) => s.got_it).length} of {shots.length} got. Tick a shot once it is in the can.</p>
+            <ol className="divide-y">
+              {order.map(({ shot, index, start }) => (
+                <li key={shot.id} className="flex items-start gap-3 py-2" data-testid={`shot-${shot.id}`}>
+                  <input
+                    type="checkbox"
+                    className="mt-1 h-5 w-5 shrink-0"
+                    checked={shot.got_it}
+                    aria-label={`Got it: ${shot.description}`}
+                    onChange={(e) => void tick(shot, e.target.checked)}
+                  />
+                  <div className="min-w-0 flex-1 text-sm">
+                    <p className={shot.got_it ? "text-muted-foreground line-through" : "font-medium"}>{index}. {shot.description}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {assetName(shot.asset_id)}
+                      {start && ` · ${clock(start)}`}
+                      {shot.est_minutes != null && ` · about ${shot.est_minutes} min`}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
+      </Section>
 
-      {data.crew.length > 0 && (
-        <Box label="Crew">
+      <Section id="script" label="Script" open={isOpen("script")} onToggle={toggle}>
+        <ScriptView token={token} scripts={scripts} assetName={(id) => assetName(id)} />
+      </Section>
+
+      {data.talent.length === 0 ? (
+        <Section id="talent" label="Talent" open={isOpen("talent")} onToggle={toggle}><Coming /></Section>
+      ) : data.talent.map((t, i) => {
+        const id = talentId(i);
+        const theirs = assets.filter((a) => t.asset_ids.includes(a.id));
+        const call = t.call_time ?? personCall(blocks, (b) => b.talent.some((x) => x.name === t.name), data.call_time);
+        return (
+          <Section key={id} id={id} label={personLabel(t, i)} open={isOpen(id)} onToggle={toggle}>
+            {t.person_number && <p className="mb-2 text-base font-semibold">You're person {t.person_number}</p>}
+            <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[9rem_1fr]">
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Name</dt><dd>{t.name}</dd>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Call time</dt><dd className="tabular-nums">{clock(call) || "TBD"}</dd>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Phone</dt><dd>{t.phone ? <a className="underline" href={`tel:${t.phone}`}>{t.phone}</a> : "-"}</dd>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Email</dt><dd className="break-all">{t.email ? <a className="underline" href={`mailto:${t.email}`}>{t.email}</a> : "-"}</dd>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Wardrobe</dt><dd className="whitespace-pre-wrap">{t.wardrobe || "Details coming"}</dd>
+              {t.talent_notes && (<><dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Notes</dt><dd className="whitespace-pre-wrap">{t.talent_notes}</dd></>)}
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Your brief</dt>
+              <dd>
+                {theirs.length === 0 ? "Details coming" : (
+                  <ul>
+                    {theirs.map((a) => (
+                      <li key={a.id}>{a.brief_token ? <a className="underline" href={publicLinkUrl("brief", a.brief_token)} target="_blank" rel="noopener noreferrer">{a.name}</a> : <>{a.name} (brief link coming)</>}</li>
+                    ))}
+                  </ul>
+                )}
+              </dd>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Invoice</dt>
+              <dd><a className="underline" href={invoiceFormLink()} target="_blank" rel="noopener noreferrer">Send your invoice</a></dd>
+            </dl>
+          </Section>
+        );
+      })}
+
+      <Section id="director" label="Director" open={isOpen("director")} onToggle={toggle}>
+        {roles.director ? <p className="whitespace-pre-wrap text-sm">{roles.director}</p> : <Coming />}
+      </Section>
+      <Section id="production" label="Production/props" open={isOpen("production")} onToggle={toggle}>
+        {roles.production ? <p className="whitespace-pre-wrap text-sm">{roles.production}</p> : <Coming />}
+        <p className="mt-2 text-sm"><span className="font-medium">Prop checklist:</span> <span className="text-muted-foreground">Not generated yet</span></p>
+      </Section>
+      <Section id="camera" label="Camera/gear" open={isOpen("camera")} onToggle={toggle}>
+        {roles.camera ? <p className="whitespace-pre-wrap text-sm">{roles.camera}</p> : <Coming />}
+        <p className="mt-2 text-sm"><span className="font-medium">Gear checklist:</span> <span className="text-muted-foreground">Not generated yet</span></p>
+      </Section>
+
+      <Section id="crew" label="Crew" open={isOpen("crew")} onToggle={toggle}>
+        {data.crew.length === 0 ? <Coming /> : (
           <Table head={["Role", "Name", "Call", "Phone", "Email"]}>
             {data.crew.map((c) => (
               <tr key={c.id}>
@@ -180,14 +373,35 @@ export default function PublicCallSheetPage() {
               </tr>
             ))}
           </Table>
-        </Box>
-      )}
+        )}
+      </Section>
 
-      {data.general_notes && (
-        <Box label="Notes">
-          <p className="whitespace-pre-wrap text-sm">{data.general_notes}</p>
-        </Box>
-      )}
+      <Section id="notes" label="Notes and changes" open={isOpen("notes")} onToggle={toggle}>
+        {data.general_notes && <p className="mb-2 whitespace-pre-wrap text-sm">{data.general_notes}</p>}
+        {notes.length === 0 ? (!data.general_notes && <Coming />) : (
+          <ul className="divide-y">
+            {notes.map((n) => (
+              <li key={n.id} className="py-2 text-sm" data-testid={`note-${n.id}`}>
+                <p className="text-xs text-muted-foreground">
+                  <span className={`mr-2 rounded px-1 font-medium ${n.kind === "change" ? "bg-amber-100 text-amber-900" : "bg-muted"}`}>{n.kind === "change" ? "Change" : "Note"}</span>
+                  {updatedLabel(n.created_at)}
+                </p>
+                <p className="whitespace-pre-wrap">{n.body}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
+      <section className="mt-4 rounded-xl border bg-card p-4" aria-label="Invoices">
+        <h2 className="mb-2 border-b-2 border-foreground/70 pb-1 text-sm font-semibold uppercase tracking-wide">Invoices</h2>
+        <p className="text-sm">
+          Talent and crew: send your invoice for this shoot on our invoice form.{" "}
+          <a className="break-all font-medium underline" href={invoiceFormLink()} target="_blank" rel="noopener noreferrer" data-testid="call-sheet-invoice-link">
+            Submit your invoice
+          </a>
+        </p>
+      </section>
     </PublicShell>
   );
 }

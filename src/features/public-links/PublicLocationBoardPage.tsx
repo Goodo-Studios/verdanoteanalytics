@@ -1,13 +1,15 @@
-// The page a client opens from a location link: the shared locations with photos. View only.
+// The page a client opens from a location link: the shared locations with photos and
+// their Airbnb or Peerspace listing link (US-029). View only.
 import { useParams } from "react-router-dom";
 import { PublicLinkFailure } from "./PublicLinkFailure";
 import { PublicShell } from "./PublicShell";
 import { usePublicLink } from "./usePublicLink";
+import { safeListingUrl } from "@/features/dashboard/locationsModel";
 
 interface Board {
   label: string | null;
   client_name: string;
-  locations: { location_id: string; name: string; neighborhood: string | null; rental_type: string | null; rooms: string[]; attributes: string[]; photos: { id: string; caption: string | null; url: string | null }[] }[];
+  locations: { location_id: string; name: string; neighborhood: string | null; rental_type: string | null; listing_url?: string | null; rooms: string[]; attributes: string[]; photos: { id: string; caption: string | null; url: string | null }[] }[];
 }
 
 export default function PublicLocationBoardPage() {
@@ -24,6 +26,11 @@ export default function PublicLocationBoardPage() {
             <li key={l.location_id} className="rounded-xl border bg-card p-4 shadow-sm" data-testid={`location-${l.location_id}`}>
               <h2 className="text-lg font-semibold">{l.name}</h2>
               <p className="text-sm text-muted-foreground">{[l.neighborhood, l.rental_type].filter(Boolean).join(" · ")}</p>
+              {safeListingUrl(l.listing_url ?? null) && (
+                <p className="mt-2 text-sm">
+                  <a href={safeListingUrl(l.listing_url ?? null)!} target="_blank" rel="noopener noreferrer" className="font-medium underline">View listing</a>
+                </p>
+              )}
               {l.rooms.length > 0 && <p className="mt-2 text-sm"><span className="font-medium">Rooms:</span> {l.rooms.join(", ")}</p>}
               {l.attributes.length > 0 && <p className="mt-1 text-sm"><span className="font-medium">Good to know:</span> {l.attributes.join(", ")}</p>}
               {l.photos.length > 0 && (

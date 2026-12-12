@@ -23,7 +23,7 @@ SELECT is(public.public_application_reserve_file((SELECT creator_draft FROM ids)
 SELECT is(public.public_application_reserve_file((SELECT actor_draft FROM ids), 'actor', 'headshot', 1000, 'image/png') ->> 'bucket', 'actor-application-headshots', 'an actor headshot slot names the actor headshot bucket');
 SELECT is(public.public_application_reserve_file((SELECT creator_draft FROM ids), 'creator', 'video', 1000, 'application/pdf') ->> 'status', 'bad_type', 'a pdf is not a video');
 SELECT is(public.public_application_reserve_file((SELECT creator_draft FROM ids), 'creator', 'headshot', 6000000, 'image/jpeg') ->> 'status', 'too_large', 'a headshot over 5 MB is refused');
-SELECT is(public.public_application_reserve_file((SELECT creator_draft FROM ids), 'creator', 'video', 300000000, 'video/mp4') ->> 'status', 'too_large', 'a video over 250 MB is refused');
+SELECT is(public.public_application_reserve_file((SELECT creator_draft FROM ids), 'creator', 'video', 524288001, 'video/mp4') ->> 'status', 'too_large', 'a video over 500 MB is refused');
 SELECT is(public.public_application_reserve_file((SELECT creator_draft FROM ids), 'actor', 'video', 1000, 'video/mp4') ->> 'status', 'not_found', 'a creator draft cannot reserve on the actor form');
 SELECT is(public.public_application_reserve_file(gen_random_uuid(), 'creator', 'video', 1000, 'video/mp4') ->> 'status', 'not_found', 'an unknown draft is not found');
 SELECT lives_ok($$SELECT public.public_application_reserve_file((SELECT creator_draft FROM ids), 'creator', 'video', 1000, 'video/mp4') FROM generate_series(1, 7)$$, 'more video slots');

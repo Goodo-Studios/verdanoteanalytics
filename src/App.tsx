@@ -73,8 +73,10 @@ const PublicVaultItemPage = lazy(() => import("./pages/PublicVaultItemPage"));
 const PublicBoardPage = lazy(() => import("./features/public-links/PublicBoardPage"));
 const PublicLocationBoardPage = lazy(() => import("./features/public-links/PublicLocationBoardPage"));
 const PublicCallSheetPage = lazy(() => import("./features/public-links/PublicCallSheetPage"));
+const PublicAssetBriefPage = lazy(() => import("./features/public-links/PublicAssetBriefPage"));
 const PublicApplyPage = lazy(() => import("./features/public-links/PublicApplyPage"));
 const PublicCrewApplyPage = lazy(() => import("./features/public-links/PublicCrewApplyPage"));
+const PublicInvoicePage = lazy(() => import("./features/public-links/PublicInvoicePage"));
 const BookmarkletReceiver = lazy(() => import("./pages/BookmarkletReceiver"));
 // Mobile capture surfaces (vault-mobile-capture). Un-prefixed and lazy: both are
 // opened cold from a phone — the Android share sheet (US-003) and an iOS
@@ -313,6 +315,11 @@ const App = () => {
                       <PublicCallSheetPage />
                     </Suspense>
                   } />
+                  <Route path="/brief/:token" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicAssetBriefPage />
+                    </Suspense>
+                  } />
                   <Route path="/creatorapply" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicApplyPage kind="creator" />
@@ -326,6 +333,11 @@ const App = () => {
                   <Route path="/crewapply" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicCrewApplyPage />
+                    </Suspense>
+                  } />
+                  <Route path="/invoice" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicInvoicePage />
                     </Suspense>
                   } />
                   <Route path="/apply" element={<Navigate to="/creatorapply" replace />} />

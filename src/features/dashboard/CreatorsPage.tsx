@@ -5,16 +5,24 @@
 // creator by hand here; applicants become creators when an application is
 // approved.
 //
-// Not ported: bulk do-not-use, the profile-gap and age-band filters and the
-// sortable column headers.
+// US-034 adds row selection with "Add to brand" (Creator pipeline) and "Mark
+// do not use", the age-band and profile-gap filters, and sortable column
+// headers that sort the whole filtered list, not just the page.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, TextField, type DataColumn } from "@/components/page-kit";
+import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm, type DataColumn } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
-import { createCreator, loadCreatorRoster, type RosterAssignment } from "./rosterApi";
+import { addToBrand, bulkMarkDoNotUse, createCreator, loadCreatorRoster, type RosterAssignment } from "./rosterApi";
+import { AgeBandMenu, GapChecks, RosterBulkBar } from "./RosterBulkControls";
 import {
+  CREATOR_SORT_DIRS,
+  addToBrandSummary,
+  ageBandOptions,
+  doNotUseSummary,
+  nextSort,
+  type CreatorSort,
   CREATOR_CATEGORIES,
   creatorFiltersFromParams,
   creatorFiltersToParams,
@@ -41,12 +49,18 @@ export default function CreatorsPage() {
   const [newName, setNewName] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [adding, setAdding] = useState(false);
+  const [withVideo, setWithVideo] = useState<Set<string> | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async () => {
     try {
       const [roster, base] = await Promise.all([loadCreatorRoster(), loadBrandsAndTeam()]);
       setCreators(roster.creators);
       setAssignments(roster.assignments);
+      setWithVideo(roster.withVideo ?? null);
       setBrands(base.brands);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load creators.");
@@ -77,8 +91,74 @@ export default function CreatorsPage() {
     return m;
   }, [assignments]);
   const genders = useMemo(() => genderOptions(creators ?? []), [creators]);
-  const visible = useMemo(() => sortCreators(filterCreators(creators ?? [], filters), filters.sort), [creators, filters]);
+  const ages = useMemo(() => ageBandOptions(creators ?? []), [creators]);
+  const visible = useMemo(() => sortCreators(filterCreators(creators ?? [], filters, { withVideo }), filters.sort, filters.dir), [creators, filters, withVideo]);
   const paged = paginate(visible, filters.page);
+  const headerSort = (key: string) => set(nextSort(filters, key as CreatorSort, CREATOR_SORT_DIRS));
+
+  const toggleOne = (id: string, on: boolean) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      if (on) n.add(id);
+      else n.delete(id);
+      return n;
+    });
+  const pageIds = paged.rows.map((r) => r.id);
+  const selectPage = (on: boolean) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      for (const id of pageIds) {
+        if (on) n.add(id);
+        else n.delete(id);
+      }
+      return n;
+    });
+
+  const addSelected = async (slug: string) => {
+    setBusy(true);
+    setBulkMsg(null);
+    try {
+      const r = await addToBrand("creator", slug, [...selected]);
+      setBulkMsg(addToBrandSummary(r.added, r.skipped, "creator", brandNames.get(slug) ?? slug));
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      setBulkMsg(e instanceof DashboardError ? errorText(e.code, e.message) : "The creators were not added. Nothing changed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const markSelected = async () => {
+    const targets = (creators ?? []).filter((r) => selected.has(r.id));
+    if (!targets.length) return;
+    const ok = await confirm({
+      title: `Mark ${targets.length} creator${targets.length === 1 ? "" : "s"} do not use?`,
+      description: "They are hidden from this list unless Show do not use is ticked. The flag can be cleared on each creator's page.",
+      actionLabel: "Mark do not use",
+    });
+    if (!ok) return;
+    setBusy(true);
+    setBulkMsg(null);
+    try {
+      const done = await bulkMarkDoNotUse("creator", targets.map((t) => t.id));
+      setBulkMsg(doNotUseSummary(targets, done, "creator"));
+      setSelected(new Set());
+      await load();
+    } catch (e) {
+      setBulkMsg(e instanceof DashboardError ? errorText(e.code, e.message) : "No creators were marked.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectColumn: DataColumn<RosterCreator> = {
+    key: "select",
+    header: "Select",
+    srOnlyHeader: true,
+    className: "w-8",
+    cell: (r) => <input type="checkbox" aria-label={`Select ${r.name}`} checked={selected.has(r.id)} onChange={(e) => toggleOne(r.id, e.target.checked)} />,
+  };
 
   const add = async () => {
     const name = newName.trim();
@@ -102,9 +182,11 @@ export default function CreatorsPage() {
   };
 
   const columns: DataColumn<RosterCreator>[] = [
+    selectColumn,
     {
-      key: "creator",
+      key: "name",
       header: "Creator",
+      sortable: true,
       cell: (c) => (
         <>
           <Link to={hrefFor(c.id)} preventScrollReset className="font-medium underline">{c.name}</Link>
@@ -113,9 +195,11 @@ export default function CreatorsPage() {
         </>
       ),
     },
-    { key: "scale", header: "Scale", cell: (c) => c.scale ?? "" },
+    { key: "scale", header: "Scale", sortable: true, cell: (c) => c.scale ?? "" },
+    { key: "gender", header: "Gender", sortable: true, cell: (c) => c.gender ?? "" },
+    { key: "age", header: "Age range", sortable: true, cell: (c) => c.age_range.join(", ") },
     { key: "categories", header: "Categories", cell: (c) => `${c.categories.join(", ")}${c.categories_needs_review ? " (needs review)" : ""}` },
-    { key: "location", header: "Location", cell: (c) => c.location ?? "" },
+    { key: "location", header: "Location", sortable: true, cell: (c) => c.location ?? "" },
     {
       key: "clients",
       header: "Clients",
@@ -145,10 +229,12 @@ export default function CreatorsPage() {
         <SelectField label="Category" hideLabel value={filters.category} onChange={(e) => set({ category: e.target.value })} placeholder="Any category" options={CREATOR_CATEGORIES.map((c) => ({ value: c, label: c }))} />
         <SelectField label="Minimum scale" hideLabel value={filters.minScale === null ? "" : String(filters.minScale)} onChange={(e) => set({ minScale: e.target.value ? Number(e.target.value) : null })} placeholder="Any scale" options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: `${n}+` }))} />
         <SelectField label="Gender" hideLabel value={filters.gender} onChange={(e) => set({ gender: e.target.value })} placeholder="Any gender" options={genders.map((g) => ({ value: g, label: g }))} />
-        <SelectField label="Sort" hideLabel value={filters.sort} onChange={(e) => set({ sort: e.target.value as CreatorFilters["sort"] })} options={[{ value: "name", label: "Name" }, { value: "scale", label: "Scale, highest first" }, { value: "newest", label: "Newest first" }]} />
+        <AgeBandMenu options={ages} selected={filters.ageBands} onChange={(ageBands) => set({ ageBands })} />
+        <SelectField label="Sort" hideLabel value={filters.sort} onChange={(e) => { const sort = e.target.value as CreatorSort; set({ sort, dir: CREATOR_SORT_DIRS[sort] }); }} options={[{ value: "name", label: "Name" }, { value: "scale", label: "Scale, highest first" }, { value: "gender", label: "Gender" }, { value: "age", label: "Age range" }, { value: "location", label: "Location" }, { value: "newest", label: "Newest first" }]} />
         {check("Trialed only", filters.trialedOnly, (v) => set({ trialedOnly: v }))}
         {check("Categories need review", filters.needsReviewOnly, (v) => set({ needsReviewOnly: v }))}
         {check("Show do not use", filters.showDoNotUse, (v) => set({ showDoNotUse: v }))}
+        <GapChecks gaps={filters.gaps} onChange={(gaps) => set({ gaps })} videoLoaded={!!withVideo} />
       </FilterBar>
 
       {error && !creators ? <ErrorState message={error} onRetry={() => { setError(null); void load(); }} /> : error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
@@ -159,10 +245,23 @@ export default function CreatorsPage() {
           <p className="text-sm text-muted-foreground" data-testid="creators-count">
             {visible.length === creators.length ? `${creators.length} creators` : `${visible.length} of ${creators.length} creators`}
           </p>
+          <RosterBulkBar
+            noun="creators"
+            selectedCount={selected.size}
+            pageIds={pageIds}
+            selected={selected}
+            onSelectPage={selectPage}
+            onClear={() => setSelected(new Set())}
+            brands={brands}
+            busy={busy}
+            onAddToBrand={(slug) => void addSelected(slug)}
+            onMarkDoNotUse={() => void markSelected()}
+            message={bulkMsg}
+          />
           {visible.length === 0 ? (
             <EmptyState title="No creators match these filters." />
           ) : (
-            <DataTable label="Creators" columns={columns} rows={paged.rows} rowKey={(c) => c.id} rowTestId={(c) => `creator-row-${c.id}`} />
+            <DataTable label="Creators" columns={columns} rows={paged.rows} rowKey={(c) => c.id} rowTestId={(c) => `creator-row-${c.id}`} sort={{ key: filters.sort, direction: filters.dir }} onSort={headerSort} />
           )}
           {paged.pages > 1 && (
             <nav aria-label="Pages" className="flex items-center gap-2 text-sm">
@@ -176,6 +275,7 @@ export default function CreatorsPage() {
       <RecordModal open={!!openId} label="Creator" onClose={() => { navigate(hrefFor(null), { replace: true, preventScrollReset: true }); void load(); }}>
         {openId ? <CreatorDetailPage creatorId={openId} embedded /> : null}
       </RecordModal>
+      {dialog}
     </PageShell>
   );
 }

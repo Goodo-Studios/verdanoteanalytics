@@ -24,10 +24,10 @@ export function loadVotes(boardId: string): Promise<ApprovalVote[]> {
   );
 }
 
-export async function createBoard(slug: string, expiresAt: Date): Promise<ApprovalBoard> {
+export async function createBoard(slug: string): Promise<ApprovalBoard> {
   const row = await unwrapOne(
     db.from("approval_boards")
-      .insert<ApprovalBoard[]>({ client_slug: slug, board_type: CREATOR_BOARD_TYPE, token: generateBoardToken(), expires_at: expiresAt.toISOString() })
+      .insert<ApprovalBoard[]>({ client_slug: slug, board_type: CREATOR_BOARD_TYPE, token: generateBoardToken() })
       .select(BOARD_COLUMNS)
       .maybeSingle(),
   );
