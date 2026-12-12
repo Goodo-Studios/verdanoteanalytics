@@ -8,8 +8,9 @@
 --
 -- Checks
 --   1. The buckets are exactly the 20 production had (production-check 2026-11-15) plus
---      staff-documents (migration 20261217020001) and crew-application-resumes (migration
---      20261220090001), so a bucket made by hand in the dashboard and
+--      staff-documents (migration 20261217020001), crew-application-resumes (migration
+--      20261220090001) and contractor-invoices (migration 20261212052932), so a bucket made by hand
+--      in the dashboard and
 --      missing from migrations fails CI.
 --   2. Only ad-media, ad-thumbnails and ad-videos are public.
 --   3. One file was seeded in every bucket, so the checks below cannot pass by seeing nothing.
@@ -48,9 +49,9 @@ SELECT set_eq(
     'actor-videos', 'ad-media', 'ad-thumbnails', 'ad-videos', 'annotations', 'company-docs',
     'creative-archive', 'creator-application-headshots', 'creator-application-videos', 'crew-application-resumes',
     'creator-family-pet-photos', 'creator-filming-locations', 'creator-headshots', 'creator-videos',
-    'inspiration-media', 'location-photos', 'moodboard-refs', 'staff-documents'
+    'inspiration-media', 'location-photos', 'moodboard-refs', 'staff-documents', 'contractor-invoices'
   ],
-  'the buckets are exactly the 20 that production had plus staff-documents and crew-application-resumes'
+  'the buckets are exactly the 20 that production had plus staff-documents, crew-application-resumes and contractor-invoices'
 );
 
 -- 2. Only the three ad media buckets are public.
