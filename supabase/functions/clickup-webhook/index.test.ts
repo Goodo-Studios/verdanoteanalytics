@@ -314,3 +314,93 @@ Deno.test("OS-017: a comment the app wrote to ClickUp is not imported again", as
   assertEquals(json.outcome, "upserted");
   assertEquals(db.table("os_task_comments").length, 0);
 });
+
+// ------------------------------------------------------------------ rate limit (429)
+// A burst of events (a bulk edit in ClickUp) used to hit ClickUp's rate limit: the read failed and
+// the change was missed until the nightly run. The reader now waits for the limit to reset.
+
+const NOW_MS = Date.parse("2026-12-11T20:00:00.000Z");
+
+/** Answers 429 for the first `limited` reads of `path`, then hands every read to the fake ClickUp. */
+function rateLimitedFetch(path: string, limited: number, headers: Record<string, string>) {
+  const cu = fakeClickUp(ROUTES);
+  let left = limited;
+  const fetchFn = (url: string, init?: RequestInit) => {
+    const bare = url.replace("https://api.clickup.com/api/v2", "").split("?")[0];
+    if (bare === path && left > 0) {
+      left--;
+      cu.calls.push({ method: init?.method ?? "GET", url });
+      return Promise.resolve(new Response("rate limited", { status: 429, headers }));
+    }
+    return cu.fetch(url, init);
+  };
+  return { fetch: fetchFn, calls: cu.calls };
+}
+
+async function postLimited(limited: number, headers: Record<string, string>) {
+  const db = fakeDb({ tables: seed() });
+  const cu = rateLimitedFetch("/task/t1", limited, headers);
+  const sleeps: number[] = [];
+  const body = JSON.stringify({ event: "taskUpdated", task_id: "t1", webhook_id: "w" });
+  const res = await mod.handler(
+    new Request("https://fn.local/clickup-webhook", { method: "POST", headers: { "X-Signature": await sign(body) }, body }),
+    {
+      supabase: db.supabase,
+      fetch: cu.fetch,
+      background: false,
+      patient: { sleep: (ms: number) => (sleeps.push(ms), Promise.resolve()), nowMs: () => NOW_MS, random: () => 0.5 },
+    },
+  );
+  const json = await res.json();
+  const run = db.table("os_sync_runs")[0];
+  return { json, db, cu, sleeps, run, tasks: new Map(db.table("os_tasks").map((r) => [String(r.clickup_task_id), r])) };
+}
+
+Deno.test("429: the read waits until ClickUp's limit resets, then the task is applied", async () => {
+  // Resets 30 s from now; the wait is those 30 s plus half of the 20 s spread.
+  const { json, sleeps, run, tasks, cu } = await postLimited(1, { "X-RateLimit-Reset": String((NOW_MS + 30_000) / 1000) });
+  assertEquals(json.outcome, "upserted");
+  assertEquals(sleeps, [40_000]);
+  assertEquals(tasks.get("t1")!.status, "editing");
+  assertEquals(run.ok, true);
+  assertEquals([(run.counts as Record<string, unknown>).rate_limit_waits, (run.counts as Record<string, unknown>).rate_limit_wait_ms], [1, 40_000]);
+  assertEquals(cu.calls.filter((c) => c.url.includes("/task/t1?")).length, 2);
+  assertEquals(cu.calls.filter((c) => c.method !== "GET"), []);
+});
+
+Deno.test("429 with no reset time waits a minute plus the spread", async () => {
+  const { json, sleeps } = await postLimited(1, {});
+  assertEquals(json.outcome, "upserted");
+  assertEquals(sleeps, [70_000]);
+});
+
+Deno.test("429: a reset in the past still waits at least a second, and Retry-After is used when there is no reset", async () => {
+  const past = await postLimited(1, { "X-RateLimit-Reset": String((NOW_MS - 5_000) / 1000) });
+  assertEquals(past.sleeps, [11_000]);
+  const after = await postLimited(1, { "Retry-After": "5" });
+  assertEquals(after.sleeps, [15_000]);
+});
+
+Deno.test("429 that lasts past the wait budget is recorded as failed, as before", async () => {
+  // 40 s per wait: two waits fit in 100 s, the third does not.
+  const { json, sleeps, run, tasks } = await postLimited(10, { "X-RateLimit-Reset": String((NOW_MS + 30_000) / 1000) });
+  assertEquals(json.outcome, "failed");
+  assertEquals(sleeps, [40_000, 40_000]);
+  assertEquals(run.ok, false);
+  assert(String(run.error).includes("[429]"));
+  assertEquals(tasks.get("t1"), undefined);
+});
+
+Deno.test("other ClickUp errors are not retried", async () => {
+  const db = fakeDb({ tables: seed() });
+  const cu = fakeClickUp(ROUTES, { "/task/t1": 500 });
+  const sleeps: number[] = [];
+  const body = JSON.stringify({ event: "taskUpdated", task_id: "t1", webhook_id: "w" });
+  const res = await mod.handler(
+    new Request("https://fn.local/clickup-webhook", { method: "POST", headers: { "X-Signature": await sign(body) }, body }),
+    { supabase: db.supabase, fetch: cu.fetch, background: false, patient: { sleep: (ms: number) => (sleeps.push(ms), Promise.resolve()) } },
+  );
+  assertEquals((await res.json()).outcome, "failed");
+  assertEquals(sleeps, []);
+  assertEquals(cu.calls.length, 1);
+});

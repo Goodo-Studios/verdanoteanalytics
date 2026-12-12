@@ -10,7 +10,7 @@ import {
   type ClientRow,
   resolveClientSlug,
 } from "./clickup-pipeline.ts";
-import { ENDING_CLIENT_FOLDER_IDS, type MappedTask, normaliseStatus, type OsTaskRow } from "./os-task-map.ts";
+import { COMPARED_FIELDS, ENDING_CLIENT_FOLDER_IDS, type MappedTask, normaliseStatus, type OsTaskRow } from "./os-task-map.ts";
 
 export const CLICKUP_API = "https://api.clickup.com/api/v2";
 export const UPSERT_CHUNK = 500;
@@ -53,6 +53,17 @@ export interface ClickUpReader {
   get(path: string): Promise<Record<string, unknown>>;
 }
 
+/**
+ * ClickUp answered 429. resetAtMs is when its rate limit window resets (X-RateLimit-Reset, epoch
+ * ms) and retryAfterMs how long it asked to wait (Retry-After); either can be null. The message
+ * keeps "[429]" for callers that match on it.
+ */
+export class ClickUpRateLimitedRead extends Error {
+  constructor(public resetAtMs: number | null, public retryAfterMs: number | null, where: string) {
+    super(`ClickUp API error [429] for ${where}`);
+  }
+}
+
 export function clickupReader(token: string, fetchFn: FetchLike): ClickUpReader {
   return {
     async get(path: string) {
@@ -64,9 +75,66 @@ export function clickupReader(token: string, fetchFn: FetchLike): ClickUpReader 
         await res.body?.cancel();
         const where = path.split("?")[0];
         if (res.status === 404) throw new ClickUpNotFound(`ClickUp 404 for ${where}`);
+        if (res.status === 429) {
+          const reset = Number(res.headers.get("x-ratelimit-reset"));
+          const after = Number(res.headers.get("retry-after"));
+          throw new ClickUpRateLimitedRead(
+            Number.isFinite(reset) && reset > 0 ? reset * 1000 : null,
+            Number.isFinite(after) && after > 0 ? after * 1000 : null,
+            where,
+          );
+        }
         throw new Error(`ClickUp API error [${res.status}] for ${where}`);
       }
       return await res.json();
+    },
+  };
+}
+
+export interface PatientOptions {
+  /** Waits allowed after the first try. */
+  retries?: number;
+  /** Most time spent waiting across all retries; past it the 429 is thrown. */
+  maxTotalWaitMs?: number;
+  /** Extra random wait added to each wait, so a burst of callers does not retry at once. */
+  spreadMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  nowMs?: () => number;
+  random?: () => number;
+  /** Called with each wait, for the run record. */
+  onWait?: (ms: number) => void;
+}
+
+/**
+ * A reader that, on 429, waits until ClickUp's rate limit resets (plus a random spread) and tries
+ * again. Used by the webhook: a burst of ClickUp events (a bulk edit) used to fail on the limit and
+ * stay missed until the nightly run, up to a day later. Other errors are thrown at once.
+ */
+export function patientReader(raw: ClickUpReader, opts: PatientOptions = {}): ClickUpReader {
+  const retries = opts.retries ?? 3;
+  const maxTotal = opts.maxTotalWaitMs ?? 100_000;
+  const spread = opts.spreadMs ?? 20_000;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.nowMs ?? Date.now;
+  const random = opts.random ?? Math.random;
+  return {
+    async get(path: string) {
+      let waited = 0;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await raw.get(path);
+        } catch (err) {
+          if (!(err instanceof ClickUpRateLimitedRead) || attempt >= retries) throw err;
+          // Until the window resets (at least 1 s, at most 65 s), then a random part of the spread.
+          const asked = err.resetAtMs !== null ? err.resetAtMs - now() : err.retryAfterMs ?? 60_000;
+          const untilReset = Math.min(Math.max(asked, 1_000), 65_000);
+          const wait = Math.round(untilReset + random() * spread);
+          if (waited + wait > maxTotal) throw err;
+          waited += wait;
+          opts.onWait?.(wait);
+          await sleep(wait);
+        }
+      }
     },
   };
 }
@@ -146,8 +214,10 @@ export function folderOwner(
   return { kind: "skip", reason: r.reason };
 }
 
-export const EXISTING_COLUMNS =
-  "id, clickup_task_id, title, client_slug, status, raw_status, is_stuck, due_date, content_type, brief_type, asset_url, hooks, qa_checklist, description, clickup_list_id, brief_due_date, cut_to_strategist_date, cut_to_client_date, edit_due_date, production_date, brief_handed_off_date, read_only";
+// The app columns read before a sync writes. Built from COMPARED_FIELDS so the nightly comparison
+// always has the app's value for every field it compares: a field missing here read as empty and
+// was reported as a difference on every task that had a value (briefs, priority, start date).
+export const EXISTING_COLUMNS = ["id", "clickup_task_id", ...COMPARED_FIELDS].join(", ");
 
 /** Every app row that came from ClickUp, keyed by ClickUp id, read in pages. */
 export async function loadExistingTasks(db: SupabaseLike): Promise<Map<string, Record<string, unknown>>> {
