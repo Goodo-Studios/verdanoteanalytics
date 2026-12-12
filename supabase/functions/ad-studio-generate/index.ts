@@ -29,8 +29,9 @@ import { type LibraryRow, resolveStoredRefs, StoredRefError, type VaultRow } fro
 
 export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 export const IMAGE_MODEL = "gemini-nano-banana-3";
+export const BRIEF_MODEL = "gemini-3.5-flash-lite";
 export const ALLOWED_MODELS = new Set([IMAGE_MODEL, "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash"]);
-export const KINDS = new Set(["generate", "layers", "recognize"]);
+export const KINDS = new Set(["generate", "layers", "recognize", "rewrite"]);
 export const ASPECTS = new Set(["1:1", "4:5", "9:16"]);
 // Uploaded reference images arrive base64 inside the body; keep the request well under the 256 MB
 // edge limit. Stored references are resolved on the server and do not count here.
@@ -188,13 +189,14 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   const accountId = typeof body.account_id === "string" && body.account_id.trim() ? body.account_id.trim() : null;
   const kind = typeof body.kind === "string" ? body.kind : "";
-  const model = typeof body.model === "string" ? body.model : "";
+  const model = kind === "rewrite" ? BRIEF_MODEL : typeof body.model === "string" ? body.model : "";
   const aspect = typeof body.aspect_ratio === "string" ? body.aspect_ratio : null;
   const runId = typeof body.run_id === "string" && UUID.test(body.run_id) ? body.run_id.toLowerCase() : null;
   const request = body.request as { contents?: unknown } | undefined;
 
-  if (!KINDS.has(kind)) return json({ error: "kind must be generate, layers or recognize" }, 400);
-  if (!ALLOWED_MODELS.has(model)) return json({ error: `Model not allowed: ${model.slice(0, 60)}` }, 400);
+  if (!KINDS.has(kind)) return json({ error: "kind must be generate, layers, recognize or rewrite" }, 400);
+  if (kind === "rewrite" && !accountId) return json({ error: "Choose a client for this brief" }, 400);
+  if (kind !== "rewrite" && !ALLOWED_MODELS.has(model)) return json({ error: `Model not allowed: ${model.slice(0, 60)}` }, 400);
   if (aspect !== null && !ASPECTS.has(aspect)) return json({ error: "aspect_ratio must be 1:1, 4:5 or 9:16" }, 400);
   if (!request || typeof request !== "object" || !Array.isArray(request.contents) || request.contents.length === 0) {
     return json({ error: "request must be a Gemini generateContent body with contents" }, 400);

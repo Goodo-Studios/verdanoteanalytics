@@ -6,19 +6,24 @@ import { useEffect, useState } from "react";
 import { getBrandKit, listBrandKitAccounts, loadKitFonts, type BrandFont, type BrandKitSummary } from "@/lib/brandKits";
 import { brandContext, type BrandContext } from "./brandBrief";
 
-export function useBrandKitAccounts() {
+export function useBrandKitAccounts(enabled = true) {
   const [accounts, setAccounts] = useState<BrandKitSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(enabled);
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     listBrandKitAccounts()
       .then((a) => !cancelled && setAccounts(a))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)))
+      .finally(() => { if (!cancelled) setLoading(false); });
     return () => {
       cancelled = true;
     };
-  }, []);
-  return { accounts, error };
+  }, [enabled]);
+  return { accounts, error, loading };
 }
 
 export interface BrandKitState {

@@ -16,6 +16,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { cn } from "@/lib/utils";
 import { EmptyState, LoadingState, PageShell } from "@/components/page-kit";
+import { AdaptVaultAdControl } from "@/features/ad-studio/AdaptVaultAdControl";
 import { Button } from "@/components/ui/button";
 import {
   PLATFORM_COLORS,
@@ -67,7 +68,7 @@ export default function ItemDetailPage() {
   const navigate = useNavigate();
   const prefix = useRolePrefix();
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const { user, isBuilder, isEmployee } = useAuth();
 
   // Local optimistic flag so the re-analyze button disables immediately even
   // before the item row's status flips on the server.
@@ -411,6 +412,7 @@ export default function ItemDetailPage() {
               {createdAt.toLocaleDateString()}
             </span>
             <div className="ml-auto flex items-center gap-1">
+              {(isBuilder || isEmployee) && <AdaptVaultAdControl itemId={data.id} prefix={prefix} />}
               {safeExternalHref(data.source_url) && (
                 <a
                   href={safeExternalHref(data.source_url)}

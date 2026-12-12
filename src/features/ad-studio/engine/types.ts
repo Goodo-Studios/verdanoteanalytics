@@ -105,11 +105,9 @@ export interface EmbeddedFont {
  * `model` must be on the function's allow-list; `request` is the generateContent body.
  */
 export type GeminiCall = (args: {
-  kind: "generate" | "layers" | "recognize";
-  model: string;
   aspect?: Aspect | null;
   request: Record<string, unknown>;
-}) => Promise<GeminiResponse>;
+} & ({ kind: "generate" | "layers" | "recognize"; model: string } | { kind: "rewrite"; model?: undefined })) => Promise<GeminiResponse>;
 
 export interface GeminiResponse {
   candidates?: Array<{ content?: { parts?: GeminiPart[] }; finishReason?: string }>;

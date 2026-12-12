@@ -67,6 +67,19 @@ async function run(
 
 const runWith = (body: unknown) => run(body);
 
+Deno.test("a staff rewrite needs a client and uses the configured text model", async () => {
+  const request = { contents: [{ role: "user", parts: [{ text: "Adapt this hook for our client" }] }] };
+  const body = { kind: "rewrite", account_id: GOOD.account_id, request };
+  const denied = await run(body, { caller: CLIENT });
+  assertEquals(denied.res.status, 403);
+  assertEquals(denied.sent.length, 0);
+  assertEquals((await run({ ...body, account_id: null })).res.status, 400);
+  const ok = await run(body);
+  assertEquals(ok.res.status, 200);
+  assert(ok.sent[0].url.endsWith("/gemini-3.5-flash-lite:generateContent"));
+  assertEquals(ok.logs[0].kind, "rewrite");
+});
+
 Deno.test("a 401 from the resolver passes through", async () => {
   const { res, sent, logs } = await run(GOOD, { caller: new Response("no", { status: 401 }) });
   assertEquals(res.status, 401);

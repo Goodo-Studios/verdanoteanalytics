@@ -3,12 +3,17 @@
  * (US-008). An export with a client picked is downloaded and also saved to the client's history.
  */
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { listExports, loadUsage, periodStarts, saveExport, type ExportWithUrl, type UsageRow } from "@/lib/adStudioHistory";
 import AdStudioPage, { type ExportedAd } from "./AdStudioPage";
 import type { BrandContext } from "./brandBrief";
 
 export default function AdStudioRoute() {
+  const [search, setSearch] = useSearchParams();
+  const vaultItemId = search.get("vault");
+  const accountId = search.get("client");
+  const adaptation = vaultItemId && accountId ? { vaultItemId, accountId } : null;
   const [client, setClient] = useState<{ accountId: string; name: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
 
@@ -26,7 +31,13 @@ export default function AdStudioRoute() {
 
   return (
     <div className="space-y-6 pb-10">
-      <AdStudioPage onExported={onExported} onClientChange={onClientChange} />
+      <AdStudioPage
+        key={adaptation ? `${vaultItemId}:${accountId}` : "editor"}
+        onExported={onExported}
+        onClientChange={onClientChange}
+        adaptation={adaptation}
+        onAdaptationClientChange={(clientId) => setSearch(clientId && vaultItemId ? { vault: vaultItemId, client: clientId } : {})}
+      />
       <div className="mx-auto grid max-w-[1400px] gap-4 px-4 md:px-6 xl:grid-cols-2">
         <ExportHistory client={client} refresh={refresh} />
         <UsageSummary refresh={refresh} />
