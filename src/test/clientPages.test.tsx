@@ -18,6 +18,7 @@ import {
 
 const h = vi.hoisted(() => ({
   cards: [] as unknown[],
+  versions: [] as unknown[],
   comments: [] as unknown[],
   rpcs: [] as Array<{ fn: string; args: unknown }>,
   decideError: null as null | { message: string; code: string },
@@ -28,6 +29,7 @@ vi.mock("@/integrations/supabase/client", () => ({
     rpc: (fn: string, args: unknown) => {
       h.rpcs.push({ fn, args });
       if (fn === "os_client_task_cards") return Promise.resolve({ data: h.cards, error: null });
+      if (fn === "os_client_task_versions") return Promise.resolve({ data: h.versions, error: null });
       if (fn === "list_task_comments") return Promise.resolve({ data: h.comments, error: null });
       if (fn === "os_client_decide") {
         return Promise.resolve(h.decideError ? { data: null, error: h.decideError } : { data: { status: "recorded" }, error: null });
@@ -66,6 +68,7 @@ function renderPage(ui: React.ReactElement) {
 
 beforeEach(() => {
   h.cards = [];
+  h.versions = [];
   h.comments = [];
   h.rpcs = [];
   h.decideError = null;
@@ -162,6 +165,22 @@ describe("Review: approve and request changes", () => {
     await acceptConfirm();
     await screen.findByTestId("client-decision-sent");
     expect(h.rpcs.find((r) => r.fn === "os_client_decide")?.args).toEqual({ p_task_id: "t1", p_decision: "approved", p_note: null });
+  });
+
+  it("approves the selected cut even when it is not the newest", async () => {
+    h.versions = [1, 2].map((n) => ({
+      id: `v${n}`, version_no: n, video_url: `https://air.inc/a/${n}`, created_at: "2026-12-10",
+    }));
+    renderPage(<ClientReviewPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Version 1/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await confirmDialogText()).toContain("Approve version 1?");
+    await acceptConfirm();
+    await screen.findByTestId("client-decision-sent");
+    expect(h.rpcs.find((r) => r.fn === "os_client_decide_version")?.args).toEqual({
+      p_task_id: "t1", p_version_id: "v1", p_decision: "approved", p_note: null,
+    });
+    expect(h.rpcs.some((r) => r.fn === "os_version_ad_review")).toBe(false);
   });
 
   it("does not approve when the client cancels the confirmation", async () => {

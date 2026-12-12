@@ -3,6 +3,7 @@
 // is not builder or employee; signed-in staff hold only a read grant on the tables. Photos live in
 // the private inventory-photos bucket (staff read and write) and are shown through signed links.
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllPages } from "@/lib/pagedSelect";
 import { DashboardError, db, unwrap, unwrapOne } from "./api";
 import { loadProps } from "./propsApi";
 import type { Prop } from "./propsModel";
@@ -31,7 +32,10 @@ const PRODUCT_COLUMNS = "id, client_slug, name, active";
 const ITEM_COLUMNS = "id, client_product_id, bin_id, quantity, condition, received_on, notes, photo_path, outcome, checked_at, updated_at";
 
 export const loadBins = () => unwrap(db.from("storage_bins").select<StorageBin[]>(BIN_COLUMNS).order("code"));
-export const loadClientProducts = () => unwrap(db.from("client_products").select<ClientProduct[]>(PRODUCT_COLUMNS).order("name"));
+export const loadClientProducts = (clientSlug = "") => fetchAllPages<ClientProduct>((from, to) => {
+  const query = db.from("client_products").select<ClientProduct[]>(PRODUCT_COLUMNS);
+  return unwrap((clientSlug ? query.eq("client_slug", clientSlug) : query).order("name").order("id").range(from, to));
+});
 export const loadProductItems = () => unwrap(db.from("product_inventory").select<ProductItem[]>(ITEM_COLUMNS).order("updated_at", { ascending: false }));
 export const loadClientOptions = () => unwrap(db.from("clients").select<ClientOption[]>("slug, name, active").order("name"));
 

@@ -4,6 +4,7 @@
 // whitelist ends within 14 days are amber and ended ones red. Payment terms show as typed.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useTrackingError } from "./useTrackingError";
 import { EmptyState, ErrorState, LoadingState, useConfirm } from "@/components/page-kit";
 import { addWhitelistRow, deleteWhitelistRow, loadWhitelisting, saveWhitelistCell } from "./creatorWhitelistingApi";
 import { ENDING_CLASS, WHITELIST_TABLE, endingState, followUpDue, sortWhitelist, type WhitelistColumn, type WhitelistRow } from "./creatorWhitelistingModel";
@@ -42,7 +43,7 @@ export function CreatorWhitelistingView({ clientSlug, clientName }: { clientSlug
   const today = isoDay(new Date());
   const [rows, setRows] = useState<WhitelistRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useTrackingError(`${clientSlug ? clientName(clientSlug) : "all clients"}, Whitelisting`);
   const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async () => {

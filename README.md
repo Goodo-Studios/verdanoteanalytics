@@ -2,6 +2,10 @@
 
 Meta ad creative analytics platform for DTC brands. Analyze, tag, grade, and optimize creatives with win-rate analysis, kill/scale recommendations, and AI-powered insights.
 
+## Creator tracking
+
+The [history rehearsal](docs/creator-tracking-import.md) checks all ten tabs before importing. The planned Zapier workflow **Verdanote Friday Gusto draft** belongs to the production lead. Each Friday morning Pacific it reads the pending list and prepares a Gmail draft for manual review. [Setup and acceptance checks](docs/gusto-friday-draft.md)
+
 ## Stack
 
 - **Frontend**: React 18 + TypeScript + Vite + shadcn/ui + Tailwind CSS

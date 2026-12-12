@@ -6,7 +6,7 @@
 // link (Air, Drive, Frame, Vimeo) gets an "Open the cut" button and an optional m:ss field.
 // Clicking a timecode seeks the player. A client only ever sees client-thread comments: the
 // server returns no others and toCutComments drops any that arrive anyway.
-import { memo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +15,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useAddVersion, useCutComments, usePostCutComment, useTaskVersions, type Viewer } from "@/hooks/useCutReview";
 import { formatTimecode, isDirectVideo, parseTimecode, seekTo, versionName, type CommentThread, type CutComment, type TaskVersion } from "@/lib/cutReview";
 import { shortDate } from "@/lib/homeData";
+import { VersionAds } from "./VersionAds";
 
 function CommentRow({ c, viewer, mine, onSeek }: { c: CutComment; viewer: Viewer; mine: boolean; onSeek: ((ms: number) => void) | null }) {
   const who = viewer === "client" ? (mine ? "You" : "Goodo") : (c.author_name ?? (mine ? "You" : "Someone"));
@@ -104,6 +105,8 @@ function VersionBody({ version, viewer }: { version: TaskVersion; viewer: Viewer
           <ExternalLink className="h-3 w-3" aria-hidden />
         </a>
       )}
+
+      {viewer === "staff" && <VersionAds version={version} />}
 
       {comments.isLoading ? null : comments.isError ? (
         <p className="text-sm text-muted-foreground">Comments could not load.</p>
@@ -199,16 +202,27 @@ function AddVersion({ taskId }: { taskId: string }) {
   );
 }
 
-export const CutReview = memo(function CutReview({ taskId, viewer, canAdd = false }: { taskId: string; viewer: Viewer; canAdd?: boolean }) {
+interface CutReviewProps {
+  taskId: string;
+  viewer: Viewer;
+  canAdd?: boolean;
+  onSelection?: (cut: TaskVersion | null | undefined) => void;
+}
+
+export const CutReview = memo(function CutReview({ taskId, viewer, canAdd = false, onSelection }: CutReviewProps) {
   const versions = useTaskVersions(viewer, taskId);
   const [picked, setPicked] = useState<string | null>(null);
   const list = versions.data ?? [];
   const current = list.find((v) => v.id === picked) ?? list[0] ?? null;
+  // An unavailable list must never silently become an unversioned approval.
+  useLayoutEffect(() => {
+    onSelection?.(versions.isSuccess ? current : undefined);
+  }, [current, onSelection, versions.isSuccess]);
 
   return (
     <div className="space-y-3" data-testid="cut-review">
       {versions.isLoading ? null : versions.isError ? (
-        <p className="text-sm text-muted-foreground">Versions could not load.</p>
+        <button type="button" className="text-sm underline" onClick={() => void versions.refetch()}>Versions could not load. Retry</button>
       ) : list.length === 0 ? (
         <p className="text-sm text-muted-foreground" data-testid="cut-no-versions">
           {viewer === "client" ? "No cut to watch yet." : "No versions yet."}

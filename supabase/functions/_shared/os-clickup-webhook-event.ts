@@ -91,6 +91,13 @@ export async function processEvent(
     return result;
   };
 
+  const syncComments = async (appId: string) => {
+    const rows = await fetchComments(reader, taskId, appId, nowIso);
+    const res = await upsertComments(db, rows);
+    if (res.failed) throw new Error("os_task_comments upsert failed");
+    return res.written;
+  };
+
   try {
     if (event === DELETE_EVENT) {
       const { data, error } = await db.from("os_tasks").delete({ count: "exact" }).eq("clickup_task_id", taskId)
@@ -113,7 +120,13 @@ export async function processEvent(
     const listId = String(task.list?.id ?? "");
     if (!listId) throw new Error("task has no list");
     if (await isEchoOfOwnWrite(db, taskId, task.date_updated, Date.parse(nowIso))) {
-      return await done({ outcome: "echo_ignored" });
+      // A task echo may still have new comments. Deduplicate those by ID.
+      if (!COMMENT_EVENTS.has(event)) return await done({ outcome: "echo_ignored" });
+      const existing = await loadExistingTask(db, taskId);
+      if (existing?.id) {
+        const comments = await syncComments(String(existing.id));
+        return await done({ outcome: "echo_ignored", detail: { comments } });
+      }
     }
 
     const folder = task.folder && task.folder.id && !task.folder.hidden
@@ -147,16 +160,8 @@ export async function processEvent(
     const written = await upsertTasks(db, [row]);
     if (written.failed) throw new Error("os_tasks upsert failed");
 
-    let comments = 0;
-    if (COMMENT_EVENTS.has(event)) {
-      const appId = written.ids.get(taskId);
-      if (appId) {
-        const rows = await fetchComments(reader, taskId, appId, nowIso);
-        const res = await upsertComments(db, rows);
-        if (res.failed) throw new Error("os_task_comments upsert failed");
-        comments = res.written;
-      }
-    }
+    const appId = written.ids.get(taskId);
+    const comments = COMMENT_EVENTS.has(event) && appId ? await syncComments(appId) : 0;
     return await done({ outcome: "upserted", detail: { comments, stuck: mapped.row.is_stuck, read_only: mapped.row.read_only } });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Unknown error";
@@ -211,12 +216,18 @@ export function retryCandidates(
   const out: RetryCandidate[] = [];
   for (const [task, list] of byTask) {
     const done = list.filter((x) => x.ok !== null).sort((a, b) => b.at - a.at);
-    const latest = done[0];
+    // Task-only successes never read comments. A later comment read or a
+    // successful deletion is required to clear a missed comment.
+    const comments = done.filter((x) => COMMENT_EVENTS.has(x.event) || x.event === DELETE_EVENT);
+    const needsComments = comments[0]?.ok === false && COMMENT_EVENTS.has(comments[0].event)
+      && nowMs - comments[0].at <= windowMs;
+    const attempts = needsComments ? comments : done;
+    const latest = attempts[0];
     if (!latest || latest.ok !== false) continue;
     if (nowMs - latest.at > windowMs) continue;
     if (list.some((x) => x.ok === null && x.at >= latest.at)) continue;
     let failures = 0;
-    for (const x of done) {
+    for (const x of attempts) {
       if (x.ok) break;
       failures++;
     }

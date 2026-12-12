@@ -23,6 +23,11 @@ import type { RowBriefLink } from "@/features/public-links/briefLinkApi";
 import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
 import { CreatorWhitelistingView } from "./CreatorWhitelistingView";
+import { useTrackingError } from "./useTrackingError";
+import { ProductManager, ProductCell } from "./TrackingProducts";
+import { useTrackingProducts } from "./useTrackingProducts";
+import { productsForClient, type ClientProduct } from "./inventoryModel";
+import { loadProductHistory, type ProductHistoryRow } from "./creatorTrackingApi";
 import { extractTracking } from "@/lib/carrierTracking";
 import {
   COLUMNS,
@@ -139,6 +144,9 @@ function useClientNames() {
 
 export default function CreatorTrackingPage() {
   const [params, setParams] = useSearchParams();
+  const clientSlug = useSelectedClientSlug();
+  const month = parseMonth(params.get("month"), new Date());
+  const clientName = useClientNames();
   const view: TrackingView = params.get("view") === "whitelisting" ? "whitelisting" : "production";
   const setView = (v: TrackingView) => {
     const next = new URLSearchParams(params);
@@ -146,25 +154,73 @@ export default function CreatorTrackingPage() {
     setParams(next, { replace: true });
   };
   const tabs = <ViewTabs view={view} onChange={setView} />;
-  return view === "whitelisting" ? <WhitelistingPage tabs={tabs} /> : <ProductionView tabs={tabs} />;
-}
-
-function WhitelistingPage({ tabs }: { tabs: ReactNode }) {
-  const clientSlug = useSelectedClientSlug();
-  const clientName = useClientNames();
+  // A late load or save from the previous selection must never replace the current table.
+  if (view === "production") {
+    return <ProductionView key={`${clientSlug}:${month}`} tabs={tabs} clientSlug={clientSlug} month={month} clientName={clientName} />;
+  }
   return (
     <PageShell wide data-testid="creator-whitelisting-page">
       <PageHeader title="Creator tracking" description="Whitelisted creators, like Ellie's Whitelisted Creators tab: contract, content, ad code, dates and payment terms. Edit any cell in place." />
       {tabs}
-      <CreatorWhitelistingView clientSlug={clientSlug} clientName={clientName} />
+      <CreatorWhitelistingView key={clientSlug} clientSlug={clientSlug} clientName={clientName} />
     </PageShell>
   );
 }
 
-function ProductionView({ tabs }: { tabs: ReactNode }) {
-  const clientSlug = useSelectedClientSlug();
+function ProductLookup({ clientSlug, products, onOpen }: { clientSlug: string; products: ClientProduct[] | null; onOpen: (row: ProductHistoryRow) => void }) {
+  const [term, setTerm] = useState("");
+  const [rows, setRows] = useState<ProductHistoryRow[] | null>(null);
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const query = term.trim().toLowerCase();
+  const names = new Set(productsForClient(products ?? [], clientSlug, true).map((item) => item.name.toLowerCase()));
+  const matches = (rows ?? []).filter((row) => query ? row.product?.toLowerCase().includes(query)
+    : row.product?.trim() && !names.has(row.product.trim().toLowerCase()));
+  return (
+    <div className="space-y-2">
+      <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
+        event.preventDefault();
+        if (loading || (!query && !products)) return;
+        setLoading(true);
+        setError(false);
+        try {
+          setRows(await loadProductHistory(clientSlug));
+        } catch {
+          setError(true);
+        } finally {
+          setLoading(false);
+        }
+      }}>
+        <input type="search" aria-label="Product across all months" placeholder="Product across all months"
+          className="h-8 rounded border px-2 text-sm" value={term} onChange={(event) => setTerm(event.target.value)} />
+        <Button type="submit" size="sm" variant="outline" disabled={loading || (!query && !products)}>
+          {loading ? "Searching…" : query ? "Search products" : "Review unmatched products"}
+        </Button>
+      </form>
+      {error && <p role="alert">Could not load product history. Try again.</p>}
+      {!loading && !error && rows && (
+        <div className="max-h-52 overflow-auto text-sm">
+          <p>{matches.length} {query ? "matching" : "unmatched"} {matches.length === 1 ? "row" : "rows"} across all months <button type="button" className="underline" onClick={() => setRows(null)}>Close</button></p>
+          {matches.map((row) => (
+            <button key={row.id} type="button" className="block w-full border-b py-2 text-left underline"
+              onClick={() => { setTerm(""); setRows(null); onOpen(row); }}>
+              {[monthLabel(row.month), row.creator_name, row.asset_name, row.product, row.product_stage || "Shipping status unknown"].filter(Boolean).join(" · ")}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProductionView({ tabs, clientSlug, month, clientName }: {
+  tabs: ReactNode;
+  clientSlug: string;
+  month: string;
+  clientName: (slug: string) => string;
+}) {
   const [params, setParams] = useSearchParams();
-  const month = parseMonth(params.get("month"), new Date());
+  const catalog = useTrackingProducts(clientSlug);
   const statusFilter = params.get("status") ?? "";
   const notGreen = params.get("notgreen") === "1";
   const focusRow = params.get("row");
@@ -173,7 +229,7 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   const today = isoDay(new Date());
   const [rows, setRows] = useState<TrackingRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useTrackingError(`${clientSlug ? clientName(clientSlug) : "all clients"}, ${monthLabel(month)}`);
   const [openAsset, setOpenAsset] = useState<string | null>(null);
   const closeAsset = useCallback(() => setOpenAsset(null), []);
   const { confirm, dialog } = useConfirm();
@@ -192,8 +248,7 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
       setLoadError(e instanceof Error ? e.message : "Could not load the tracking table.");
     }
   }, [month, clientSlug]);
-  useEffect(() => { setRows(null); void load(); }, [load]);
-  const clientName = useClientNames();
+  useEffect(() => { void load(); }, [load]);
   const shown = useMemo(() => sortRows(filterRows(rows ?? [], { status: statusFilter, notGreen, creator: creatorFilter }, today), clientName), [rows, statusFilter, notGreen, creatorFilter, today, clientName]);
   const creatorFilterName = creatorFilter ? rows?.find((r) => r.creator_id === creatorFilter)?.creator_name?.trim() || "one creator" : "";
   // US-023: a linked asset shows its current ClickUp status, re-read every minute.
@@ -243,6 +298,10 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   };
 
   const renderCell = (row: TrackingRow, col: ColumnDef) => {
+    if (col.field === "product") {
+      return <ProductCell label={`Product for ${rowLabel(row)}`} value={row.product} clientSlug={row.client_slug}
+        products={catalog.products} onSave={(name) => void save(row, "product", name)} />;
+    }
     if (shipmentField(row, col.field)) {
       const v = (row[col.field] as string | null) ?? "";
       return <span className="block truncate px-1 text-xs" data-testid={`from-shipment-${row.id}-${col.field}`} title="From the linked shipment; change it on Shipments">{v || "-"} <span className="text-muted-foreground">(shipment)</span>{TRACKING_FIELDS.has(col.field) ? <> <TrackingLinks text={v} rowId={row.id} field={col.field} /></> : null}</span>;
@@ -290,6 +349,9 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
     <PageShell wide data-testid="creator-tracking-page">
       <PageHeader title="Creator tracking" description="Every creator's progress after client approval, one row per creator per asset, like Ellie's sheet. Edit any cell in place." />
       {tabs}
+      <ProductManager clientSlug={clientSlug} catalog={catalog} />
+      {clientSlug && <ProductLookup clientSlug={clientSlug} products={catalog.products} onOpen={(row) =>
+        setParam({ month: row.month, row: row.id, status: null, notgreen: null, creator: null })} />}
       <div className="flex flex-wrap items-end gap-3 text-sm">
         <label className="flex flex-col text-xs">Month
           <input type="month" aria-label="Month" className="h-8 rounded border px-2 text-sm" value={month} onChange={(e) => e.target.value && setParam({ month: e.target.value })} />

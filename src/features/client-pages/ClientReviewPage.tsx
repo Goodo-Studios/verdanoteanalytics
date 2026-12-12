@@ -13,6 +13,7 @@ import { MAX_NOTE, noteProblem, reviewCards, type ClientCard } from "@/lib/clien
 import { shortDate, todayIso } from "@/lib/homeData";
 import { MOTION } from "@/lib/motion";
 import { CutReview } from "@/features/cut-review/CutReview";
+import type { TaskVersion } from "@/lib/cutReview";
 import { AssetLink, ClientCardShell, DueLabel, PageIntro } from "./ClientCardBits";
 
 function Comments({ taskId }: { taskId: string }) {
@@ -65,6 +66,7 @@ function Comments({ taskId }: { taskId: string }) {
 
 export const ReviewCard = memo(function ReviewCard({ card, today }: { card: ClientCard; today: string }) {
   const decide = useClientDecide();
+  const [cut, setCut] = useState<TaskVersion | null | undefined>(null);
   const [asking, setAsking] = useState(false);
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -79,14 +81,17 @@ export const ReviewCard = memo(function ReviewCard({ card, today }: { card: Clie
     // An approval is final for the client, so it asks first (a request for changes already has a note step).
     if (decision === "approved") {
       const ok = await confirm({
-        title: "Approve this work?",
+        title: cut ? `Approve version ${cut.version_no}?` : "Approve this work?",
         description: `"${card.title}" is marked approved. If you want something changed instead, go back and choose Request changes.`,
         actionLabel: "Approve",
         tone: "default",
       });
       if (!ok) return;
     }
-    decide.mutate({ taskId: card.id, decision, note: decision === "approved" ? undefined : note.trim() });
+    decide.mutate({
+      taskId: card.id, decision, note: decision === "approved" ? undefined : note.trim(),
+      ...(decision === "approved" && cut ? { versionId: cut.id } : {}),
+    });
   };
 
   return (
@@ -96,7 +101,7 @@ export const ReviewCard = memo(function ReviewCard({ card, today }: { card: Clie
         <DueLabel due={card.due_date} today={today} />
       </div>
       <div className="mt-3" data-testid="client-cut-review">
-        <CutReview taskId={card.id} viewer="client" />
+        <CutReview taskId={card.id} viewer="client" onSelection={setCut} />
       </div>
       <div className="mt-2">
         {card.asset_url ? <AssetLink href={card.asset_url}>Open the asset</AssetLink> : <span className="text-sm text-muted-foreground">The asset link is on its way.</span>}
@@ -134,8 +139,8 @@ export const ReviewCard = memo(function ReviewCard({ card, today }: { card: Clie
             </>
           ) : (
             <div className="flex gap-2">
-              <Button size="sm" className="min-h-[44px] min-w-[44px] bg-verdant text-white hover:bg-verdant/90" onClick={() => void send("approved")} disabled={decide.isPending}>
-                Approve
+              <Button size="sm" className="min-h-[44px] min-w-[44px] bg-verdant text-white hover:bg-verdant/90" onClick={() => void send("approved")} disabled={decide.isPending || cut === undefined}>
+                {cut === undefined ? "Awaiting version" : "Approve"}
               </Button>
               <Button size="sm" variant="outline" className="min-h-[44px] min-w-[44px]" onClick={() => setAsking(true)} disabled={decide.isPending}>
                 Request changes

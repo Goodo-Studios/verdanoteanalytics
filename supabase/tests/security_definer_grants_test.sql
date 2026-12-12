@@ -47,9 +47,9 @@ INSERT INTO allow VALUES
   -- own clients; no role or no sign-in gets nothing.
   ('browser','os_search'),
   -- OS-019: client pages. os_client_task_cards returns only allow-listed fields of the caller's own
-  -- clients' tasks (has_role client, get_user_client_slugs). os_client_decide refuses anyone who is
-  -- not a client, and any task that is not their own client's and in Client Review.
-  ('browser','os_client_task_cards'), ('browser','os_client_decide'),
+  -- clients' tasks (has_role client, get_user_client_slugs). os_client_decide is now an invoker
+  -- wrapper. The versioned function checks client membership, review stage and cut ownership.
+  ('browser','os_client_task_cards'), ('browser','os_client_decide_version'),
   -- OS-020: cut review. os_client_task_versions returns versions only for the caller's own
   -- client's visible task in Client Review or Ready to Launch (os_client_can_see_cuts, which checks
   -- has_role client and get_user_client_slugs). post_task_version_comment and
@@ -132,6 +132,9 @@ INSERT INTO allow
     'time_client_month_seconds', 'time_server_now',
     -- OS-013: a client's monthly scope hours. Refuses anyone who is not a builder.
     'set_client_scope_hours',
+    -- Delivery feedback is limited to the staff caller's own changes. Ad review, confirmation
+    -- and reverse lookup also require the builder or employee role and scope by client account.
+    'os_my_clickup_delivery', 'os_version_ad_review', 'os_confirm_version_ad', 'os_ad_version',
     -- OS-016: suggested fixes to Brain pages. Both refuse anyone who is not builder or employee;
     -- reviewing also needs the page owner or a builder.
     'submit_brain_page_correction', 'review_brain_page_correction',
