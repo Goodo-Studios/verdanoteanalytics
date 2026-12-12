@@ -229,6 +229,15 @@
         }
       }
     },
+    "generate-prop-list": {
+      "class": "staff",
+      "note": "US-015 prop checklist. Builder or employee login only. Reads one call sheet's linked assets (ClickUp briefs, typed scripts), sends them to the model and replaces that sheet's call_sheet_props with the checked draft (item, quantity, asset; never sourcing or have-it). Asks (409) before replacing props a person changed. Answers 503 with no request when ANTHROPIC_API_KEY is not set (staging has none).",
+      "probe": {
+        "body": {
+          "call_sheet_id": "00000000-0000-4000-8000-000000000000"
+        }
+      }
+    },
     "agent-evaluations": {
       "class": "staff",
       "note": "Goodo OS agent evaluations. Builder or employee login only. Runs an agent's staff-written samples against the model with the agent's own instructions and records the run through record_agent_evaluation_run, which keeps a decision only when its quote is an exact part of the sample. Answers 503 with no request when ANTHROPIC_API_KEY is not set (staging has none).",

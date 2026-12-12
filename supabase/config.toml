@@ -434,6 +434,10 @@ verify_jwt = true
 [functions.meeting-recaps]
 verify_jwt = true
 
+# US-015 prop checklist drafted from a call sheet's briefs. Builder or employee login; gated inside.
+[functions.generate-prop-list]
+verify_jwt = true
+
 # Push to ClickUp. Builder or employee login; gated inside the function.
 [functions.push-brief-to-clickup]
 verify_jwt = true

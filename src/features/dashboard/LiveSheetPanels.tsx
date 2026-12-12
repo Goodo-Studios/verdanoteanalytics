@@ -9,30 +9,40 @@ import {
   EMPTY_SHOT_FORM,
   LOCATION_FIELDS,
   ROLE_SECTIONS,
+  SOURCING_OPTIONS,
   assetLabel,
   dropShot,
   formToShot,
   gotItBy,
+  formToProp,
   moveShot,
+  propsStatus,
   shotStarts,
+  sortProps,
   sortShots,
   type CallSheet,
   type NoteKind,
   type RoleKey,
+  type SheetProp,
   type SheetShot,
   type ShootAsset,
   type ShotForm,
 } from "./callSheetsModel";
 import {
   addNote,
+  addProp,
   addShot,
+  generateProps,
   loadAssetBrief,
+  loadPropOptions,
   removeNote,
+  removeProp,
   removeShot,
   reorderShots,
   saveRoleNotes,
   saveScript,
   setLocationField,
+  updateProp,
   updateShot,
 } from "./callSheetsApi";
 import { formatTime } from "./productionModel";
@@ -276,6 +286,86 @@ function RoleNotes({ sheet, busy, run }: Pick<Props, "sheet" | "busy" | "run">) 
   );
 }
 
+/**
+ * The prop checklist (US-015). "Generate props" drafts it from the briefs and scripts; regenerating
+ * asks before replacing props a person changed. Sourcing, "have it" and the Props link are set
+ * here by people only. "Do we have everything?" is green only when every prop is checked.
+ */
+function PropsPanel({ sheet, assets, busy, run, confirm }: Pick<Props, "sheet" | "assets" | "busy" | "run" | "confirm">) {
+  const props = sortProps(sheet.call_sheet_props ?? []);
+  const [item, setItem] = useState("");
+  const [qty, setQty] = useState("");
+  const [asset, setAsset] = useState("");
+  const [options, setOptions] = useState<{ id: string; name: string }[] | null>(null);
+  const status = propsStatus(props);
+  const assetOptions = assets.map((a) => ({ value: a.id, label: assetLabel(a) }));
+  const loadOptions = () => { if (!options) loadPropOptions().then(setOptions, () => setOptions([])); };
+
+  const generate = () => void run(async () => {
+    const first = await generateProps(sheet.id, false);
+    if ("hasEdits" in first) {
+      const ok = await confirm({
+        title: "Replace the prop list?",
+        description: `${first.hasEdits} prop${first.hasEdits === 1 ? " was" : "s were"} added, changed, sourced or checked by hand. A new draft replaces the whole list.`,
+        actionLabel: "Replace",
+      });
+      if (!ok) return "Kept the current prop list.";
+      const again = await generateProps(sheet.id, true);
+      return "items" in again ? `Drafted ${again.items} props.` : "Kept the current prop list.";
+    }
+    return `Drafted ${first.items} props from the briefs. Set how each one gets to the studio.`;
+  });
+  const add = () => {
+    let p;
+    try { p = formToProp(item, qty); } catch (e) { void run(async () => { throw e; }); return; }
+    const position = props.length ? Math.max(...props.map((x) => x.position)) + 1 : 0;
+    void run(async () => { await addProp(sheet.id, position, { ...p, shoot_asset_id: asset || null }); return "Prop added."; })
+      .then((ok) => { if (ok) { setItem(""); setQty(""); } });
+  };
+
+  return (
+    <section aria-label="Prop checklist" className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h4 className="text-xs font-semibold">Prop checklist (Production/props)</h4>
+        <Button type="button" size="sm" variant="outline" disabled={busy || assets.length === 0} onClick={generate}>{props.length ? "Regenerate props" : "Generate props"}</Button>
+        {assets.length === 0 && <span className="text-xs text-muted-foreground">Link assets to this shoot first.</span>}
+      </div>
+      {props.length > 0 && (
+        <p data-testid="props-ready" className={`rounded px-2 py-1 text-xs ${status.ready ? "bg-green-100 text-green-900" : "bg-amber-100 text-amber-900"}`}>
+          {status.ready ? "Do we have everything? Yes, every prop is checked." : `Do we have everything? Not yet. Missing: ${status.missing.join(", ")}`}
+        </p>
+      )}
+      {props.length === 0 ? <p className="text-xs text-muted-foreground">No props yet. The shared sheet says "Not generated yet".</p> : (
+        <ul className="space-y-1">
+          {props.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center gap-2 rounded border p-1 text-xs" data-testid={`prop-row-${p.id}`}>
+              <label className="flex items-center gap-1">
+                <input type="checkbox" checked={p.have_it} disabled={busy} aria-label={`Have it: ${p.item}`} onChange={(e) => void run(async () => { await updateProp(p.id, { have_it: e.target.checked }); return e.target.checked ? `Checked ${p.item}.` : `Unchecked ${p.item}.`; })} />
+                <span className="font-medium">{p.quantity > 1 ? `${p.quantity} x ` : ""}{p.item}</span>
+              </label>
+              <span className="text-muted-foreground">{p.shoot_asset_id ? assetLabel(assets.find((a) => a.id === p.shoot_asset_id)) : "General"}{p.origin === "ai" && !p.edited ? " · drafted" : ""}</span>
+              <SelectField label={`Sourcing for ${p.item}`} hideLabel value={p.sourcing ?? ""} disabled={busy} placeholder="How it gets here" options={SOURCING_OPTIONS} onChange={(e) => void run(async () => { await updateProp(p.id, { sourcing: (e.target.value || null) as SheetProp["sourcing"] }); return `Sourcing saved for ${p.item}.`; })} />
+              <span onFocus={loadOptions} onMouseEnter={loadOptions}>
+                <SelectField label={`Props row for ${p.item}`} hideLabel value={p.prop_id ?? ""} disabled={busy} placeholder="Not linked to Props" options={(options ?? []).map((o) => ({ value: o.id, label: o.name })).concat(p.prop_id && !(options ?? []).some((o) => o.id === p.prop_id) ? [{ value: p.prop_id, label: "Linked prop" }] : [])} onChange={(e) => void run(async () => { await updateProp(p.id, { prop_id: e.target.value || null }); return `Props link saved for ${p.item}.`; })} />
+              </span>
+              <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void (async () => {
+                if (!(await confirm({ title: `Delete ${p.item}?`, description: "It comes off this call sheet's prop list.", actionLabel: "Delete" }))) return;
+                void run(async () => { await removeProp(p.id); return `Deleted ${p.item}.`; });
+              })()}>Delete</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form aria-label="Add a prop" className="grid gap-2 sm:grid-cols-[2fr_6rem_1fr_auto]" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <TextField label="New prop" placeholder="Notepad" value={item} onChange={(e) => setItem(e.target.value)} />
+        <TextField label="Qty" inputMode="numeric" placeholder="1" value={qty} onChange={(e) => setQty(e.target.value)} />
+        <SelectField label="For" value={asset} onChange={(e) => setAsset(e.target.value)} placeholder="General" options={assetOptions} />
+        <div className="flex items-end"><Button type="submit" size="sm" disabled={busy}>Add prop</Button></div>
+      </form>
+    </section>
+  );
+}
+
 export function LiveSheetPanels(props: Props) {
   return (
     <div className="space-y-3 border-t pt-2">
@@ -283,6 +373,7 @@ export function LiveSheetPanels(props: Props) {
       <ShotList {...props} />
       <Scripts sheet={props.sheet} assets={props.assets} busy={props.busy} run={props.run} />
       <RoleNotes sheet={props.sheet} busy={props.busy} run={props.run} />
+      <PropsPanel sheet={props.sheet} assets={props.assets} busy={props.busy} run={props.run} confirm={props.confirm} />
       <NotesLog sheet={props.sheet} staffNames={props.staffNames} busy={props.busy} run={props.run} confirm={props.confirm} />
     </div>
   );
