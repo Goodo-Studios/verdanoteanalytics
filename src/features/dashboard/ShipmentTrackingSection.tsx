@@ -81,7 +81,7 @@ function AddShipment({ lane, brands, studio, onAdded, onError }: {
 
   return (
     <div className="flex flex-wrap items-end gap-2 text-xs" data-testid="add-tracked-shipment">
-      <label className="flex flex-col">Client
+      <label className="flex flex-col">Shipment for
         <select aria-label="Client for the new shipment" className={INPUT} value={client} onChange={(e) => setClient(e.target.value)}>
           <option value="">Pick a client</option>
           {brands.map((b) => <option key={b.slug} value={b.slug}>{b.name}</option>)}

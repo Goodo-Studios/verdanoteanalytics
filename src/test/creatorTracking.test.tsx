@@ -228,6 +228,16 @@ describe("Creator tracking page", () => {
     expect((screen.getByLabelText("Prop Tracking for Shipped Creator") as HTMLInputElement).value).toBe("typed prop");
   });
 
+  it("links product and prop tracking to the detected carrier (US-021)", async () => {
+    api.loadTracking.mockResolvedValue([row("trk", { creator_name: "Tracked Creator", product_tracking: "USPS 9400 1118 9922 3344 5566 77", prop_tracking: "N/A" })]);
+    renderAt();
+    await screen.findByTestId("tracking-row-trk");
+    const link = within(screen.getByTestId("track-trk-product_tracking")).getByRole("link");
+    expect(link.textContent).toBe("USPS");
+    expect(link.getAttribute("href")).toBe("https://tools.usps.com/go/TrackConfirmAction?tLabels=9400111899223344556677");
+    expect(screen.queryByTestId("track-trk-prop_tracking")).toBeNull();
+  });
+
   it("shows an empty month plainly", async () => {
     api.loadTracking.mockResolvedValue([]);
     renderAt("?month=2026-04");

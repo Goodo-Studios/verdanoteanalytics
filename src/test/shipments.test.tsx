@@ -56,7 +56,7 @@ vi.mock("@/features/dashboard/shipmentTrackingApi", () => ({
 
 import { answerConfirm } from "@/test/productionConfirm";
 import ShipmentsPage from "@/features/dashboard/ShipmentsPage";
-import { EMPTY_STUDIO_FORM, filterShipments, formToStudioArgs, fromCreator, fromStudio, isCreatorShipment, shipmentEventsByDay, shipmentStatus, trackingUrl, DEFAULT_SHIPMENT_FILTERS } from "@/features/dashboard/shipmentsModel";
+import { carrierName, EMPTY_STUDIO_FORM, filterShipments, formToStudioArgs, fromCreator, fromStudio, isCreatorShipment, shipmentEventsByDay, shipmentStatus, trackingUrl, DEFAULT_SHIPMENT_FILTERS } from "@/features/dashboard/shipmentsModel";
 import { todayValue } from "@/features/dashboard/model";
 
 const TODAY = todayValue(new Date());
@@ -94,6 +94,16 @@ describe("shipments model", () => {
     expect(trackingUrl("Fed-Ex", "77")).toBe("https://www.fedex.com/fedextrack/?trknbr=77");
     expect(trackingUrl("Pigeon", "1")).toBeNull();
     expect(trackingUrl(null, "1")).toBeNull();
+  });
+
+  it("works out the carrier from the number when none was typed (US-021)", () => {
+    expect(trackingUrl(null, "1Z999AA10123456784")).toBe("https://www.ups.com/track?loc=en_US&requester=ST&tracknum=1Z999AA10123456784");
+    expect(trackingUrl(null, "USPS 9400111899223344556677")).toBe("https://tools.usps.com/go/TrackConfirmAction?tLabels=9400111899223344556677");
+    expect(trackingUrl("OnTrac", "1LSCXYZ0012345678")).toBe("https://www.ontrac.com/tracking/?number=1LSCXYZ0012345678");
+    expect(trackingUrl(null, "XY99887766554433")).toBe("https://t.17track.net/en#nums=XY99887766554433");
+    expect(carrierName(null, "TBA312345678901")).toBe("Amazon");
+    expect(carrierName("Regional Co", "TBA312345678901")).toBe("Regional Co");
+    expect(carrierName(null, "N/A")).toBeNull();
   });
 
   it("keeps lanes apart and sorts the urgent ones first", () => {

@@ -19,7 +19,7 @@ vi.mock("@/features/dashboard/api", () => ({}));
 import { answerConfirm } from "@/test/productionConfirm";
 import { ShipmentTrackingSection } from "@/features/dashboard/ShipmentTrackingSection";
 import {
-  carrierTrackingUrl, isStaleNoTracking, productStageFor, sortTracked, trackedValue, TRACKING_STATUSES, CARRIERS, type TrackedShipment,
+  shipmentLink, isStaleNoTracking, productStageFor, sortTracked, trackedValue, TRACKING_STATUSES, CARRIERS, type TrackedShipment,
 } from "@/features/dashboard/shipmentTrackingModel";
 import type { StudioShipment } from "@/features/dashboard/shipmentsModel";
 
@@ -39,7 +39,7 @@ const BOX: StudioShipment = {
 describe("shipment tracking model", () => {
   it("has the statuses and carriers from the story", () => {
     expect(TRACKING_STATUSES).toEqual(["No tracking yet", "In transit", "Out for delivery", "Delivered", "Exception", "Creator confirmed received"]);
-    expect(CARRIERS).toEqual(["USPS", "FedEx", "UPS", "Other"]);
+    expect(CARRIERS).toEqual(expect.arrayContaining(["USPS", "FedEx", "UPS", "DHL", "OnTrac", "Amazon", "Other"]));
   });
 
   it("maps a status to the tracking row's product stage", () => {
@@ -67,8 +67,9 @@ describe("shipment tracking model", () => {
     expect(trackedValue("tracking_number", "  ")).toBeNull();
     expect(() => trackedValue("eta", "12/20")).toThrow(/date/);
     expect(() => trackedValue("status", "")).toThrow(/status/);
-    expect(carrierTrackingUrl("USPS", " 94 ")).toBe("https://tools.usps.com/tracking/94");
-    expect(carrierTrackingUrl("Other", "94")).toBeNull();
+    expect(shipmentLink({ carrier: null, tracking_number: "TBA312345678901" })).toEqual({ number: "TBA312345678901", carrier: "Amazon", url: "https://track.amazon.com/tracking/TBA312345678901" });
+    expect(shipmentLink({ carrier: "Other", tracking_number: "1Z999AA10123456784" })?.carrier).toBe("UPS");
+    expect(shipmentLink({ carrier: "UPS", tracking_number: null })).toBeNull();
   });
 });
 
@@ -78,7 +79,7 @@ describe("Tracking box on Shipments", () => {
     api.loadTracked.mockResolvedValue([
       tracked("new", { creator_productions: { creator_name: "Avery Stone", asset_name: "December Asset 1", month: "2026-12" }, status_changed_at: ago(1) }),
       tracked("stale", { creator_productions: { creator_name: "Blake Rivers", asset_name: null, month: "2026-12" }, status_changed_at: ago(5) }),
-      tracked("studio", { lane: "studio", creator_production_id: null, studio_shipment_id: "s1", studio_shipments: { description: "Six candles" }, creator_productions: null, status: "In transit", carrier: "UPS", tracking_number: "1Z" }),
+      tracked("studio", { lane: "studio", creator_production_id: null, studio_shipment_id: "s1", studio_shipments: { description: "Six candles" }, creator_productions: null, status: "In transit", carrier: null, tracking_number: "1Z999AA10123456784" }),
     ]);
     api.saveTracked.mockResolvedValue(undefined);
     api.markCreatorConfirmed.mockResolvedValue(undefined);
@@ -88,7 +89,7 @@ describe("Tracking box on Shipments", () => {
   });
 
   const renderBox = (lane: "creator" | "studio" = "creator") =>
-    render(<ShipmentTrackingSection lane={lane} brands={[{ slug: "glow", name: "Glow Co", active: true }]} studio={[BOX]} clientName={(s) => (s === "glow" ? "Glow Co" : s)} />);
+    render(<ShipmentTrackingSection lane={lane} brands={[{ slug: "glow", name: "Glow Co", active: true, does_creators: true }]} studio={[BOX]} clientName={(s) => (s === "glow" ? "Glow Co" : s)} />);
 
   it("lists the shipment with no tracking for 5 days first, flagged", async () => {
     renderBox();
@@ -144,7 +145,10 @@ describe("Tracking box on Shipments", () => {
     expect(within(row).getByText("Six candles")).toBeTruthy();
     expect(within(row).queryByRole("button", { name: "Creator confirmed received" })).toBeNull();
     expect(within(screen.getByLabelText("Status for Goodo studio")).queryByText("Creator confirmed received")).toBeNull();
-    expect(within(row).getByText("track").getAttribute("href")).toBe("https://www.ups.com/track?loc=en_US&requester=ST&tracknum=1Z");
+    // Only the number was typed: the carrier is detected, named and linked.
+    expect(within(row).getByTestId("track-link-studio").textContent).toBe("UPS");
+    expect(within(row).getByTestId("track-link-studio").getAttribute("href")).toBe("https://www.ups.com/track?loc=en_US&requester=ST&tracknum=1Z999AA10123456784");
+    expect(within(row).getByText("Detected: UPS")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Client for the new shipment"), { target: { value: "glow" } });
     fireEvent.change(screen.getByLabelText("Studio shipment"), { target: { value: "s1" } });
     fireEvent.click(screen.getByRole("button", { name: "Track shipment" }));
