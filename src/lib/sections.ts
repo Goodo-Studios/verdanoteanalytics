@@ -63,8 +63,11 @@ export const SECTIONS: SectionDef[] = [
   {
     id: "talent",
     label: "Creators",
-    description: "Creators, their applications and the creator pipeline.",
+    description: "Creator tracking, creators, their applications and the creator pipeline.",
     tabs: [
+      // US-001: first, so it is the default Creators view. Once a creator is client approved, all
+      // progress is tracked here (Ellie's sheet), not in pipeline stages.
+      { slug: "tracking", label: "Tracking", page: "creatorTracking", legacy: [], usesClient: true },
       { slug: "creators", label: "Creators", page: "creators", legacy: ["/creators"] },
       { slug: "applications", label: "Applications", page: "applications", legacy: ["/applications"] },
       { slug: "pipeline", label: "Creator pipeline", page: "creatorPipeline", legacy: ["/creator-pipeline"], usesClient: true },
