@@ -115,7 +115,28 @@ export function fieldGroup(f: Pick<FieldEntry, "type" | "name">): FieldGroup {
   return "Production";
 }
 
-/** A list of people as names where the email belongs to a staff member, else as given. */
+type PersonLike = { name?: string | null; username?: string | null; email?: string | null } | null | undefined;
+
+/**
+ * Everyone the modal can name by email: staff first, then the people ClickUp itself reports on
+ * the task (assignees, creator, comment authors). A ClickUp people field holds emails only, and
+ * not every teammate has a Verdanote login, so ClickUp's own names fill the gap.
+ */
+export function knownPeople(
+  staff: Array<{ name: string; email: string }>,
+  clickupPeople: PersonLike[],
+): Array<{ name: string; email: string }> {
+  const out = staff.filter((s) => s.email && s.name && s.name !== s.email);
+  for (const p of clickupPeople) {
+    const email = p?.email?.trim();
+    const name = (p?.name || p?.username || "").trim();
+    if (!email || !name || name.toLowerCase() === email.toLowerCase()) continue;
+    if (!out.some((o) => o.email.toLowerCase() === email.toLowerCase())) out.push({ name, email });
+  }
+  return out;
+}
+
+/** A list of people as names where the email belongs to a known person, else as given. */
 export function peopleText(value: string, staff: Array<{ name: string; email: string }>): string {
   return value
     .split(/\s*,\s*/)

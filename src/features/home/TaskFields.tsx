@@ -26,6 +26,7 @@ import {
   isEditableField,
   isEmptyField,
   isWebLink,
+  knownPeople,
   linkHost,
   peopleText,
   PRIORITY_CHOICES,
@@ -472,7 +473,18 @@ export function TaskDetails({ taskId, detail, readOnly, fallbackDue }: { taskId:
 }
 
 /** Every ClickUp custom field, grouped; empty ones folded away under "Show N empty fields". */
-export function CustomFields({ taskId, detail, readOnly }: { taskId: string; detail: TaskDetail | null; readOnly: boolean }) {
+export function CustomFields({
+  taskId,
+  detail,
+  readOnly,
+  commentAuthors = [],
+}: {
+  taskId: string;
+  detail: TaskDetail | null;
+  readOnly: boolean;
+  /** The authors of the task's comments: ClickUp names for people with no Verdanote login. */
+  commentAuthors?: Array<{ name?: string | null; username?: string | null; email?: string | null } | null>;
+}) {
   const setField = useSetTaskField();
   const staff = useStaffPeople(true);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -480,7 +492,7 @@ export function CustomFields({ taskId, detail, readOnly }: { taskId: string; det
   if (fields.length === 0) {
     return <p className="text-sm text-muted-foreground">No ClickUp fields stored for this task yet. They arrive with the next ClickUp sync.</p>;
   }
-  const team = staff.data ?? [];
+  const team = knownPeople(staff.data ?? [], [...(detail?.assignees ?? []), detail?.clickup_creator, ...commentAuthors]);
 
   const fieldRow = (f: FieldEntry) => {
     const testId = `task-cf-${f.id}`;
