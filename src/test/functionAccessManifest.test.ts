@@ -45,8 +45,8 @@ describe("function access manifest", () => {
     expect(Object.keys(manifest).sort()).toEqual(deployed);
   });
 
-  it("covers all 86 functions today", () => {
-    expect(deployed).toHaveLength(86);
+  it("covers all 87 functions today", () => {
+    expect(deployed).toHaveLength(87);
   });
 
   it("vault-ads is removed (audit 2.3: nothing in the app called it)", () => {

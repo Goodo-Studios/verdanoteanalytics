@@ -84,6 +84,7 @@ FUNCTIONS=(
   invite-user
   meeting-recaps
   generate-prop-list
+  generate-gear-list
   brain-ask
   agent-evaluations
   integration-health

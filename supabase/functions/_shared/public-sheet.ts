@@ -60,6 +60,10 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
   const propsRes = await db.rpc("public_call_sheet_props", { p_token_hash: tokenHash });
   const propData = !propsRes.error && propsRes.data && typeof propsRes.data === "object" && propsRes.data.status === "ok" ? propsRes.data : null;
   const propItems = propData ? arr(propData.props) : [];
+  // Ricky's gear checklist (US-016), read only. A failed read shows the sheet without it.
+  const gearRes = await db.rpc("public_call_sheet_gear", { p_token_hash: tokenHash });
+  const gearData = !gearRes.error && gearRes.data && typeof gearRes.data === "object" && gearRes.data.status === "ok" ? gearRes.data : null;
+  const gearItems = gearData ? arr(gearData.gear) : [];
   // Every key is listed here on purpose: rate notes and internal notes never leave (US-013).
   return jsonResponse({
     call_time: str(data.call_time),
@@ -101,6 +105,12 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
         sourcing: p.sourcing === "shipped_to_studio" || p.sourcing === "buy_in_person" ? p.sourcing : null,
         have_it: p.have_it === true,
       })),
+    },
+    gear: {
+      generated: gearItems.length > 0,
+      reviewed: gearData?.reviewed === true,
+      reviewed_by: gearData ? str(gearData.reviewed_by) : null,
+      items: gearItems.map((g) => ({ id: str(g.id), item: str(g.item) ?? "", quantity: num(g.quantity) ?? 1, category: str(g.category), packed: g.packed === true })),
     },
     // Typed on the call sheet (migration 20261218060001), not read from Locations.
     location: loc

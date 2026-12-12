@@ -28,6 +28,7 @@ const api = vi.hoisted(() => ({
   saveTalentSection: vi.fn(), addShot: vi.fn(), updateShot: vi.fn(), reorderShots: vi.fn(), removeShot: vi.fn(), saveScript: vi.fn(), loadAssetBrief: vi.fn(),
   addNote: vi.fn(), removeNote: vi.fn(), saveRoleNotes: vi.fn(), setLocationField: vi.fn(),
   generateProps: vi.fn(), addProp: vi.fn(), updateProp: vi.fn(), removeProp: vi.fn(), loadPropOptions: vi.fn(),
+  generateGear: vi.fn(), addGear: vi.fn(), updateGear: vi.fn(), removeGear: vi.fn(), markGearReviewed: vi.fn(),
 }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
@@ -343,7 +344,8 @@ describe("live call sheet on the staff page", () => {
     fireEvent.click(within(notes).getByText("Add"));
     await waitFor(() => expect(api.addNote).toHaveBeenCalledWith("cs1", "Wi-Fi is now Loft5G", "change"));
     const camera = screen.getByTestId("role-camera");
-    expect(camera.textContent).toContain("Gear checklist: not generated yet.");
+    // The gear checklist has its own panel since US-016.
+    expect(screen.getByRole("region", { name: "Gear checklist" }).textContent).toContain("No gear yet");
     fireEvent.change(within(camera).getByLabelText("Camera/gear notes"), { target: { value: " Bring the slider " } });
     fireEvent.click(within(camera).getByText("Save Camera/gear"));
     await waitFor(() => expect(api.saveRoleNotes).toHaveBeenCalledWith("cs1", "camera", "Bring the slider"));
@@ -467,5 +469,73 @@ describe("prop checklist on the staff page", () => {
     api.loadCallSheets.mockResolvedValue(withProps([prop("a", 0, { have_it: true })]));
     renderPage();
     expect((await screen.findByTestId("props-ready")).textContent).toBe("Do we have everything? Yes, every prop is checked.");
+  });
+});
+
+// ------------------------------------------------------------------ gear checklist (US-016)
+
+describe("gear checklist on the staff page", () => {
+  const gearRow = (id: string, position: number, extra: Record<string, unknown> = {}) => ({ id, item: `Gear ${id}`, quantity: 1, category: "support", packed: false, origin: "ai", edited: false, position, ...extra });
+  const withGear = (gear: unknown[], review: unknown = null, shots = LIVE_SHEET.call_sheet_shots) => ({
+    ...LIVE_DATA,
+    shoots: [shoot("s1", "2099-12-04", { call_sheets: [{ ...LIVE_SHEET, call_sheet_shots: shots, call_sheet_gear: gear as never, call_sheet_gear_reviews: review as never }], shoot_assets: ASSETS })],
+  });
+  beforeEach(() => {
+    Object.values(api).forEach((f) => f.mockReset());
+    loadBrandsAndTeam.mockReset();
+    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "harbor", name: "Demo Harbor", active: true }], users: [] });
+  });
+
+  it("drafts gear from the shot list", async () => {
+    api.loadCallSheets.mockResolvedValue(withGear([]));
+    api.generateGear.mockResolvedValue({ items: 9 });
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Gear checklist" });
+    expect(panel.textContent).toContain("It drafts itself two days before the shoot");
+    fireEvent.click(within(panel).getByText("Generate gear list"));
+    await waitFor(() => expect(api.generateGear).toHaveBeenCalledWith("cs1", false));
+    expect(await screen.findByText("Drafted 9 gear items from the shot list.")).toBeTruthy();
+  });
+
+  it("needs a shot list first", async () => {
+    api.loadCallSheets.mockResolvedValue(withGear([], null, []));
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Gear checklist" });
+    expect(within(panel).getByText("Generate gear list").closest("button")?.hasAttribute("disabled")).toBe(true);
+    expect(panel.textContent).toContain("Add the shot list first.");
+  });
+
+  it("asks before replacing a reviewed list", async () => {
+    api.loadCallSheets.mockResolvedValue(withGear([gearRow("g1", 0)], { reviewed_by: "u-chloe", reviewed_at: "2026-12-01T10:00:00Z" }));
+    api.generateGear.mockResolvedValueOnce({ hasEdits: 0, reviewed: true }).mockResolvedValueOnce({ items: 5 });
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Gear checklist" });
+    expect(within(panel).getByTestId("gear-review").textContent).toMatch(/0 of 1 packed · Reviewed by Chloe/);
+    fireEvent.click(within(panel).getByText("Regenerate gear list"));
+    await answerConfirm("Replace");
+    await waitFor(() => expect(api.generateGear).toHaveBeenNthCalledWith(2, "cs1", true));
+  });
+
+  it("packs, edits, adds and removes items, and marks the list reviewed", async () => {
+    api.loadCallSheets.mockResolvedValue(withGear([gearRow("g1", 0), gearRow("g2", 1, { item: "Camera batteries (charged)", quantity: 7, category: "power" })]));
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Gear checklist" });
+    expect(within(panel).getByTestId("gear-review").textContent).toMatch(/Not reviewed yet/);
+    expect(within(panel).getByTestId("gear-row-g2").textContent).toContain("7 x Camera batteries (charged)");
+    fireEvent.click(within(panel).getByLabelText("Packed: Gear g1"));
+    await waitFor(() => expect(api.updateGear).toHaveBeenCalledWith("g1", { packed: true }));
+    fireEvent.click(within(await screen.findByTestId("gear-row-g2")).getByText("Edit"));
+    fireEvent.change(within(screen.getByTestId("gear-row-g2")).getByLabelText("Qty"), { target: { value: "8" } });
+    fireEvent.click(within(screen.getByTestId("gear-row-g2")).getByText("Save gear"));
+    await waitFor(() => expect(api.updateGear).toHaveBeenCalledWith("g2", { item: "Camera batteries (charged)", quantity: 8 }));
+    const add = within(await screen.findByRole("region", { name: "Gear checklist" })).getByRole("form", { name: "Add gear" });
+    fireEvent.change(within(add).getByLabelText("New gear"), { target: { value: "85mm lens" } });
+    fireEvent.click(within(add).getByText("Add gear"));
+    await waitFor(() => expect(api.addGear).toHaveBeenCalledWith("cs1", 2, { item: "85mm lens", quantity: 1 }));
+    fireEvent.click(within(await screen.findByRole("region", { name: "Gear checklist" })).getByText("Mark reviewed"));
+    await waitFor(() => expect(api.markGearReviewed).toHaveBeenCalledWith("cs1"));
+    fireEvent.click(within(await screen.findByTestId("gear-row-g1")).getByText("Remove"));
+    await answerConfirm("Remove");
+    await waitFor(() => expect(api.removeGear).toHaveBeenCalledWith("g1"));
   });
 });

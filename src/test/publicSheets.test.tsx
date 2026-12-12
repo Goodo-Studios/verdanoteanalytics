@@ -301,6 +301,26 @@ describe("prop checklist on the shared sheet (US-015)", () => {
   });
 });
 
+describe("gear checklist on the shared sheet (US-016)", () => {
+  beforeEach(() => window.localStorage.clear());
+  it("says not generated until there is a list", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, gear: { generated: false, reviewed: false, reviewed_by: null, items: [] } }));
+    renderAt("/call-sheet/tok");
+    expect((await screen.findByRole("region", { name: "Camera/gear" })).textContent).toContain("Gear checklist: Not generated yet");
+  });
+  it("shows the list read only with packed count and who reviewed it", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, gear: { generated: true, reviewed: true, reviewed_by: "Ricky", items: [
+      { id: "g1", item: "Slider", quantity: 1, category: "support", packed: true },
+      { id: "g2", item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+    ] } }));
+    renderAt("/call-sheet/tok");
+    const section = await screen.findByRole("region", { name: "Camera/gear" });
+    expect(within(section).getByTestId("gear-status").textContent).toBe("1 of 2 packed · Reviewed by Ricky");
+    expect(section.textContent).toContain("7 x Camera batteries (charged)");
+    expect(within(section).queryByRole("checkbox")).toBeNull();
+  });
+});
+
 describe("live call sheet helpers", () => {
   it("plans the running order from the first block and places shots in blocks", () => {
     const blocks = [{ id: "b1", label: "A", start_time: "09:00:00", end_time: "09:20:00", location: null, notes: null, talent: [], crew: [] }, { id: "b2", label: "B", start_time: "09:20:00", end_time: "10:00:00", location: null, notes: null, talent: [], crew: [] }];

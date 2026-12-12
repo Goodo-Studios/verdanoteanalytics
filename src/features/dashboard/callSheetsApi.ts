@@ -22,7 +22,8 @@ const SHOOT_COLUMNS =
   "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by), " +
   "call_sheet_scripts(shoot_asset_id, body, updated_at), call_sheet_notes(id, body, kind, author, created_at), " +
   "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id), " +
-  "call_sheet_props(id, shoot_asset_id, item, quantity, sourcing, have_it, prop_id, origin, edited, position))";
+  "call_sheet_props(id, shoot_asset_id, item, quantity, sourcing, have_it, prop_id, origin, edited, position), " +
+  "call_sheet_gear(id, item, quantity, category, packed, origin, edited, position), call_sheet_gear_reviews(reviewed_by, reviewed_at))";
 
 export interface CallSheetsData {
   shoots: SheetShoot[];
@@ -199,4 +200,43 @@ export async function loadPropOptions(): Promise<{ id: string; name: string }[]>
   return unwrap(db.from("props").select<{ id: string; name: string }[]>("id, name").order("name"));
 }
 
+// ------------------------------------------------------------------ gear checklist (US-016)
+// Drafted by generate-gear-list from the shot list (and by its daily run two days before a shoot);
+// Ricky and the rest of staff edit, add, remove and pack rows in call_sheet_gear, and mark the list
+// reviewed in call_sheet_gear_reviews, under the staff row rules.
 
+export type GearDraftResult = { items: number } | { hasEdits: number; reviewed: boolean };
+
+export async function generateGear(sheetId: string, replace: boolean): Promise<GearDraftResult> {
+  const { data, error } = await supabase.functions.invoke("generate-gear-list", { body: { call_sheet_id: sheetId, replace } });
+  if (error) {
+    const ctx = (error as { context?: unknown }).context;
+    if (ctx instanceof Response) {
+      const body = await ctx.clone().json().catch(() => null) as { error?: string; message?: string; count?: number; reviewed?: boolean } | null;
+      if (ctx.status === 409 && body?.error === "has_edits") return { hasEdits: Number(body.count) || 0, reviewed: body.reviewed === true };
+      if (body?.message) throw new DashboardError({ message: body.message });
+    }
+    throw new DashboardError({ message: await edgeFunctionError(error, "The gear list could not be drafted.") });
+  }
+  return { items: Number((data as { items?: unknown } | null)?.items) || 0 };
+}
+
+export async function addGear(sheetId: string, position: number, g: { item: string; quantity: number }): Promise<void> {
+  await unwrap(db.from("call_sheet_gear").insert({ call_sheet_id: sheetId, position, origin: "staff", ...g }).select("id"));
+}
+
+export async function updateGear(id: string, patch: Partial<{ item: string; quantity: number; packed: boolean }>): Promise<void> {
+  const row = await unwrapOne(db.from("call_sheet_gear").update(patch).eq("id", id).select("id").maybeSingle());
+  if (!row) throw new DashboardError({ message: "That gear item no longer exists." });
+}
+
+export async function removeGear(id: string): Promise<void> {
+  await unwrap(db.from("call_sheet_gear").delete().eq("id", id).select("id"));
+}
+
+/** Marks the gear list reviewed by the signed-in staff member (the database records who and when). */
+export async function markGearReviewed(sheetId: string): Promise<void> {
+  const rows = await unwrap(db.from("call_sheet_gear_reviews").update<{ call_sheet_id: string }[]>({ reviewed_at: new Date().toISOString() }).eq("call_sheet_id", sheetId).select("call_sheet_id"));
+  if (rows.length) return;
+  await unwrap(db.from("call_sheet_gear_reviews").insert({ call_sheet_id: sheetId }).select("call_sheet_id"));
+}

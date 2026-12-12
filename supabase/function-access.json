@@ -238,6 +238,15 @@
         }
       }
     },
+    "generate-gear-list": {
+      "class": "staff",
+      "note": "US-016 gear checklist. A builder or employee login drafts one call sheet's call_sheet_gear from its shot list (shots, count, day length, Director and Camera/gear notes); the battery line is set from the day's length. Asks (409) before replacing a reviewed or edited list. The service role may only send {\"auto\": true}: the daily pg_cron job drafts sheets two days out that have shots and no gear, never replacing a list. Answers 503 with no request when ANTHROPIC_API_KEY is not set (staging has none).",
+      "probe": {
+        "body": {
+          "call_sheet_id": "00000000-0000-4000-8000-000000000000"
+        }
+      }
+    },
     "agent-evaluations": {
       "class": "staff",
       "note": "Goodo OS agent evaluations. Builder or employee login only. Runs an agent's staff-written samples against the model with the agent's own instructions and records the run through record_agent_evaluation_run, which keeps a decision only when its quote is an exact part of the sample. Answers 503 with no request when ANTHROPIC_API_KEY is not set (staging has none).",

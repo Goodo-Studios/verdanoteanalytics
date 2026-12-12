@@ -47,6 +47,9 @@ export interface CallSheet {
   call_sheet_talent_assets?: TalentAsset[];
   /** US-015 prop checklist. */
   call_sheet_props?: SheetProp[];
+  /** US-016 gear checklist and its review mark. */
+  call_sheet_gear?: SheetGear[];
+  call_sheet_gear_reviews?: GearReview | GearReview[] | null;
 }
 
 export interface SheetShoot {
@@ -271,7 +274,7 @@ export type RoleKey = "director" | "production" | "camera";
 export const ROLE_SECTIONS: { key: RoleKey; label: string; checklist: string | null }[] = [
   { key: "director", label: "Director", checklist: null },
   { key: "production", label: "Production/props", checklist: null },
-  { key: "camera", label: "Camera/gear", checklist: "Gear checklist" },
+  { key: "camera", label: "Camera/gear", checklist: null },
 ];
 
 export interface SheetRoleNote {
@@ -413,4 +416,30 @@ export function formToProp(item: string, quantity: string): { item: string; quan
   return { item: name, quantity: q };
 }
 
+// ------------------------------------------------------------------ gear checklist (US-016)
 
+export interface SheetGear {
+  id: string;
+  item: string;
+  quantity: number;
+  category: string | null;
+  packed: boolean;
+  origin: "ai" | "staff";
+  edited: boolean;
+  position: number;
+}
+
+export interface GearReview {
+  reviewed_by: string | null;
+  reviewed_at: string;
+}
+
+export function sortGear(gear: SheetGear[]): SheetGear[] {
+  return [...gear].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+}
+
+/** PostgREST returns a one-to-one embed as an object, an array or null; this always gives the row or null. */
+export function gearReviewOf(sheet: { call_sheet_gear_reviews?: GearReview | GearReview[] | null }): GearReview | null {
+  const r = sheet.call_sheet_gear_reviews;
+  return Array.isArray(r) ? r[0] ?? null : r ?? null;
+}
