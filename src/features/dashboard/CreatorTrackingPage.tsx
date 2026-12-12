@@ -5,8 +5,9 @@
 // colored green (done), amber (in progress) or red (late) so anything not green stands out.
 // The client picker at the top of the section filters by client; the month, status and
 // "Not green" filters are on the page. Clicking a linked asset opens its task panel, and a linked
-// asset has "Copy brief link" (US-007) for the creator's no-login brief.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// asset has "Copy brief link" (US-007) for the creator's no-login brief. A second view,
+// Whitelisting (US-003), holds Ellie's "Whitelisted Creators" tab (CreatorWhitelistingView).
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
+import { CreatorWhitelistingView } from "./CreatorWhitelistingView";
 import {
   COLUMNS,
   STATUSES,
@@ -91,7 +93,48 @@ function AssetCell({ row, onOpen, onLink }: { row: TrackingRow; onOpen: (id: str
   );
 }
 
+type TrackingView = "production" | "whitelisting";
+
+function ViewTabs({ view, onChange }: { view: TrackingView; onChange: (v: TrackingView) => void }) {
+  const tab = (v: TrackingView, label: string) => (
+    <button type="button" role="tab" aria-selected={view === v} onClick={() => onChange(v)}
+      className={`rounded-full border px-3 py-1 text-xs ${view === v ? "border-foreground bg-foreground text-background" : "bg-background hover:bg-muted"}`}>{label}</button>
+  );
+  return <div role="tablist" aria-label="Tracking view" className="flex gap-2">{tab("production", "Production")}{tab("whitelisting", "Whitelisting")}</div>;
+}
+
+function useClientNames() {
+  const [brands, setBrands] = useState<BrandOption[]>([]);
+  useEffect(() => { loadBrandsAndTeam().then((b) => setBrands(b.brands), () => setBrands([])); }, []);
+  const names = useMemo(() => new Map(brands.map((b) => [b.slug, b.name])), [brands]);
+  return useCallback((slug: string) => names.get(slug) ?? slug, [names]);
+}
+
 export default function CreatorTrackingPage() {
+  const [params, setParams] = useSearchParams();
+  const view: TrackingView = params.get("view") === "whitelisting" ? "whitelisting" : "production";
+  const setView = (v: TrackingView) => {
+    const next = new URLSearchParams(params);
+    if (v === "whitelisting") next.set("view", v); else next.delete("view");
+    setParams(next, { replace: true });
+  };
+  const tabs = <ViewTabs view={view} onChange={setView} />;
+  return view === "whitelisting" ? <WhitelistingPage tabs={tabs} /> : <ProductionView tabs={tabs} />;
+}
+
+function WhitelistingPage({ tabs }: { tabs: ReactNode }) {
+  const clientSlug = useSelectedClientSlug();
+  const clientName = useClientNames();
+  return (
+    <PageShell wide data-testid="creator-whitelisting-page">
+      <PageHeader title="Creator tracking" description="Whitelisted creators, like Ellie's Whitelisted Creators tab: contract, content, ad code, dates and payment terms. Edit any cell in place." />
+      {tabs}
+      <CreatorWhitelistingView clientSlug={clientSlug} clientName={clientName} />
+    </PageShell>
+  );
+}
+
+function ProductionView({ tabs }: { tabs: ReactNode }) {
   const clientSlug = useSelectedClientSlug();
   const [params, setParams] = useSearchParams();
   const month = parseMonth(params.get("month"), new Date());
@@ -99,7 +142,6 @@ export default function CreatorTrackingPage() {
   const notGreen = params.get("notgreen") === "1";
   const today = isoDay(new Date());
   const [rows, setRows] = useState<TrackingRow[] | null>(null);
-  const [brands, setBrands] = useState<BrandOption[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [openAsset, setOpenAsset] = useState<string | null>(null);
@@ -121,10 +163,7 @@ export default function CreatorTrackingPage() {
     }
   }, [month, clientSlug]);
   useEffect(() => { setRows(null); void load(); }, [load]);
-  useEffect(() => { loadBrandsAndTeam().then((b) => setBrands(b.brands), () => setBrands([])); }, []);
-
-  const names = useMemo(() => new Map(brands.map((b) => [b.slug, b.name])), [brands]);
-  const clientName = useCallback((slug: string) => names.get(slug) ?? slug, [names]);
+  const clientName = useClientNames();
   const shown = useMemo(() => sortRows(filterRows(rows ?? [], { status: statusFilter, notGreen }, today), clientName), [rows, statusFilter, notGreen, today, clientName]);
 
   const save = async (row: TrackingRow, field: Field | "clickup_task_id", raw: string | boolean | null, kind: ColumnDef["kind"] = "text", extra: Partial<TrackingRow> = {}) => {
@@ -197,6 +236,7 @@ export default function CreatorTrackingPage() {
   return (
     <PageShell wide data-testid="creator-tracking-page">
       <PageHeader title="Creator tracking" description="Every creator's progress after client approval, one row per creator per asset, like Ellie's sheet. Edit any cell in place." />
+      {tabs}
       <div className="flex flex-wrap items-end gap-3 text-sm">
         <label className="flex flex-col text-xs">Month
           <input type="month" aria-label="Month" className="h-8 rounded border px-2 text-sm" value={month} onChange={(e) => e.target.value && setParam({ month: e.target.value })} />
