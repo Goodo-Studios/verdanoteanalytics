@@ -32,6 +32,7 @@ import { useTaskStatusOptions } from "@/hooks/useTaskStatuses";
 import { useSetTaskStatus } from "@/hooks/useToday";
 import { toFieldEntries } from "@/lib/taskFields";
 import { BriefEditor, CustomFields, TaskDetails } from "./TaskFields";
+import { usePostTaskComment } from "@/hooks/useTaskEdit";
 
 function authorName(c: TaskComment): string {
   const a = c.author ?? {};
@@ -47,7 +48,72 @@ function Section({ title, children, testId }: { title: string; children: React.R
   );
 }
 
-function Thread({ label, comments, testId }: { label: string; comments: TaskComment[]; testId: string }) {
+/** A box to write a comment in one thread. Cmd/Ctrl+Enter posts. */
+function CommentComposer({ taskId, thread, label }: { taskId: string; thread: "internal" | "client"; label: string }) {
+  const post = usePostTaskComment(taskId);
+  const [body, setBody] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const send = () => {
+    if (!body.trim() || post.isPending) return;
+    setError(null);
+    post.mutate(
+      { thread, body },
+      {
+        onSuccess: () => setBody(""),
+        onError: (e) => setError(`Could not post the comment: ${(e as Error).message}`),
+      },
+    );
+  };
+  const id = `task-comment-${thread}`;
+  return (
+    <div className="space-y-1">
+      <label htmlFor={id} className="sr-only">{label}</label>
+      <textarea
+        id={id}
+        className="min-h-[4rem] w-full resize-y rounded-md border border-border bg-card px-2 py-1.5 text-sm"
+        placeholder={thread === "client" ? "Write to the client…" : "Write a note for the team…"}
+        value={body}
+        disabled={post.isPending}
+        onChange={(e) => {
+          setBody(e.target.value);
+          setError(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            send();
+          }
+        }}
+      />
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-muted-foreground">
+          {thread === "client" ? "The client sees this thread." : "Only the team sees this thread."}
+        </p>
+        <button
+          type="button"
+          className="rounded-md bg-primary px-3 py-1 text-sm text-primary-foreground disabled:opacity-50"
+          disabled={!body.trim() || post.isPending}
+          onClick={send}
+        >
+          {post.isPending ? "Posting…" : "Post"}
+        </button>
+      </div>
+      {error ? <p className="text-sm text-[var(--gos-late)]" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
+function Thread({
+  label,
+  comments,
+  testId,
+  composer,
+}: {
+  label: string;
+  comments: TaskComment[];
+  testId: string;
+  composer?: React.ReactNode;
+}) {
   return (
     <div className="space-y-2" data-testid={testId}>
       <h4 className="text-sm font-medium">{label}</h4>
@@ -65,6 +131,7 @@ function Thread({ label, comments, testId }: { label: string; comments: TaskComm
           ))}
         </ul>
       )}
+      {composer}
     </div>
   );
 }
@@ -256,8 +323,18 @@ export function TaskSidePanel({ task, today, onClose }: { task: MyTaskRow | null
                   </Section>
 
                   <Section title="Comments" testId="task-panel-comments">
-                    <Thread label="Internal" testId="task-panel-thread-internal" comments={(data?.comments ?? []).filter((c) => c.thread !== "client")} />
-                    <Thread label="Client" testId="task-panel-thread-client" comments={(data?.comments ?? []).filter((c) => c.thread === "client")} />
+                    <Thread
+                      label="Internal"
+                      testId="task-panel-thread-internal"
+                      comments={(data?.comments ?? []).filter((c) => c.thread !== "client")}
+                      composer={task.read_only ? null : <CommentComposer taskId={task.id} thread="internal" label="Internal comment" />}
+                    />
+                    <Thread
+                      label="Client"
+                      testId="task-panel-thread-client"
+                      comments={(data?.comments ?? []).filter((c) => c.thread === "client")}
+                      composer={task.read_only ? null : <CommentComposer taskId={task.id} thread="client" label="Comment to the client" />}
+                    />
                   </Section>
 
                   <Section title="QA checklist" testId="task-panel-qa">

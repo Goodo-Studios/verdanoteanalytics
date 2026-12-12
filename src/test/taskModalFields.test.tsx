@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   writes: [] as Array<{ table: string; values: Record<string, unknown>; filter?: string }>,
   updateError: null as null | { message: string },
   rpcError: null as null | { message: string },
+  commentError: null as null | { message: string },
 }));
 
 vi.mock("@/integrations/supabase/client", () => {
@@ -47,6 +48,7 @@ vi.mock("@/integrations/supabase/client", () => {
       rpc: (fn: string, args: Record<string, unknown>) => {
         h.rpcs.push({ fn, args });
         if (fn === "os_set_task_field") return Promise.resolve({ data: null, error: h.rpcError });
+        if (fn === "post_task_comment") return Promise.resolve({ data: h.commentError ? null : 1, error: h.commentError });
         if (fn === "os_task_status_options") return Promise.resolve({ data: [], error: null });
         return Promise.resolve({ data: [], error: null });
       },
@@ -151,6 +153,7 @@ beforeEach(() => {
   h.writes = [];
   h.updateError = null;
   h.rpcError = null;
+  h.commentError = null;
 });
 
 /** Every value shows as text first; its pencil button opens the input. */
@@ -162,7 +165,8 @@ describe("what the modal shows", () => {
     renderPanel();
     const brief = row("task-panel-brief");
     expect(within(brief).getByText("ClickUp").tagName).toBe("STRONG");
-    expect(screen.queryByRole("textbox")).toBeNull();
+    // The only text boxes are the two comment boxes; no field is an input until it is opened.
+    expect(screen.getAllByRole("textbox").map((t) => t.getAttribute("id"))).toEqual(["task-comment-internal", "task-comment-client"]);
     expect(screen.queryByRole("combobox")).toBeNull();
 
     expect(within(row("task-field-due")).getByText("Dec 10, 2026")).toBeInTheDocument();
@@ -421,6 +425,43 @@ describe("a read-only task (an ended client)", () => {
     h.detail = { ...DETAIL, description: null, description_markdown: null };
     renderPanel({ ...baseTask, read_only: true } as MyTaskRow);
     expect(screen.getByText("No brief yet.")).toBeInTheDocument();
+  });
+});
+
+describe("posting comments", () => {
+  it("posts an internal note and a client comment through post_task_comment, then clears the box", async () => {
+    renderPanel();
+    const internal = screen.getByLabelText("Internal comment");
+    const post = (id: string) => within(row(id)).getByRole("button", { name: "Post" });
+    expect(post("task-panel-thread-internal")).toBeDisabled();
+    fireEvent.change(internal, { target: { value: "  Cut 2 is up  " } });
+    fireEvent.click(post("task-panel-thread-internal"));
+    await waitFor(() => expect(internal).toHaveValue(""));
+    const client = screen.getByLabelText("Comment to the client");
+    fireEvent.change(client, { target: { value: "Here is v2" } });
+    fireEvent.keyDown(client, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(client).toHaveValue(""));
+    expect(h.rpcs.filter((r) => r.fn === "post_task_comment").map((r) => r.args)).toEqual([
+      { p_task_id: "t1", p_thread: "internal", p_body: "Cut 2 is up", p_mentions: [] },
+      { p_task_id: "t1", p_thread: "client", p_body: "Here is v2", p_mentions: [] },
+    ]);
+  });
+
+  it("keeps the text and shows the error when the comment is refused", async () => {
+    h.commentError = { message: "this client has ended" };
+    renderPanel();
+    const internal = screen.getByLabelText("Internal comment");
+    fireEvent.change(internal, { target: { value: "Hello" } });
+    fireEvent.click(within(row("task-panel-thread-internal")).getByRole("button", { name: "Post" }));
+    const alert = await within(row("task-panel-thread-internal")).findByRole("alert");
+    expect(alert).toHaveTextContent("Could not post the comment: this client has ended");
+    expect(internal).toHaveValue("Hello");
+  });
+
+  it("offers no comment box on a read-only task", () => {
+    renderPanel({ ...baseTask, read_only: true } as MyTaskRow);
+    expect(screen.queryByLabelText("Internal comment")).toBeNull();
+    expect(screen.queryByLabelText("Comment to the client")).toBeNull();
   });
 });
 
