@@ -24,6 +24,8 @@ export interface Brief {
   assignee_name: string | null;
   due_date: string | null;
   reference_ad_ids: string[];
+  vault_item_id?: string | null;
+  ad_studio_reference_ids?: string[];
   content: Record<string, any>;
   share_token: string;
   created_by: string | null;
@@ -52,6 +54,18 @@ export function useBriefTemplates() {
       const { data, error } = await supabase.from("brief_templates" as any).select("*").order("created_at", { ascending: false });
       if (error) throw error;
       return (data as any[]) || [];
+    },
+  });
+}
+
+export function useBriefById(id: string | null) {
+  return useQuery<Brief | null>({
+    queryKey: ["briefs", "by-id", id],
+    enabled: !!id,
+    queryFn: async () => {
+      const { data, error } = await supabase.from("briefs" as any).select("*").eq("id", id!).maybeSingle();
+      if (error) throw error;
+      return data as Brief | null;
     },
   });
 }
@@ -87,10 +101,12 @@ export function useUpdateBrief() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, ...updates }: Partial<Brief> & { id: string }) => {
-      const { error } = await supabase.from("briefs" as any).update(updates as any).eq("id", id);
+      const { data, error } = await supabase.from("briefs" as any).update(updates as any).eq("id", id).select("id").maybeSingle();
       if (error) throw error;
+      if (!data) throw new Error("This brief could not be saved.");
     },
-    onSuccess: () => {
+    onSuccess: (_result, { id, ...updates }) => {
+      qc.setQueryData<Brief | null>(["briefs", "by-id", id], (row) => row ? { ...row, ...updates } : row);
       qc.invalidateQueries({ queryKey: ["briefs"] });
     },
     onError: (e: any) => toast.error("Failed to update brief", { description: e.message }),

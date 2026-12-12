@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useRolePrefix } from "@/hooks/useRolePath";
+import { useClientPreview } from "@/hooks/useClientPreviewMode";
 import { cn } from "@/lib/utils";
 import { EmptyState, LoadingState, PageShell } from "@/components/page-kit";
 import { AdaptVaultAdControl } from "@/features/ad-studio/AdaptVaultAdControl";
@@ -69,6 +70,7 @@ export default function ItemDetailPage() {
   const prefix = useRolePrefix();
   const queryClient = useQueryClient();
   const { user, isBuilder, isEmployee } = useAuth();
+  const { isClientPreview } = useClientPreview();
 
   // Local optimistic flag so the re-analyze button disables immediately even
   // before the item row's status flips on the server.
@@ -412,7 +414,7 @@ export default function ItemDetailPage() {
               {createdAt.toLocaleDateString()}
             </span>
             <div className="ml-auto flex items-center gap-1">
-              {(isBuilder || isEmployee) && <AdaptVaultAdControl itemId={data.id} prefix={prefix} />}
+              {(isBuilder || isEmployee) && !isClientPreview && <AdaptVaultAdControl itemId={data.id} prefix={prefix} />}
               {safeExternalHref(data.source_url) && (
                 <a
                   href={safeExternalHref(data.source_url)}

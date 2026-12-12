@@ -4,6 +4,8 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { useBriefById } from "@/hooks/useBriefsApi";
 import { toast } from "sonner";
 import { listExports, loadUsage, periodStarts, saveExport, type ExportWithUrl, type UsageRow } from "@/lib/adStudioHistory";
 import AdStudioPage, { type ExportedAd } from "./AdStudioPage";
@@ -11,8 +13,10 @@ import type { BrandContext } from "./brandBrief";
 
 export default function AdStudioRoute() {
   const [search, setSearch] = useSearchParams();
-  const vaultItemId = search.get("vault");
-  const accountId = search.get("client");
+  const briefId = search.get("brief");
+  const { data: reviewedBrief, isPending: loadingBrief } = useBriefById(briefId);
+  const vaultItemId = briefId ? reviewedBrief?.vault_item_id : search.get("vault");
+  const accountId = briefId ? reviewedBrief?.account_id : search.get("client");
   const adaptation = vaultItemId && accountId ? { vaultItemId, accountId } : null;
   const [client, setClient] = useState<{ accountId: string; name: string } | null>(null);
   const [refresh, setRefresh] = useState(0);
@@ -29,13 +33,23 @@ export default function AdStudioRoute() {
 
   const onClientChange = useCallback((c: { accountId: string; name: string } | null) => setClient(c), []);
 
+  if (briefId && !adaptation) {
+    return (
+      <div className="p-6 space-y-2">
+        <p role={loadingBrief ? "status" : "alert"}>{loadingBrief ? "Loading the saved brief…" : "This brief or its Vault source is unavailable."}</p>
+        {!loadingBrief && <Button variant="outline" onClick={() => setSearch({})}>Open Ad Studio</Button>}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 pb-10">
       <AdStudioPage
-        key={adaptation ? `${vaultItemId}:${accountId}` : "editor"}
+        key={briefId ?? (adaptation ? `${vaultItemId}:${accountId}` : "editor")}
         onExported={onExported}
         onClientChange={onClientChange}
         adaptation={adaptation}
+        reviewedBrief={briefId ? reviewedBrief ?? null : null}
         onAdaptationClientChange={(clientId) => setSearch(clientId && vaultItemId ? { vault: vaultItemId, client: clientId } : {})}
       />
       <div className="mx-auto grid max-w-[1400px] gap-4 px-4 md:px-6 xl:grid-cols-2">

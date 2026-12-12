@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import type { Brief } from "@/hooks/useBriefsApi";
 import { loadedFacesFor } from "@/lib/brand-fonts";
 import type { BrandKitSummary } from "@/lib/brandKits";
 import { AdCanvas } from "./AdCanvas";
@@ -37,6 +38,7 @@ import { sanitizeSvgFragment } from "./sanitizeSvg";
 import { useBrandKit, useBrandKitAccounts } from "./useBrandKit";
 import { VaultReferencePicker } from "./VaultReferencePicker";
 import { adaptationBriefText, loadVaultAdaptation } from "./vaultAdaptation";
+import { loadReviewedReferences, reviewedBriefText } from "./reviewedBrief";
 
 const EMPTY: Composition = { aspect: "1:1", bgDataUrl: null, bgFallbackColor: "#F3EFE6", layers: [], nativeSvgDefs: "" };
 const ASPECT_LIST: Aspect[] = ["1:1", "4:5", "9:16"];
@@ -88,11 +90,13 @@ export default function AdStudioPage({
   onExported,
   onClientChange,
   adaptation,
+  reviewedBrief,
   onAdaptationClientChange,
 }: {
   onExported?: (ad: ExportedAd, brand: BrandContext | null) => void | Promise<void>;
   onClientChange?: (client: { accountId: string; name: string } | null) => void;
   adaptation?: { vaultItemId: string; accountId: string } | null;
+  reviewedBrief?: Brief | null;
   onAdaptationClientChange?: (accountId: string) => void;
 }) {
   const { accounts, error: accountsError, loading: accountsLoading } = useBrandKitAccounts();
@@ -120,11 +124,20 @@ export default function AdStudioPage({
     let cancelled = false;
     setAdaptationState("loading");
     setAdaptationMessage("");
-    void loadVaultAdaptation(sourceVaultId, account).then((draft) => {
+    const pending = reviewedBrief
+      ? loadReviewedReferences(sourceVaultId, account.account_id, reviewedBrief.ad_studio_reference_ids ?? [])
+        .then((refs) => ({ refs, text: reviewedBriefText(reviewedBrief.content) }))
+      : loadVaultAdaptation(sourceVaultId, account)
+        .then((draft) => ({ refs: draft.refs, text: adaptationBriefText(draft.brief) }));
+    void pending.then((draft) => {
       if (cancelled) return;
       setRefs((existing) => [...draft.refs, ...existing.filter((ref) => !draft.refs.some(({ id }) => id === ref.id))].slice(0, 6));
-      setBrief((existing) => existing || adaptationBriefText(draft.brief));
-      if (draft.refs.length === 1) setAdaptationMessage("No matching product images were found for this client.");
+      setBrief((existing) => existing || draft.text);
+      if (reviewedBrief && draft.refs.length < (reviewedBrief.ad_studio_reference_ids?.length ?? 0) + 1) {
+        setAdaptationMessage("Some saved product references are unavailable.");
+      } else if (!reviewedBrief && draft.refs.length === 1) {
+        setAdaptationMessage("No matching product images were found for this client.");
+      }
       setAdaptationState("ready");
     }).catch((error: unknown) => {
       if (cancelled) return;
@@ -132,7 +145,7 @@ export default function AdStudioPage({
       setAdaptationState("error");
     });
     return () => { cancelled = true; };
-  }, [account, sourceVaultId, adaptationAttempt]);
+  }, [account, sourceVaultId, adaptationAttempt, reviewedBrief]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const refInput = useRef<HTMLInputElement>(null);
@@ -223,7 +236,7 @@ export default function AdStudioPage({
   const onGenerate = () =>
     run("Generating…", async () => {
       const result = await generateAd({
-        call: makeGeminiCall(account?.account_id ?? null, crypto.randomUUID()),
+        call: makeGeminiCall(account?.account_id ?? null, crypto.randomUUID(), reviewedBrief?.id),
         aspect: composition.aspect,
         brief: withBrandBrief(brief || "A clean, scroll-stopping product static.", brand),
         refs,
@@ -393,6 +406,7 @@ export default function AdStudioPage({
             aria-label="Client"
             className="h-9 rounded-full border bg-background px-3"
             value={account?.account_id ?? ""}
+            disabled={!!reviewedBrief}
             onChange={(e) => {
               if (adaptation) onAdaptationClientChange?.(e.target.value);
               else setAccount(accounts.find((a) => a.account_id === e.target.value) ?? null);
@@ -414,7 +428,7 @@ export default function AdStudioPage({
             : adaptationState === "loading" ? <p role="status">Loading the Vault ad, product references, and brief…</p>
             : adaptationMessage && <p role={adaptationState === "error" ? "alert" : "status"}>{adaptationMessage}</p>}
           {adaptationState === "error" && <Button size="sm" variant="outline" onClick={() => setAdaptationAttempt((n) => n + 1)}>Retry loading</Button>}
-          {adaptationState !== "ready" && <Button size="sm" variant="ghost" onClick={() => onAdaptationClientChange?.("")}>Start from scratch</Button>}
+          {(reviewedBrief || adaptationState !== "ready") && <Button size="sm" variant="ghost" onClick={() => onAdaptationClientChange?.("")}>Start from scratch</Button>}
         </div>
       )}
 

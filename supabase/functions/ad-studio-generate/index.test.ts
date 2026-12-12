@@ -19,6 +19,7 @@ import type { Caller } from "../_shared/internal-auth.ts";
 Deno.env.set("AD_STUDIO_GENERATE_NO_SERVE", "1");
 const { handler, IMAGE_MODEL, GEMINI_BASE } = await import("./index.ts");
 type GenerationLog = import("./index.ts").GenerationLog;
+type Deps = import("./index.ts").Deps;
 
 const STAFF: Caller = { kind: "user", isStaff: true, userId: "u-staff", roles: ["employee"] };
 const CLIENT: Caller = { kind: "user", isStaff: false, userId: "u-client", roles: ["client"] };
@@ -43,7 +44,7 @@ const IMAGE_REPLY = {
 
 async function run(
   body: unknown,
-  opts: { caller?: Caller | Response; key?: string; reply?: () => Response | Promise<Response>; raw?: string; account?: boolean } = {},
+  opts: { caller?: Caller | Response; key?: string; reply?: () => Response | Promise<Response>; raw?: string; account?: boolean; canUseBrief?: Deps["canUseBrief"] } = {},
 ) {
   const sent: Array<{ url: string; init: RequestInit }> = [];
   const logs: GenerationLog[] = [];
@@ -54,6 +55,7 @@ async function run(
       resolveCaller: () => Promise.resolve(opts.caller ?? STAFF),
       env: (n) => env[n],
       accountExists: () => Promise.resolve(opts.account ?? true),
+      canUseBrief: opts.canUseBrief,
       log: (row) => (logs.push(row), Promise.resolve()),
       fetch: (url, init) => {
         sent.push({ url, init });
@@ -66,6 +68,20 @@ async function run(
 }
 
 const runWith = (body: unknown) => run(body);
+
+Deno.test("generation provenance requires a brief visible to the caller for the selected client", async () => {
+  const briefId = "decafbad-0000-4000-8000-000000000001";
+  const request = { ...GOOD, brief_id: briefId };
+  assertEquals((await run({ ...request, brief_id: "bad-id" })).res.status, 400);
+  const denied = await run(request, { canUseBrief: () => Promise.resolve(false) });
+  assertEquals(denied.res.status, 400);
+  assertEquals(denied.sent.length, 0);
+  const allowed = await run(request, {
+    canUseBrief: (_authorization, id, account) => Promise.resolve(id === briefId && account === GOOD.account_id),
+  });
+  assertEquals(allowed.res.status, 200);
+  assertEquals(allowed.logs[0].brief_id, briefId);
+});
 
 Deno.test("a staff rewrite needs a client and uses the configured text model", async () => {
   const request = { contents: [{ role: "user", parts: [{ text: "Adapt this hook for our client" }] }] };
