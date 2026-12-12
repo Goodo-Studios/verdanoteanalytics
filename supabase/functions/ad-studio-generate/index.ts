@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { type Caller, resolveCaller } from "../_shared/internal-auth.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
-import { readCapped } from "../_shared/ad-studio-references.ts";
+import { DESCRIBE_MODEL, readCapped } from "../_shared/ad-studio-references.ts";
 import { type LibraryRow, resolveStoredRefs, StoredRefError, type VaultRow } from "./stored-refs.ts";
 
 // Ad Studio generation (project verdanote-ad-studio, US-004).
@@ -29,8 +29,9 @@ import { type LibraryRow, resolveStoredRefs, StoredRefError, type VaultRow } fro
 
 export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 export const IMAGE_MODEL = "gemini-nano-banana-3";
+export const BRIEF_MODEL = DESCRIBE_MODEL;
 export const ALLOWED_MODELS = new Set([IMAGE_MODEL, "gemini-3-flash-preview", "gemini-2.5-flash", "gemini-2.0-flash"]);
-export const KINDS = new Set(["generate", "layers", "recognize"]);
+export const KINDS = new Set(["generate", "layers", "recognize", "rewrite"]);
 export const ASPECTS = new Set(["1:1", "4:5", "9:16"]);
 // Uploaded reference images arrive base64 inside the body; keep the request well under the 256 MB
 // edge limit. Stored references are resolved on the server and do not count here.
@@ -46,6 +47,7 @@ export interface GenerationLog {
   model: string;
   aspect_ratio: string | null;
   run_id: string | null;
+  brief_id?: string;
   success: boolean;
   error: string | null;
   duration_ms: number;
@@ -57,6 +59,7 @@ export interface Deps {
   fetch?: FetchLike;
   log?: (row: GenerationLog) => Promise<void>;
   accountExists?: (id: string) => Promise<boolean>;
+  canUseBrief?: (authorization: string, briefId: string, accountId: string) => Promise<boolean>;
   now?: () => number;
   /** A Vault row read with the caller's own Authorization header, so the row rules decide. */
   loadVaultItem?: (authorization: string, id: string) => Promise<VaultRow | null>;
@@ -104,6 +107,13 @@ function callerClient(authorization: string) {
     global: { headers: { Authorization: authorization } },
     auth: { persistSession: false, autoRefreshToken: false },
   });
+}
+
+async function defaultCanUseBrief(authorization: string, briefId: string, accountId: string): Promise<boolean> {
+  const { data, error } = await callerClient(authorization).from("briefs").select("id")
+    .eq("id", briefId).eq("account_id", accountId).not("vault_item_id", "is", null).maybeSingle();
+  if (error) throw error;
+  return !!data;
 }
 
 async function defaultLoadVaultItem(authorization: string, id: string): Promise<VaultRow | null> {
@@ -163,6 +173,7 @@ interface Body {
   model?: unknown;
   aspect_ratio?: unknown;
   run_id?: unknown;
+  brief_id?: unknown;
   request?: unknown;
 }
 
@@ -188,13 +199,18 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   const accountId = typeof body.account_id === "string" && body.account_id.trim() ? body.account_id.trim() : null;
   const kind = typeof body.kind === "string" ? body.kind : "";
-  const model = typeof body.model === "string" ? body.model : "";
+  const model = kind === "rewrite" ? BRIEF_MODEL : typeof body.model === "string" ? body.model : "";
   const aspect = typeof body.aspect_ratio === "string" ? body.aspect_ratio : null;
   const runId = typeof body.run_id === "string" && UUID.test(body.run_id) ? body.run_id.toLowerCase() : null;
+  const briefId = typeof body.brief_id === "string" && UUID.test(body.brief_id) ? body.brief_id.toLowerCase() : null;
   const request = body.request as { contents?: unknown } | undefined;
 
-  if (!KINDS.has(kind)) return json({ error: "kind must be generate, layers or recognize" }, 400);
-  if (!ALLOWED_MODELS.has(model)) return json({ error: `Model not allowed: ${model.slice(0, 60)}` }, 400);
+  if (!KINDS.has(kind)) return json({ error: "kind must be generate, layers, recognize or rewrite" }, 400);
+  if (body.brief_id != null && (!briefId || !accountId || kind === "rewrite")) {
+    return json({ error: "A generation brief must be linked to the selected client" }, 400);
+  }
+  if (kind === "rewrite" && !accountId) return json({ error: "Choose a client for this brief" }, 400);
+  if (kind !== "rewrite" && !ALLOWED_MODELS.has(model)) return json({ error: `Model not allowed: ${model.slice(0, 60)}` }, 400);
   if (aspect !== null && !ASPECTS.has(aspect)) return json({ error: "aspect_ratio must be 1:1, 4:5 or 9:16" }, 400);
   if (!request || typeof request !== "object" || !Array.isArray(request.contents) || request.contents.length === 0) {
     return json({ error: "request must be a Gemini generateContent body with contents" }, 400);
@@ -205,6 +221,16 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
       if (!(await (deps.accountExists ?? defaultAccountExists)(accountId))) return json({ error: "Unknown client account" }, 400);
     } catch {
       return json({ error: "The client account could not be checked." }, 500);
+    }
+  }
+  const authorization = req.headers.get("Authorization") ?? "";
+  if (briefId && accountId) {
+    try {
+      if (!(await (deps.canUseBrief ?? defaultCanUseBrief)(authorization, briefId, accountId))) {
+        return json({ error: "This brief is unavailable for the selected client" }, 400);
+      }
+    } catch {
+      return json({ error: "The saved brief could not be checked." }, 500);
     }
   }
 
@@ -221,6 +247,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
       model,
       aspect_ratio: aspect,
       run_id: runId,
+      ...(briefId ? { brief_id: briefId } : {}),
       success,
       error: error ? scrub(error, key).slice(0, 1000) : null,
       duration_ms: Math.max(0, now() - started),
@@ -232,7 +259,6 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   }
 
   // Stored references: checked and loaded here, replaced with inlineData before anything is sent.
-  const authorization = req.headers.get("Authorization") ?? "";
   try {
     await resolveStoredRefs(request, accountId, {
       loadVaultItem: (id) => (deps.loadVaultItem ?? defaultLoadVaultItem)(authorization, id),

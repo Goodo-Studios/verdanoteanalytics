@@ -1,9 +1,10 @@
 import { useState, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { ConfirmDialog, DataTable, EmptyState, FilterBar, LoadingState, PageHeader, PageShell, type DataColumn } from "@/components/page-kit";
 import { Button } from "@/components/ui/button";
 import { useAccountContext } from "@/contexts/AccountContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { useBriefs, useBriefTemplates, useCreateBrief, useDeleteBrief, type Brief } from "@/hooks/useBriefsApi";
+import { useBriefById, useBriefs, useBriefTemplates, useCreateBrief, useDeleteBrief, type Brief } from "@/hooks/useBriefsApi";
 import { useAccounts } from "@/hooks/useAccountsApi";
 import { BriefEditorModal } from "@/components/briefs/BriefEditorModal";
 import { Plus, Trash2, Copy } from "lucide-react";
@@ -13,6 +14,9 @@ import { toast } from "sonner";
 const BriefsPage = () => {
   const { selectedAccountId } = useAccountContext();
   const { user } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const linkedBriefId = params.get("brief");
+  const { data: linkedBrief, isPending: loadingLinkedBrief } = useBriefById(linkedBriefId);
   const { data: briefs = [], isLoading } = useBriefs(selectedAccountId ?? undefined);
   const { data: accounts = [] } = useAccounts();
   const { data: templates = [] } = useBriefTemplates();
@@ -118,6 +122,11 @@ const BriefsPage = () => {
       />
 
       <FilterBar search={{ value: search, onChange: setSearch, label: "Search briefs", placeholder: "Search briefs" }} />
+      {linkedBriefId && !linkedBrief && (
+        <p className="text-sm" role={loadingLinkedBrief ? "status" : "alert"}>
+          {loadingLinkedBrief ? "Opening the saved brief…" : "This brief is unavailable."}
+        </p>
+      )}
 
       {isLoading ? (
         <LoadingState label="Loading briefs" />
@@ -134,9 +143,18 @@ const BriefsPage = () => {
 
       {/* Editor modal */}
       <BriefEditorModal
-        brief={editorBrief}
-        open={editorOpen}
-        onClose={() => { setEditorOpen(false); setEditorBrief(null); setEditorIsNew(false); }}
+        brief={linkedBrief ?? editorBrief}
+        open={!!linkedBrief || editorOpen}
+        onClose={() => {
+          if (linkedBriefId) setParams((previous) => {
+            const next = new URLSearchParams(previous);
+            next.delete("brief");
+            return next;
+          }, { replace: true });
+          setEditorOpen(false);
+          setEditorBrief(null);
+          setEditorIsNew(false);
+        }}
         onCopyShareLink={copyShareLink}
         isNew={editorIsNew}
       />

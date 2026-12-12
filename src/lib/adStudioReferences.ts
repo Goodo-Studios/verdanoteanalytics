@@ -76,10 +76,10 @@ export function parseTags(text: string): string[] {
   return out.slice(0, 20);
 }
 
-export async function listReferences(accountId: string): Promise<ReferenceRow[]> {
-  return unwrap(
-    db.from("ad_studio_references").select<ReferenceRow[]>(COLUMNS).eq("account_id", accountId).order("created_at", { ascending: false }),
-  );
+export async function listReferences(accountId: string, ids?: string[]): Promise<ReferenceRow[]> {
+  if (ids?.length === 0) return [];
+  const query = db.from("ad_studio_references").select<ReferenceRow[]>(COLUMNS).eq("account_id", accountId);
+  return unwrap((ids ? query.in("id", ids) : query).order("created_at", { ascending: false }));
 }
 
 /** Upload one image and add its row. The file is removed again when the row cannot be added. */
