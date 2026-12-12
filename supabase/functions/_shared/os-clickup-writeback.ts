@@ -92,6 +92,7 @@ export interface OutboxRow {
   field: string;
   payload: Record<string, unknown>;
   app_changed_at: string;
+  changed_by?: string | null;
   state: string;
   attempts: number;
   clickup_ref?: string | null;
@@ -186,12 +187,18 @@ export interface ClickUpClient {
 export function clickupClient(token: string, fetchFn: FetchLike, nowMs: () => number = Date.now): ClickUpClient {
   return {
     async request(method, path, body) {
-      const res = await fetchFn(`${CLICKUP_API}${path}`, {
-        method,
-        headers: { Authorization: token, "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
       const where = `${method} ${path.split("?")[0]}`;
+      let res: Response;
+      try {
+        res = await fetchFn(`${CLICKUP_API}${path}`, {
+          method,
+          headers: { Authorization: token, "Content-Type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          redirect: "error",
+        });
+      } catch {
+        throw new Error(`ClickUp transport failure for ${where}`);
+      }
       if (res.status === 429) {
         await res.body?.cancel();
         const reset = Number(res.headers.get("x-ratelimit-reset"));
@@ -207,8 +214,12 @@ export function clickupClient(token: string, fetchFn: FetchLike, nowMs: () => nu
         await res.body?.cancel();
         throw new ClickUpHttpError(res.status, where);
       }
-      const text = await res.text();
-      return text ? JSON.parse(text) : {};
+      try {
+        const text = await res.text();
+        return text ? JSON.parse(text) : {};
+      } catch {
+        throw new Error(`ClickUp response could not be read for ${where}`);
+      }
     },
   };
 }
@@ -490,7 +501,15 @@ async function sendRow(ctx: RunContext, row: OutboxRow): Promise<{ outcome: Outc
 
   if (row.kind === "comment" || row.kind === "decision") {
     if (row.clickup_ref) return { outcome: "noop", clickupUpdatedMs: null, ref: row.clickup_ref };
-    const res = await ctx.cu.request("POST", `/task/${id}/comment`, { comment_text: commentText(row), notify_all: false });
+    let res: Record<string, unknown>;
+    try {
+      res = await ctx.cu.request("POST", `/task/${id}/comment`, { comment_text: commentText(row), notify_all: false });
+    } catch (err) {
+      if (err instanceof ClickUpRateLimited) throw err;
+      if (err instanceof ClickUpHttpError && err.status < 500 && err.status !== 408) throw err;
+      // The POST may have reached ClickUp. A second POST could publish a duplicate.
+      throw new Permanent("ClickUp could not confirm the comment. Check the task in ClickUp before retrying.");
+    }
     const ref = str(res.id);
     // Keep ClickUp's comment id as soon as the POST succeeds, in its own update, so a later failure
     // (the GET below, or the final stamp) retries as a no-op instead of posting the comment again.
@@ -642,13 +661,12 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
     for (const r of t ?? []) tasks.set(String(r.id), r);
   }
 
-  const ctx: RunContext = {
-    db,
-    cu: clickupClient(cfg.token ?? "", fetchFn),
-    nowMs,
-    members: null,
-    ownWrites: new Map(),
-  };
+  const contexts = new Map<string | null, RunContext>();
+  const ownWrites = new Map<string, number | null>();
+  if (cfg.token) {
+    contexts.set(null, { db, cu: clickupClient(cfg.token, fetchFn), nowMs, members: null, ownWrites });
+  }
+  const actorsWithoutConnection = new Set<string>();
 
   for (const row of rows) {
     const task = row.task_id ? tasks.get(row.task_id) : undefined;
@@ -668,7 +686,22 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
 
     const attempts = (row.attempts ?? 0) + 1;
     try {
-      if (!cfg.token) throw new Error("CLICKUP_API_TOKEN is not set");
+      const actor = row.changed_by ?? null;
+      if (actor && !contexts.has(actor) && !actorsWithoutConnection.has(actor)) {
+        const { data: connections, error: connectionError } = await db.rpc("os_clickup_token_for_actor", { p_user_id: actor });
+        if (connectionError) throw new Error("Could not load the actor's ClickUp connection");
+        const connection = connections?.[0];
+        if (connection) {
+          if (typeof connection.token !== "string" || !connection.token) {
+            throw new Error("The actor's ClickUp connection has no Vault token");
+          }
+          contexts.set(actor, { db, cu: clickupClient(connection.token, fetchFn), nowMs, members: null, ownWrites });
+        } else {
+          actorsWithoutConnection.add(actor);
+        }
+      }
+      const ctx = contexts.get(actor) ?? contexts.get(null);
+      if (!ctx) throw new Error("CLICKUP_API_TOKEN is not set");
       const r = await sendRow(ctx, row);
       if (r.outcome === "clash") {
         await update(db, row.id, { state: "clash", attempts, last_error: "ClickUp changed this later; ClickUp's value was kept" });

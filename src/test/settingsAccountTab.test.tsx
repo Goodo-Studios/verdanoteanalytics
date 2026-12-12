@@ -59,6 +59,7 @@ const { marker } = await vi.hoisted(async () => {
   return { marker: (id: string) => () => React.createElement("div", { "data-testid": id }) };
 });
 vi.mock("@/components/user-settings/ProfileInfoSection", () => ({ ProfileInfoSection: marker("profile-info") }));
+vi.mock("@/components/user-settings/ClickUpConnectionSection", () => ({ ClickUpConnectionSection: marker("clickup-connection") }));
 vi.mock("@/components/user-settings/ChangePasswordSection", () => ({ ChangePasswordSection: marker("change-password") }));
 vi.mock("@/components/user-settings/MetaConnectionSection", () => ({ MetaConnectionSection: marker("meta-connection") }));
 vi.mock("@/components/user-settings/AdAccountsSection", () => ({ AdAccountsSection: marker("ad-accounts") }));
