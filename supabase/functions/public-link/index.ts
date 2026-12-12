@@ -1,8 +1,9 @@
 // public-link: the one door for pages that open without a login (P8).
 //
 //   POST { type, action, token, ... }
-//     type    approval | casting | location | call-sheet   (part 3 adds applications)
-//     action  get | vote | photo   (location and call-sheet are read only: get)
+//     type    approval | casting | location | call-sheet | brief   (part 3 adds applications)
+//     action  get | vote | photo   (location, call-sheet and brief are read only: get)
+//     brief   the brief link of one ClickUp asset (US-007): title, client name and brief text only
 //
 // Who can call it: anyone. What they get depends only on the token. The access class in
 // supabase/function-access.json is "public" with gate "token":
@@ -28,6 +29,7 @@ import {
 } from "../_shared/public-link.ts";
 import { castVote, getBoard, getPhoto, validTokenMisses, type BoardKind } from "../_shared/public-board.ts";
 import { getCallSheet, getLocationBoard } from "../_shared/public-sheet.ts";
+import { getAssetBrief } from "../_shared/public-brief.ts";
 
 const BOARD_TYPES: Record<string, BoardKind> = { approval: "approval", casting: "casting" };
 
@@ -48,7 +50,7 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
   const action = typeof body.action === "string" ? body.action : "";
   const kind = BOARD_TYPES[type];
   const isWrite = action === "vote";
-  const readOnlyType = type === "location" || type === "call-sheet";
+  const readOnlyType = type === "location" || type === "call-sheet" || type === "brief";
   const validAction = readOnlyType ? action === "get" : !!kind && ["get", "vote", "photo"].includes(action);
   if ((!kind && !readOnlyType) || !validAction) return jsonResponse({ error: "bad_request" }, 400);
 
@@ -67,6 +69,7 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
     const countOpen = body.refresh !== true;
     if (type === "location") res = await getLocationBoard(db, tokenHash, countOpen);
     else if (type === "call-sheet") res = await getCallSheet(db, tokenHash, countOpen);
+    else if (type === "brief") res = await getAssetBrief(db, tokenHash, countOpen);
     else if (action === "get") res = await getBoard(db, kind, tokenHash, countOpen);
     else if (action === "vote") res = await castVote(db, kind, tokenHash, body);
     else res = await getPhoto(db, kind, tokenHash, body);

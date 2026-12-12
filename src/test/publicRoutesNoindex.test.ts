@@ -22,6 +22,7 @@ const PUBLIC_PREFIXES = [
   "/cast",
   "/locations-board",
   "/call-sheet",
+  "/brief",
   "/creatorapply",
   "/actorapply",
   "/crewapply",
@@ -46,7 +47,7 @@ describe("public token routes are not indexed", () => {
     expect(groups.length).toBeGreaterThan(0);
     for (const group of groups) {
       for (const prefix of PUBLIC_PREFIXES) {
-        const line = /^(\/approve|\/cast|\/locations-board|\/call-sheet|\/public\/reports|\/briefs\/share|\/shared\/ad-board|\/vault\/share)$/.test(prefix)
+        const line = /^(\/approve|\/cast|\/locations-board|\/call-sheet|\/brief|\/public\/reports|\/briefs\/share|\/shared\/ad-board|\/vault\/share)$/.test(prefix)
           ? `Disallow: ${prefix}/`
           : `Disallow: ${prefix}`;
         expect(group, `${prefix} in group`).toContain(line);

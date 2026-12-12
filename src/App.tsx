@@ -70,6 +70,7 @@ const PublicVaultItemPage = lazy(() => import("./pages/PublicVaultItemPage"));
 const PublicBoardPage = lazy(() => import("./features/public-links/PublicBoardPage"));
 const PublicLocationBoardPage = lazy(() => import("./features/public-links/PublicLocationBoardPage"));
 const PublicCallSheetPage = lazy(() => import("./features/public-links/PublicCallSheetPage"));
+const PublicAssetBriefPage = lazy(() => import("./features/public-links/PublicAssetBriefPage"));
 const PublicApplyPage = lazy(() => import("./features/public-links/PublicApplyPage"));
 const PublicCrewApplyPage = lazy(() => import("./features/public-links/PublicCrewApplyPage"));
 const BookmarkletReceiver = lazy(() => import("./pages/BookmarkletReceiver"));
@@ -305,6 +306,11 @@ const App = () => {
                   <Route path="/call-sheet/:token" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicCallSheetPage />
+                    </Suspense>
+                  } />
+                  <Route path="/brief/:token" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicAssetBriefPage />
                     </Suspense>
                   } />
                   <Route path="/creatorapply" element={
