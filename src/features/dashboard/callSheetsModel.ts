@@ -5,6 +5,7 @@
 // staff-only rate and internal notes). The per-talent lines live in
 // call_sheet_talent_entries (migration 20261110220001), one line per talent
 // confirmed onto the sheet's shoot. Pure helpers only.
+import { CAMERA_MOTION_OPTIONS, SHOT_LENS_MAX_LENGTH, SHOT_SUPPORT_OPTIONS, type ShotTechnicalFields } from "@/lib/shotTechnicalFields";
 import { publicLinkUrl } from "@/features/public-links/publicLinkApi";
 import { fmtDate } from "@/lib/formatters";
 import { invoiceFormLink } from "./invoicesModel";
@@ -48,6 +49,11 @@ export interface CallSheet {
   call_sheet_notes?: SheetNote[];
   call_sheet_role_notes?: SheetRoleNote[];
   call_sheet_talent_assets?: TalentAsset[];
+  /** US-015 prop checklist. */
+  call_sheet_props?: SheetProp[];
+  /** US-016 gear checklist and its review mark. */
+  call_sheet_gear?: SheetGear[];
+  call_sheet_gear_reviews?: GearReview | GearReview[] | null;
 }
 
 export interface SheetShoot {
@@ -238,7 +244,7 @@ export interface ShootAsset {
   created_at: string;
 }
 
-export interface SheetShot {
+export interface SheetShot extends ShotTechnicalFields {
   id: string;
   shoot_asset_id: string | null;
   position: number;
@@ -271,8 +277,8 @@ export type RoleKey = "director" | "production" | "camera";
 /** The role sections on the public sheet (US-014), in the order they print. */
 export const ROLE_SECTIONS: { key: RoleKey; label: string; checklist: string | null }[] = [
   { key: "director", label: "Director", checklist: null },
-  { key: "production", label: "Production/props", checklist: "Prop checklist" },
-  { key: "camera", label: "Camera/gear", checklist: "Gear checklist" },
+  { key: "production", label: "Production/props", checklist: null },
+  { key: "camera", label: "Camera/gear", checklist: null },
 ];
 
 export interface SheetRoleNote {
@@ -362,12 +368,21 @@ export interface ShotForm {
   shoot_asset_id: string;
   description: string;
   est_minutes: string;
+  lens: string;
+  support: string;
+  camera_motion: string;
 }
 
-export const EMPTY_SHOT_FORM: ShotForm = { shoot_asset_id: "", description: "", est_minutes: "" };
+export const EMPTY_SHOT_FORM: ShotForm = { shoot_asset_id: "", description: "", est_minutes: "", lens: "", support: "", camera_motion: "" };
+
+export interface ShotFields extends ShotTechnicalFields {
+  shoot_asset_id: string | null;
+  description: string;
+  est_minutes: number | null;
+}
 
 /** Checks a shot the way the table will. */
-export function formToShot(f: ShotForm): { shoot_asset_id: string | null; description: string; est_minutes: number | null } {
+export function formToShot(f: ShotForm): ShotFields {
   const description = f.description.trim();
   if (!description) throw new Error("Describe the shot.");
   if (description.length > 1000) throw new Error("A shot description must be 1000 characters or fewer.");
@@ -377,7 +392,18 @@ export function formToShot(f: ShotForm): { shoot_asset_id: string | null; descri
     est = Number(raw);
     if (!Number.isInteger(est) || est < 0 || est > 1440) throw new Error("Enter the time estimate as whole minutes.");
   }
-  return { shoot_asset_id: f.shoot_asset_id || null, description, est_minutes: est };
+  const lens = f.lens.trim();
+  if (lens.length > SHOT_LENS_MAX_LENGTH) throw new Error(`Enter a lens of ${SHOT_LENS_MAX_LENGTH} characters or fewer.`);
+  if (f.support && !SHOT_SUPPORT_OPTIONS.some((o) => o.value === f.support)) throw new Error("Select a camera support.");
+  if (f.camera_motion && !CAMERA_MOTION_OPTIONS.some((o) => o.value === f.camera_motion)) throw new Error("Select a camera motion.");
+  return {
+    shoot_asset_id: f.shoot_asset_id || null,
+    description,
+    est_minutes: est,
+    lens: lens || null,
+    support: f.support || null,
+    camera_motion: f.camera_motion || null,
+  };
 }
 
 /** Planned start of each shot ("HH:MM"), from the first block's start or the call time, adding each estimate. */
@@ -413,3 +439,72 @@ export function parsePersonNumber(v: string): number | null {
   return n;
 }
 
+// ------------------------------------------------------------------ prop checklist (US-015)
+
+export type PropSourcing = "shipped_to_studio" | "buy_in_person";
+
+export const SOURCING_OPTIONS: { value: PropSourcing; label: string }[] = [
+  { value: "shipped_to_studio", label: "Shipped to studio" },
+  { value: "buy_in_person", label: "Buy in person" },
+];
+
+export interface SheetProp {
+  id: string;
+  shoot_asset_id: string | null;
+  item: string;
+  quantity: number;
+  sourcing: PropSourcing | null;
+  have_it: boolean;
+  prop_id: string | null;
+  origin: "ai" | "staff";
+  edited: boolean;
+  position: number;
+}
+
+export function sortProps(props: SheetProp[]): SheetProp[] {
+  return [...props].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+}
+
+/** "Do we have everything?": green only when every prop is checked; otherwise what is missing. */
+export function propsStatus(props: SheetProp[]): { ready: boolean; missing: string[] } {
+  const missing = sortProps(props).filter((p) => !p.have_it).map((p) => (p.quantity > 1 ? `${p.quantity} x ${p.item}` : p.item));
+  return { ready: props.length > 0 && missing.length === 0, missing };
+}
+
+/** Checks a prop line the way the table will. */
+export function formToProp(item: string, quantity: string): { item: string; quantity: number } {
+  const name = item.replace(/\s+/g, " ").trim();
+  if (!name) throw new Error("Name the prop.");
+  if (name.length > 300) throw new Error("A prop name must be 300 characters or fewer.");
+  const q = quantity.trim() ? Number(quantity) : 1;
+  if (!Number.isInteger(q) || q < 1 || q > 999) throw new Error("The quantity must be a whole number from 1 to 999.");
+  return { item: name, quantity: q };
+}
+
+// ------------------------------------------------------------------ gear checklist (US-016)
+
+export interface SheetGear {
+  id: string;
+  item: string;
+  quantity: number;
+  category: string | null;
+  packed: boolean;
+  origin: "ai" | "staff";
+  edited: boolean;
+  position: number;
+}
+
+export interface GearReview {
+  reviewed_by: string | null;
+  reviewed_at: string;
+}
+
+export function sortGear(gear: SheetGear[]): SheetGear[] {
+  return [...gear].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+}
+
+/** PostgREST returns a one-to-one embed as an object, an array or null; this always gives the row or null. */
+export function gearReviewOf(sheet: { call_sheet_gear_reviews?: GearReview | GearReview[] | null }): GearReview | null {
+  const r = sheet.call_sheet_gear_reviews;
+  return Array.isArray(r) ? r[0] ?? null : r ?? null;
+}

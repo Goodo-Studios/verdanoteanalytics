@@ -10,16 +10,20 @@ import { generateBoardToken } from "./approvalBoardsModel";
 import { loadLinkStats } from "./approvalBoardsApi";
 import type { LinkStat } from "@/features/public-links/linkStats";
 import { ensureBriefLink } from "@/features/public-links/briefLinkApi";
-import type { CrewOption, LocationArgs, SheetArgs, SheetShoot, ShootCasting, TalentArgs } from "./callSheetsModel";
+import { supabase } from "@/integrations/supabase/client";
+import { edgeFunctionError } from "@/lib/edgeFunctionError";
+import type { CrewOption, LocationArgs, SheetArgs, SheetProp, SheetShoot, ShootCasting, ShotFields, TalentArgs } from "./callSheetsModel";
 
 const SHOOT_COLUMNS =
   "id, client_slug, shoot_date, location, location_id, notes, " +
   "shoot_assets(id, clickup_task_id, asset_name, client_slug, position, created_at), shoot_schedule_blocks(start_time), " +
   "call_sheets(id, shoot_id, token, call_time, wrap_time_estimate, general_notes, location_name, location_address, entry_instructions, parking_instructions, wifi, location_contact, nearest_hospital, revoked, created_at, updated_at, " +
   "call_sheet_crew(crew_member_id), call_sheet_talent_entries(actor_assignment_id, call_time, wardrobe, talent_notes, rate_note, internal_note, person_number, updated_at), " +
-  "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by), " +
+  "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by, lens, support, camera_motion), " +
   "call_sheet_scripts(shoot_asset_id, body, updated_at), call_sheet_notes(id, body, kind, author, created_at), " +
-  "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id))";
+  "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id), " +
+  "call_sheet_props(id, shoot_asset_id, item, quantity, sourcing, have_it, prop_id, origin, edited, position), " +
+  "call_sheet_gear(id, item, quantity, category, packed, origin, edited, position), call_sheet_gear_reviews(reviewed_by, reviewed_at))";
 
 export interface CallSheetsData {
   shoots: SheetShoot[];
@@ -105,12 +109,12 @@ export async function removeTalentLine(sheetId: string, assignmentId: string): P
 // staff row rules (migration 20261221073001). One location box and a talent person's number and
 // assets go through set_call_sheet_location_field and set_call_sheet_talent_section.
 
-export async function addShot(sheetId: string, position: number, s: { shoot_asset_id: string | null; description: string; est_minutes: number | null }): Promise<void> {
+export async function addShot(sheetId: string, position: number, s: ShotFields): Promise<void> {
   const row = await unwrapOne(db.from("call_sheet_shots").insert<{ id: string }[]>({ call_sheet_id: sheetId, position, ...s }).select("id").maybeSingle());
   if (!row) throw new DashboardError({ message: "The shot was not added." });
 }
 
-export async function updateShot(id: string, patch: Partial<{ shoot_asset_id: string | null; description: string; est_minutes: number | null; got_it: boolean; position: number }>): Promise<void> {
+export async function updateShot(id: string, patch: Partial<ShotFields & { got_it: boolean; position: number }>): Promise<void> {
   const row = await unwrapOne(db.from("call_sheet_shots").update(patch).eq("id", id).select("id").maybeSingle());
   if (!row) throw new DashboardError({ message: "That shot no longer exists." });
 }
@@ -173,3 +177,83 @@ export async function saveTalentSection(sheetId: string, assignmentId: string, p
   for (const a of assets) await ensureBriefLink(a.clickup_task_id, a.client_slug);
 }
 
+// ------------------------------------------------------------------ prop checklist (US-015)
+// Drafted by the generate-prop-list edge function from the linked assets' briefs and scripts;
+// people edit, add, delete, set sourcing, check and link rows straight in call_sheet_props under the
+// staff row rules. The model never sets sourcing or "have it".
+
+export type PropDraftResult = { items: number } | { hasEdits: number };
+
+/** Drafts the sheet's prop list. Answers { hasEdits } instead when people changed props and replaceEdited is false. */
+export async function generateProps(sheetId: string, replaceEdited: boolean): Promise<PropDraftResult> {
+  const { data, error } = await supabase.functions.invoke("generate-prop-list", { body: { call_sheet_id: sheetId, replace_edited: replaceEdited } });
+  if (error) {
+    const ctx = (error as { context?: unknown }).context;
+    if (ctx instanceof Response) {
+      const body = await ctx.clone().json().catch(() => null) as { error?: string; message?: string; count?: number } | null;
+      if (ctx.status === 409 && body?.error === "has_edits") return { hasEdits: Number(body.count) || 1 };
+      if (body?.message) throw new DashboardError({ message: body.message });
+    }
+    throw new DashboardError({ message: await edgeFunctionError(error, "The prop list could not be drafted.") });
+  }
+  return { items: Number((data as { items?: unknown } | null)?.items) || 0 };
+}
+
+export async function addProp(sheetId: string, position: number, p: { item: string; quantity: number; shoot_asset_id: string | null }): Promise<void> {
+  await unwrap(db.from("call_sheet_props").insert({ call_sheet_id: sheetId, position, origin: "staff", ...p }).select("id"));
+}
+
+export async function updateProp(id: string, patch: Partial<{ item: string; quantity: number; shoot_asset_id: string | null; sourcing: SheetProp["sourcing"]; have_it: boolean; prop_id: string | null }>): Promise<void> {
+  const row = await unwrapOne(db.from("call_sheet_props").update(patch).eq("id", id).select("id").maybeSingle());
+  if (!row) throw new DashboardError({ message: "That prop no longer exists." });
+}
+
+export async function removeProp(id: string): Promise<void> {
+  await unwrap(db.from("call_sheet_props").delete().eq("id", id).select("id"));
+}
+
+/** Rows of the Props page, to link a checklist line to a prop the studio already has. */
+export async function loadPropOptions(): Promise<{ id: string; name: string }[]> {
+  return unwrap(db.from("props").select<{ id: string; name: string }[]>("id, name").order("name"));
+}
+
+// ------------------------------------------------------------------ gear checklist (US-016)
+// Drafted by generate-gear-list from the shot list (and by its daily run two days before a shoot);
+// Ricky and the rest of staff edit, add, remove and pack rows in call_sheet_gear, and mark the list
+// reviewed in call_sheet_gear_reviews, under the staff row rules.
+
+export type GearDraftResult = { items: number } | { hasEdits: number; reviewed: boolean };
+
+export async function generateGear(sheetId: string, replace: boolean): Promise<GearDraftResult> {
+  const { data, error } = await supabase.functions.invoke("generate-gear-list", { body: { call_sheet_id: sheetId, replace } });
+  if (error) {
+    const ctx = (error as { context?: unknown }).context;
+    if (ctx instanceof Response) {
+      const body = await ctx.clone().json().catch(() => null) as { error?: string; message?: string; count?: number; reviewed?: boolean } | null;
+      if (ctx.status === 409 && body?.error === "has_edits") return { hasEdits: Number(body.count) || 0, reviewed: body.reviewed === true };
+      if (body?.message) throw new DashboardError({ message: body.message });
+    }
+    throw new DashboardError({ message: await edgeFunctionError(error, "The gear list could not be drafted.") });
+  }
+  return { items: Number((data as { items?: unknown } | null)?.items) || 0 };
+}
+
+export async function addGear(sheetId: string, position: number, g: { item: string; quantity: number }): Promise<void> {
+  await unwrap(db.from("call_sheet_gear").insert({ call_sheet_id: sheetId, position, origin: "staff", ...g }).select("id"));
+}
+
+export async function updateGear(id: string, patch: Partial<{ item: string; quantity: number; packed: boolean }>): Promise<void> {
+  const row = await unwrapOne(db.from("call_sheet_gear").update(patch).eq("id", id).select("id").maybeSingle());
+  if (!row) throw new DashboardError({ message: "That gear item no longer exists." });
+}
+
+export async function removeGear(id: string): Promise<void> {
+  await unwrap(db.from("call_sheet_gear").delete().eq("id", id).select("id"));
+}
+
+/** Marks the gear list reviewed by the signed-in staff member (the database records who and when). */
+export async function markGearReviewed(sheetId: string): Promise<void> {
+  const rows = await unwrap(db.from("call_sheet_gear_reviews").update<{ call_sheet_id: string }[]>({ reviewed_at: new Date().toISOString() }).eq("call_sheet_id", sheetId).select("call_sheet_id"));
+  if (rows.length) return;
+  await unwrap(db.from("call_sheet_gear_reviews").insert({ call_sheet_id: sheetId }).select("call_sheet_id"));
+}

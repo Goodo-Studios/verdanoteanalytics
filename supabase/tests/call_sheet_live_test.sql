@@ -6,7 +6,7 @@
 -- Everything is made up.
 
 BEGIN;
-SELECT plan(45);
+SELECT plan(51);
 
 -- ---------------------------------------------------------------- fixtures
 INSERT INTO auth.users (id, email) VALUES
@@ -62,6 +62,14 @@ SELECT is((SELECT got_it_by FROM public.call_sheet_shots WHERE id = 'c9000000-00
 SELECT ok((SELECT got_it_at IS NOT NULL FROM public.call_sheet_shots WHERE id = 'c9000000-0000-4000-8000-0000000000d1'), 'and when');
 SELECT lives_ok($$UPDATE public.call_sheet_shots SET position = 5 WHERE id = 'c9000000-0000-4000-8000-0000000000d1'$$, 'staff reorder a shot');
 SELECT is((SELECT got_it_by FROM public.call_sheet_shots WHERE id = 'c9000000-0000-4000-8000-0000000000d1'), 'c9000000-0000-4000-8000-000000000002'::uuid, 'reordering keeps who ticked it');
+SELECT lives_ok($$UPDATE public.call_sheet_shots SET lens = '25mm', support = 'dolly', camera_motion = 'push in'
+  WHERE id = 'c9000000-0000-4000-8000-0000000000d1'$$, 'staff save lens, support and motion on an authored shot');
+SELECT throws_ok($$UPDATE public.call_sheet_shots SET support = 'invalid' WHERE id = 'c9000000-0000-4000-8000-0000000000d1'$$,
+  '23514', NULL, 'unknown support is rejected');
+SELECT throws_ok($$UPDATE public.call_sheet_shots SET camera_motion = 'invalid' WHERE id = 'c9000000-0000-4000-8000-0000000000d1'$$,
+  '23514', NULL, 'unknown camera motion is rejected');
+SELECT throws_ok($$UPDATE public.call_sheet_shots SET lens = repeat('x', 41) WHERE id = 'c9000000-0000-4000-8000-0000000000d1'$$,
+  '23514', NULL, 'overlong lens labels are rejected');
 SELECT lives_ok($$INSERT INTO public.call_sheet_scripts (call_sheet_id, shoot_asset_id, body) VALUES ('c9000000-0000-4000-8000-0000000000f1', 'c9000000-0000-4000-8000-0000000000a1', 'Hi, I''m Ada.')$$, 'staff save a script');
 SELECT throws_ok($$INSERT INTO public.call_sheet_scripts (call_sheet_id, shoot_asset_id, body) VALUES ('c9000000-0000-4000-8000-0000000000f1', 'c9000000-0000-4000-8000-0000000000a3', 'x')$$, '22023', NULL, 'a script cannot name an asset of another shoot');
 SELECT lives_ok($$INSERT INTO public.call_sheet_notes (call_sheet_id, body, kind) VALUES ('c9000000-0000-4000-8000-0000000000f1', 'Wi-Fi is now Loft5G', 'change')$$, 'staff log a change');
@@ -88,6 +96,10 @@ SELECT is((SELECT v #>> '{talent,0,wardrobe}' FROM j) || ' ' || (SELECT v #>> '{
   'Blue denim 1 c90-actor@example.test', 'it shows wardrobe, person number and email');
 SELECT is((SELECT jsonb_agg(x ->> 'description') FROM j, jsonb_array_elements(v -> 'shots') x), '["Close-up of label", "B-roll of hands", "Wide of kitchen"]'::jsonb, 'shots come in running order');
 SELECT is((SELECT v #> '{shots,2}' ? 'got_it_by' FROM j), false, 'who ticked a shot stays staff only');
+SELECT is((SELECT (v #>> '{shots,2,lens}') || ' / ' || (v #>> '{shots,2,support}') || ' / ' || (v #>> '{shots,2,camera_motion}') FROM j),
+  '25mm / dolly / push in', 'the public token read includes the authored camera fields');
+SELECT is((SELECT v #> '{shots,0}' ?| ARRAY['lens', 'support', 'camera_motion'] FROM j), false,
+  'the public token read preserves the shape of earlier shots');
 SELECT is((SELECT v #>> '{assets,0,brief_token}' FROM j), 'c90BriefToken0000000000000000000000000000000001', 'an asset carries its live brief link');
 SELECT is((SELECT v #>> '{roles,director}' FROM j) || ' / ' || (SELECT v #>> '{notes,0,kind}' FROM j) || ' / ' || (SELECT v #>> '{location,wifi}' FROM j),
   'Slow push-ins / change / Loft5G / sunny', 'role notes, the change log and the typed Wi-Fi are on the sheet');

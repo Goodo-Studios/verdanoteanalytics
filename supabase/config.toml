@@ -434,6 +434,16 @@ verify_jwt = true
 [functions.meeting-recaps]
 verify_jwt = true
 
+# US-015 prop checklist drafted from a call sheet's briefs. Builder or employee login; gated inside.
+[functions.generate-prop-list]
+verify_jwt = true
+
+# US-016 gear checklist drafted from a call sheet's shot list. A builder or employee login for one
+# sheet, or the daily pg_cron job with the Vault service key (an sb_secret key, not a JWT, so the
+# gateway check is off and the function checks the caller itself).
+[functions.generate-gear-list]
+verify_jwt = false
+
 # Push to ClickUp. Builder or employee login; gated inside the function.
 [functions.push-brief-to-clickup]
 verify_jwt = true
