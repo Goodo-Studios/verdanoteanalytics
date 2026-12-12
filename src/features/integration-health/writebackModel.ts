@@ -67,3 +67,13 @@ export function isOverview(v: unknown): v is WritebackOverview {
   const o = v as WritebackOverview | null;
   return !!o && typeof o === "object" && typeof o.enabled === "boolean" && !!o.counts && Array.isArray(o.failures) && Array.isArray(o.clashes);
 }
+
+/** The allowed lists in words: "project-views" stands for every client Project View list (US-023). */
+export function allowedListsText(ids: string[]): string {
+  if (ids.length === 0) return "no lists";
+  const parts: string[] = [];
+  if (ids.includes("project-views")) parts.push("every client Project View list (the production lists)");
+  const named = ids.filter((id) => id !== "project-views");
+  if (named.length > 0) parts.push(`ClickUp list${named.length === 1 ? "" : "s"} ${named.join(", ")}`);
+  return parts.join(" and ");
+}

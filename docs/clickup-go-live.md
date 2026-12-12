@@ -204,7 +204,15 @@ The script never changes or deletes an existing webhook or any task.
 
 If the board is empty for a client that has ClickUp work: check `unmatchedFolders` in the last sync answer, then `no_board_account` (the client needs exactly one linked ad account), then `unknownStatuses`.
 
-## Step 9. Write-back (off until the owner says go)
+## Step 9. Write-back
+
+**State on production since 2026-12-12 (US-023, Matthew's decision of 2026-12-11: asset status lives in ClickUp, shows in Verdanote, and syncs both ways):** `CLICKUP_WRITEBACK_ENABLED=true` and `CLICKUP_WRITEBACK_LIST_IDS=project-views,901423283756`. The word `project-views` allows every "{Client} Project View" list in the Client Operations space (the production lists where assets live, the same rule as `os_tasks.is_asset`), so a new client's list is covered without touching the secret. `901423283756` is the internal "OS write-back test" list. Guidelines, Meeting Calls and every other list stay held. Read-only ending clients (Cattasaurus, Marek, Miracle, Royo) are skipped by the worker. `CLICKUP_WRITES` is not set, so the write guard allows production writes.
+
+The other direction: the ClickUp webhook applies each change within seconds. An event that fails (usually a ClickUp 429 during a burst of changes) is retried by the same every-minute `clickup-writeback` run: up to 10 tasks per run, GET only, for 6 hours and at most 6 failures in a row, after which the nightly copy catches it. The run's answer reports this as `refresh`. Staff see the status beside each linked asset on shoots (Production calendar) and on Creators > Tracking rows, re-read every minute, and change it in the asset's task panel.
+
+Loop safety: changes applied from ClickUp use the service role, which the outbox triggers never queue; the webhook ignores the echo of our own write (ClickUp's `date_updated` no newer than our last write); a field with an app change still waiting keeps the app value until the writer compares both sides. Both sides changed the same field: the later change wins by timestamp, and the clash is logged in `os_clickup_clashes` and shown on Integration health.
+
+The original runbook for turning it on follows.
 
 Write-back sends changes made in the app (status, due date, strategist, producer, editor, description, priority, start date, custom fields, comments, client decisions) to ClickUp. Everything is queued in `os_clickup_outbox`. Changes made by the sync or the webhook are never queued.
 

@@ -1,7 +1,7 @@
 // Editing a task from the task modal. Both writes go through the staff rules of os_tasks. Edits
-// to a task that comes from ClickUp are queued for write-back by the database (OS-017); that
-// stays off until it is switched on in the functions' settings, so an edit here is saved in the
-// app only for now.
+// to a task that comes from ClickUp are queued for write-back by the database (OS-017) and sent to
+// ClickUp within about a minute for the lists write-back is on for (US-023: every client Project
+// View list); on other lists they are saved in the app only.
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 

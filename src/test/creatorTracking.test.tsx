@@ -21,6 +21,9 @@ const loadBrandsAndTeam = vi.fn();
 vi.mock("@/features/dashboard/creatorTrackingApi", () => api);
 vi.mock("@/features/dashboard/api", () => ({ loadBrandsAndTeam: () => loadBrandsAndTeam() }));
 vi.mock("@/contexts/ClientSelectionContext", () => ({ useSelectedClientSlug: () => selected.slug }));
+vi.mock("@/hooks/useTaskStatuses", () => ({
+  useAssetStatuses: () => ({ data: new Map([["cu-1", { clickupTaskId: "cu-1", status: "editing", name: "Editing", color: "#f8ae00", stuck: false }]]) }),
+}));
 vi.mock("@/features/home/OpenAssetPanel", () => ({
   OpenAssetPanel: ({ clickupTaskId }: { clickupTaskId: string | null }) => (clickupTaskId ? <div data-testid="asset-panel">{clickupTaskId}</div> : null),
 }));
@@ -176,6 +179,8 @@ describe("Creator tracking page", () => {
     fireEvent.click(await screen.findByText("December Asset 1"));
     expect((await screen.findByTestId("asset-panel")).textContent).toBe("cu-1");
     expect(within(screen.getByTestId("cell-late-asset_name")).getByRole("button", { name: "Copy brief link" })).toBeTruthy();
+    // US-023: the linked asset shows its current ClickUp status.
+    expect(within(screen.getByTestId("cell-late-asset_name")).getByTestId("asset-status-cu-1").textContent).toContain("Editing");
     const cell = screen.getByTestId("cell-green-asset_name");
     expect(within(cell).getByText(/No asset linked/)).toBeTruthy();
     fireEvent.click(within(cell).getByText("link"));
