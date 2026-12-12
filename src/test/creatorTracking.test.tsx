@@ -175,6 +175,7 @@ describe("Creator tracking page", () => {
     renderAt();
     fireEvent.click(await screen.findByText("December Asset 1"));
     expect((await screen.findByTestId("asset-panel")).textContent).toBe("cu-1");
+    expect(within(screen.getByTestId("cell-late-asset_name")).getByRole("button", { name: "Copy brief link" })).toBeTruthy();
     const cell = screen.getByTestId("cell-green-asset_name");
     expect(within(cell).getByText(/No asset linked/)).toBeTruthy();
     fireEvent.click(within(cell).getByText("link"));
