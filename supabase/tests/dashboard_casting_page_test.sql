@@ -13,7 +13,7 @@
 -- castings name the talent, so no client login reads either, not even its own.
 
 BEGIN;
-SELECT plan(25);
+SELECT plan(32);
 
 -- ---------------------------------------------------------------- fixtures
 INSERT INTO auth.users (id, email) VALUES
@@ -39,6 +39,9 @@ INSERT INTO public.actor_assignments (id, actor_id, client_slug, stage) VALUES
   ('c5600000-0000-4000-8000-0000000000d1', 'c5600000-0000-4000-8000-0000000000a1', 'c56-alpha', 'shortlisted'),
   ('c5600000-0000-4000-8000-0000000000d2', 'c5600000-0000-4000-8000-0000000000a2', 'c56-alpha', 'shortlisted'),
   ('c5600000-0000-4000-8000-0000000000d3', 'c5600000-0000-4000-8000-0000000000a3', 'c56-beta', 'shortlisted');
+-- US-031: a shoot on client B for the one-step cast.
+INSERT INTO public.shoots (id, client_slug, shoot_date, location) VALUES
+  ('c5600000-0000-4000-8000-0000000000e1', 'c56-beta', current_date + 5, 'C56 Loft');
 INSERT INTO public.approval_boards (id, client_slug, board_type, token, expires_at) VALUES
   ('c5600000-0000-4000-8000-0000000000b1', 'c56-alpha', 'actors', 'c56SecretCastingToken000000000000000000000000001', now() + interval '7 days');
 INSERT INTO public.actor_approval_votes (board_id, assignment_id, vote, voted_by) VALUES
@@ -58,6 +61,7 @@ SELECT lives_ok($$UPDATE public.actor_assignments SET stage = 'booked'$$, 'clien
 SELECT throws_ok($$INSERT INTO public.approval_boards (client_slug, board_type, token, expires_at) VALUES ('c56-alpha', 'actors', 'clientmade', now() + interval '1 day')$$, '42501', NULL, 'client A cannot make a casting link');
 SELECT throws_ok($$INSERT INTO public.actor_approval_votes (board_id, assignment_id, vote) VALUES ('c5600000-0000-4000-8000-0000000000b1', 'c5600000-0000-4000-8000-0000000000d1', 'down')$$, '42501', NULL, 'client A cannot vote through the table');
 SELECT throws_ok($$SELECT public.apply_actor_approval_votes('c56-alpha', '[]'::jsonb)$$, '42501', NULL, 'client A is refused apply_actor_approval_votes');
+SELECT throws_ok($$SELECT public.cast_actor_onto_shoot('c5600000-0000-4000-8000-0000000000a1', 'c5600000-0000-4000-8000-0000000000e1')$$, '42501', NULL, 'client A is refused cast_actor_onto_shoot');
 
 SELECT set_config('request.jwt.claim.sub', 'c5600000-0000-4000-8000-000000000004', true);
 SELECT is((SELECT count(*)::int FROM public.actor_assignments), 0, 'client B (member of the client) reads no castings');
@@ -84,6 +88,16 @@ SELECT is(
   2, 'employee applies the client''s two decisions');
 SELECT is((SELECT string_agg(stage, ',' ORDER BY id) FROM public.actor_assignments WHERE id IN ('c5600000-0000-4000-8000-0000000000d1', 'c5600000-0000-4000-8000-0000000000d2')), 'client_approved,declined', 'up moves to client approved, down to declined');
 SELECT lives_ok($$UPDATE public.approval_boards SET revoked = true WHERE id = 'c5600000-0000-4000-8000-0000000000b1'$$, 'employee revokes the casting link');
+
+-- ---------------------------------------------------------------- one-step cast onto a shoot (US-031)
+SELECT lives_ok($$SELECT public.cast_actor_onto_shoot('c5600000-0000-4000-8000-0000000000a1', 'c5600000-0000-4000-8000-0000000000e1')$$, 'employee casts an actor with no casting on the client straight onto its shoot');
+SELECT is(
+  (SELECT stage || ',' || shoot_id::text || ',' || (scheduled_shoot_date = current_date + 5)::text || ',' || shoot_location FROM public.actor_assignments WHERE actor_id = 'c5600000-0000-4000-8000-0000000000a1' AND client_slug = 'c56-beta'),
+  'booked,c5600000-0000-4000-8000-0000000000e1,true,C56 Loft', 'the one step made the casting at booked and confirmed it with the shoot''s date and location');
+SELECT throws_ok($$SELECT public.cast_actor_onto_shoot('c5600000-0000-4000-8000-0000000000a1', 'c5600000-0000-4000-8000-0000000000e1')$$, '23505', 'This actor is already confirmed on this shoot.', 'casting the same actor onto the same shoot again is refused');
+SELECT is((SELECT count(*)::int FROM public.actor_assignments WHERE actor_id = 'c5600000-0000-4000-8000-0000000000a1' AND client_slug = 'c56-beta'), 1, 'and no second casting was made');
+SELECT lives_ok($$SELECT public.cast_actor_onto_shoot('c5600000-0000-4000-8000-0000000000a3', 'c5600000-0000-4000-8000-0000000000e1')$$, 'an actor already cast on the client is confirmed onto the shoot');
+SELECT is((SELECT stage || ',' || shoot_id::text FROM public.actor_assignments WHERE id = 'c5600000-0000-4000-8000-0000000000d3'), 'shortlisted,c5600000-0000-4000-8000-0000000000e1', 'their existing casting is reused and keeps its stage');
 
 SELECT * FROM finish();
 ROLLBACK;

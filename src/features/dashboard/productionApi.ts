@@ -4,7 +4,7 @@
 // the casting's shoot (and its date and location) through
 // confirm_actor_for_shoot, which refuses a casting of another client.
 import { DashboardError, db, unwrap, unwrapOne } from "./api";
-import { likePattern, pickedToArgs, type AssetOption, type BlockArgs, type Casting, type Option, type PickedAsset, type Shoot, type ShootArgs } from "./productionModel";
+import { likePattern, pickedToArgs, type AssetOption, type BlockArgs, type Booking, type Casting, type Option, type PickedAsset, type Shoot, type ShootArgs } from "./productionModel";
 
 const SHOOT_COLUMNS =
   "id, client_slug, shoot_date, location, location_id, notes, shoot_schedule_blocks(id, label, start_time, end_time, location, notes, shoot_schedule_block_talent(actor_assignment_id), shoot_schedule_block_crew(crew_member_id)), call_sheets(id, revoked), shoot_assets(clickup_task_id, client_slug, asset_name, position)";
@@ -78,4 +78,53 @@ export async function searchClientAssets(clientSlug: string, query: string): Pro
 /** Replaces the shoot's linked assets with this list (US-008). ClickUp itself is never changed. */
 export async function setShootAssets(shootId: string, assets: PickedAsset[]): Promise<void> {
   await unwrap(db.rpc("set_shoot_assets", { p_shoot_id: shootId, p_assets: pickedToArgs(assets) }));
+}
+
+export interface ActorOption {
+  id: string;
+  name: string;
+  do_not_use_again: boolean;
+}
+
+interface BookingRow {
+  id: string;
+  actor_id: string;
+  shoot_id: string;
+  actors: { name: string } | null;
+  shoots: { client_slug: string; shoot_date: string } | null;
+}
+
+/** Every actor confirmed onto a shoot on `date`, across every client (US-031). */
+export async function loadBookingsOn(date: string): Promise<Booking[]> {
+  const rows = await unwrap(db.from("actor_assignments").select<BookingRow[]>("id, actor_id, shoot_id, actors(name), shoots!inner(client_slug, shoot_date)").eq("shoots.shoot_date", date));
+  return rows.flatMap((r) => r.shoots ? [{ assignment_id: r.id, actor_id: r.actor_id, actor_name: r.actors?.name ?? "Actor", client_slug: r.shoots.client_slug, shoot_id: r.shoot_id, shoot_date: r.shoots.shoot_date }] : []);
+}
+
+/** Roster actors whose name matches, for casting straight onto a shoot. At most 20. */
+export async function searchActors(q: string): Promise<ActorOption[]> {
+  const term = q.replace(/[%_\\,()]/g, " ").trim();
+  if (!term) return [];
+  return unwrap(db.from("actors").select<ActorOption[]>("id, name, do_not_use_again").ilike("name", `%${term}%`).order("name").range(0, 19));
+}
+
+/**
+ * Adds the actor to the shoot's client (at booked, unless already cast there)
+ * and confirms them onto the shoot in one call. Refuses an actor already
+ * confirmed on that shoot (23505).
+ */
+export async function castActorOntoShoot(actorId: string, shootId: string): Promise<void> {
+  await unwrap(db.rpc("cast_actor_onto_shoot", { p_actor_id: actorId, p_shoot_id: shootId }));
+}
+
+export interface UpcomingShoot {
+  id: string;
+  client_slug: string;
+  shoot_date: string;
+  location: string | null;
+  clients: { name: string } | null;
+}
+
+/** Shoots on or after `from`, soonest first, for the actor page's cast picker. */
+export async function loadUpcomingShoots(from: string): Promise<UpcomingShoot[]> {
+  return unwrap(db.from("shoots").select<UpcomingShoot[]>("id, client_slug, shoot_date, location, clients(name)").gte("shoot_date", from).order("shoot_date").range(0, 199));
 }

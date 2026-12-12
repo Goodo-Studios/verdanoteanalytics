@@ -5,7 +5,10 @@
 // headshot, photos and videos here (phase 6b, ./media).
 //
 // The casting list is read only here; casting is managed on the Casting page
-// and shoots on the Production calendar (step 5c). Not ported: reordering media.
+// and shoots on the Production calendar (step 5c). "Cast onto shoot" (US-031)
+// adds the actor to an upcoming shoot's client and confirms them onto it in one
+// step, warning first when they are already booked on another shoot that day.
+// Not ported: reordering media.
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -13,10 +16,12 @@ import { ErrorState, LoadingState, PageHeader, PageShell, SelectField, TextField
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError } from "./api";
 import { loadActorDetail, saveActor, type ActorDetail } from "./rosterApi";
+import { castActorOntoShoot, loadBookingsOn, loadUpcomingShoots, type UpcomingShoot } from "./productionApi";
+import { bookingWarning, busyOnDate, type Booking } from "./productionModel";
 import { HeadshotControl, MediaSection } from "./media/MediaSection";
 import { MEDIA_KINDS } from "./media/mediaModel";
 import { actorFormToPatch, actorStageLabel, actorToForm, safeHref, type ActorForm } from "./rosterModel";
-import { errorText, formatDay } from "./model";
+import { errorText, formatDay, todayValue } from "./model";
 import { EmbeddedShell } from "./RecordModal";
 
 const TEXT_FIELDS: { key: keyof ActorForm; label: string; type?: string }[] = [
@@ -30,6 +35,53 @@ const TEXT_FIELDS: { key: keyof ActorForm; label: string; type?: string }[] = [
   { key: "social_url", label: "Social link" },
   { key: "additional_social_url", label: "Second social link" },
 ];
+
+/** Pick an upcoming shoot and cast this actor onto it in one step (cast_actor_onto_shoot). */
+function CastOntoShoot({ actorId, actorName, onCast }: { actorId: string; actorName: string; onCast: (message: string) => Promise<void> }) {
+  const [shoots, setShoots] = useState<UpcomingShoot[] | null>(null);
+  const [shootId, setShootId] = useState("");
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    loadUpcomingShoots(todayValue(new Date())).then(setShoots, () => setShoots([]));
+  }, []);
+  const shoot = shoots?.find((x) => x.id === shootId) ?? null;
+  useEffect(() => {
+    let live = true;
+    setBookings([]);
+    if (shoot) loadBookingsOn(shoot.shoot_date).then((b) => { if (live) setBookings(b); }, () => undefined);
+    return () => { live = false; };
+  }, [shoot]);
+  const names = new Map((shoots ?? []).map((x) => [x.client_slug, x.clients?.name ?? x.client_slug]));
+  const clientName = (slug: string) => names.get(slug) ?? slug;
+  const already = shoot ? bookings.some((b) => b.actor_id === actorId && b.shoot_id === shoot.id) : false;
+  const other = shoot ? busyOnDate(bookings, shoot.shoot_date, shoot.id).get(actorId) : undefined;
+  const cast = async () => {
+    if (!shoot) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await castActorOntoShoot(actorId, shoot.id);
+      setShootId("");
+      await onCast(`${actorName} cast onto the ${clientName(shoot.client_slug)} shoot on ${formatDay(shoot.shoot_date)}.`);
+    } catch (e) {
+      setError(e instanceof DashboardError ? errorText(e.code, e.message) : "The actor was not cast.");
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="mt-2 space-y-1" data-testid="cast-onto-shoot">
+      <div className="flex flex-wrap items-end gap-2">
+        <SelectField label="Cast onto shoot" className="w-72" value={shootId} disabled={!shoots || busy} onChange={(e) => setShootId(e.target.value)} placeholder={shoots && shoots.length === 0 ? "No upcoming shoots" : "Pick an upcoming shoot"} options={(shoots ?? []).map((x) => ({ value: x.id, label: `${formatDay(x.shoot_date)}, ${x.clients?.name ?? x.client_slug}${x.location ? `, ${x.location}` : ""}` }))} />
+        <Button type="button" size="sm" disabled={!shoot || busy || already} onClick={() => void cast()}>{busy ? "Casting..." : "Cast onto shoot"}</Button>
+      </div>
+      {already && <p className="text-xs text-muted-foreground">{actorName} is already confirmed on this shoot.</p>}
+      {other && <p role="note" className="text-xs text-amber-800">Double-booking: {bookingWarning(actorName, other, clientName)}</p>}
+      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    </div>
+  );
+}
 
 /** `embedded` is the modal on the Actors page: the id comes in as a prop and the back link is hidden. */
 export default function ActorDetailPage({ actorId, embedded = false }: { actorId?: string; embedded?: boolean } = {}) {
@@ -141,6 +193,12 @@ export default function ActorDetailPage({ actorId, embedded = false }: { actorId
           </ul>
         )}
         <p className="mt-2 text-xs text-muted-foreground">Change stages and casting links on the <Link to={`${prefix}/casting`} className="underline">Casting</Link> page and book shoots on the <Link to={`${prefix}/production-calendar`} className="underline">Production calendar</Link>.</p>
+      </section>
+
+      <section aria-label="Cast onto a shoot" className="rounded-lg border p-3">
+        <h2 className="text-sm font-semibold">Cast onto a shoot</h2>
+        <p className="mt-1 text-xs text-muted-foreground">Adds {a.name} to the shoot's client (at booked, if not cast there yet) and confirms them on the shoot.</p>
+        <CastOntoShoot actorId={a.id} actorName={a.name} onCast={async (m) => { setNotice(m); await load(); }} />
       </section>
 
       <MediaSection

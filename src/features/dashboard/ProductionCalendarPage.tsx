@@ -10,14 +10,18 @@
 // from more than one client on a shared day. The shoot dialogs have an Assets picker that searches
 // a client's ClickUp assets by name; each linked asset on the entry opens the asset's task panel.
 // The month view places shoots on their days; a day or the New shoot button opens
-// the shoot form. The list view is kept as a toggle. Not ported: the Google Calendar sync.
+// the shoot form. The list view is kept as a toggle. The day view (US-035) puts
+// one day's shoots on a time grid with their blocks placed by time. The shoot
+// form warns about actors already booked on its date with another client, and
+// any roster actor can be cast straight onto a shoot in one step (US-031,
+// cast_actor_onto_shoot). Not ported: the Google Calendar sync.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
-import { confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadCalendar, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type CalendarData } from "./productionApi";
+import { castActorOntoShoot, confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadBookingsOn, loadCalendar, searchActors, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type ActorOption, type CalendarData } from "./productionApi";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import {
   addPicked,
@@ -27,6 +31,14 @@ import {
   type PickedAsset,
   EMPTY_BLOCK_FORM,
   activeClientOptions,
+  bookingWarning,
+  bookingsFromCalendar,
+  busyOnDate,
+  dayHours,
+  minutesOf,
+  parseDay,
+  shiftDay,
+  type Booking,
   monthGrid,
   shootsByDay,
   EMPTY_SHOOT_FORM,
@@ -49,7 +61,7 @@ import {
   type ShootBlock,
   type ShootForm,
 } from "./productionModel";
-import { errorText, formatDay } from "./model";
+import { errorText, formatDay, todayValue } from "./model";
 
 const LINK_BTN = "h-auto p-0 text-xs";
 
@@ -114,8 +126,8 @@ function AssetPicker({ picked, brands, defaultClient, onChange }: {
   );
 }
 
-function ShootEditor({ initial, title, busy, brands, locations, fixedClient, onSave, onCancel }: {
-  initial: ShootForm; title: string; busy: boolean; brands: BrandOption[]; locations: Option[]; fixedClient: boolean; onSave: (f: ShootForm) => void; onCancel: () => void;
+function ShootEditor({ initial, title, busy, brands, locations, fixedClient, shootId = null, confirmed = [], clientName, onSave, onCancel }: {
+  initial: ShootForm; title: string; busy: boolean; brands: BrandOption[]; locations: Option[]; fixedClient: boolean; shootId?: string | null; confirmed?: Casting[]; clientName: (slug: string) => string; onSave: (f: ShootForm) => void; onCancel: () => void;
 }) {
   const [form, setForm] = useState(initial);
   const set = (patch: Partial<ShootForm>) => setForm((f) => ({ ...f, ...patch }));
@@ -130,11 +142,111 @@ function ShootEditor({ initial, title, busy, brands, locations, fixedClient, onS
         <TextField label="Shoot notes" className="sm:col-span-2" value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
         <AssetPicker picked={form.assets} brands={brands} defaultClient={form.client_slug} onChange={(assets) => set({ assets })} />
       </div>
+      <BookedThatDay date={form.shoot_date} shootId={shootId} confirmed={confirmed} clientName={clientName} />
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving..." : "Save shoot"}</Button>
         <Button type="button" size="sm" variant="outline" onClick={onCancel}>Cancel</Button>
       </div>
     </form>
+  );
+}
+
+/** Who is already booked on the form's date, across every client (US-031). Advisory: saving is never blocked. */
+function BookedThatDay({ date, shootId, confirmed, clientName }: { date: string; shootId: string | null; confirmed: Casting[]; clientName: (slug: string) => string }) {
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  useEffect(() => {
+    let live = true;
+    if (!parseDay(date)) {
+      setBookings([]);
+      return;
+    }
+    loadBookingsOn(date).then((b) => { if (live) setBookings(b); }, () => { if (live) setBookings([]); });
+    return () => { live = false; };
+  }, [date]);
+  const booked = busyOnDate(bookings, date, shootId);
+  if (booked.size === 0) return null;
+  const clashes = confirmed.flatMap((c) => { const other = booked.get(c.actor_id); return other ? [bookingWarning(c.actors?.name ?? "Actor", other, clientName)] : []; });
+  return (
+    <div role="note" aria-label="Already booked that day" data-testid="booked-that-day" className="rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900">
+      {clashes.map((w) => <p key={w} className="font-semibold">Double-booking: {w}</p>)}
+      <p><span className="font-semibold">Already booked that day:</span> {[...booked.values()].map((b) => `${b.actor_name} (${clientName(b.client_slug)})`).join(", ")}</p>
+    </div>
+  );
+}
+
+/** Find any roster actor and cast them onto this shoot in one step (cast_actor_onto_shoot). */
+function CastFromRoster({ shoot, booked, confirmedActorIds, disabled, clientName, onCast }: {
+  shoot: Shoot; booked: Map<string, Booking>; confirmedActorIds: Set<string>; disabled: boolean; clientName: (slug: string) => string; onCast: (a: ActorOption) => void;
+}) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<ActorOption[]>([]);
+  useEffect(() => {
+    let live = true;
+    if (q.trim().length < 2) {
+      setResults([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      searchActors(q).then((r) => { if (live) setResults(r); }, () => { if (live) setResults([]); });
+    }, 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [q]);
+  const shown = results.filter((a) => !confirmedActorIds.has(a.id));
+  return (
+    <div className="mt-1">
+      <TextField label={`Cast onto shoot ${shoot.id}`} hideLabel placeholder="Cast onto shoot: type an actor's name" className="w-64" value={q} onChange={(e) => setQ(e.target.value)} />
+      {shown.length > 0 && (
+        <ul aria-label={`Actors to cast onto shoot ${shoot.id}`} className="mt-1 space-y-0.5">
+          {shown.map((a) => {
+            const other = booked.get(a.id);
+            return (
+              <li key={a.id} className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={disabled} onClick={() => { onCast(a); setQ(""); }}>Cast {a.name}</Button>
+                {other && <span className="text-amber-800">{bookingWarning(a.name, other, clientName)}</span>}
+                {a.do_not_use_again && <span className="text-destructive">Marked do not use again</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** One day on a time grid: a column per shoot, its schedule blocks placed by time (US-035). */
+function DayGrid({ day, shoots, clientName }: { day: string; shoots: Shoot[]; clientName: (slug: string) => string }) {
+  if (shoots.length === 0) return <p className="text-sm text-muted-foreground">{`No shoots on ${formatDay(day)}.`}</p>;
+  const { startHour, endHour } = dayHours(shoots);
+  const HEAD = 24;
+  const height = (endHour - startHour) * 60 + HEAD;
+  const hours = Array.from({ length: endHour - startHour }, (_, i) => startHour + i);
+  return (
+    <div role="region" aria-label={`Schedule for ${formatDay(day)}`} data-testid="day-grid" className="overflow-x-auto rounded-lg border">
+      <div className="flex min-w-[36rem] text-xs">
+        <div className="relative w-16 shrink-0 border-r" style={{ height }}>
+          {hours.map((h) => (
+            <div key={h} className="absolute right-1 text-muted-foreground" style={{ top: HEAD + (h - startHour) * 60 - 6 }}>{formatTime(`${String(h).padStart(2, "0")}:00`)}</div>
+          ))}
+        </div>
+        {shoots.map((s) => (
+          <div key={s.id} className="relative min-w-40 flex-1 border-r last:border-r-0" style={{ height }} data-testid={`day-column-${s.id}`}>
+            <div className="h-6 truncate border-b bg-muted px-1 font-semibold leading-6">{clientName(s.client_slug)}</div>
+            {hours.map((h) => <div key={h} aria-hidden className="absolute inset-x-0 border-t border-dashed" style={{ top: HEAD + (h - startHour) * 60 }} />)}
+            {s.shoot_schedule_blocks.length === 0 && <p className="p-1 text-muted-foreground">No blocks yet.</p>}
+            {sortBlocks(s.shoot_schedule_blocks).map((b) => {
+              const top = minutesOf(b.start_time) - startHour * 60;
+              const len = Math.max(minutesOf(b.end_time) - minutesOf(b.start_time), 20);
+              return (
+                <div key={b.id} data-testid={`day-block-${b.id}`} className="absolute inset-x-1 overflow-hidden rounded border bg-secondary p-1" style={{ top: HEAD + top, height: len }}>
+                  <div className="font-medium">{b.label}</div>
+                  <div>{formatTime(b.start_time)} to {formatTime(b.end_time)}{b.location ? ` · ${b.location}` : ""}</div>
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -170,13 +282,16 @@ function BlockEditor({ initial, busy, talent, crew, onSave, onCancel }: {
 export default function ProductionCalendarPage() {
   const prefix = useRolePrefix();
   const [params, setParams] = useSearchParams();
-  const month = parseMonth(params.get("month"), new Date());
+  const rawView = params.get("view");
+  const view = rawView === "list" ? "list" : rawView === "day" ? "day" : "month";
+  const dayParam = view === "day" ? parseDay(params.get("day")) : null;
+  const month = dayParam ? dayParam.slice(0, 7) : parseMonth(params.get("month"), new Date());
+  const day = view === "day" ? dayParam ?? `${month}-01` : null;
   const [data, setData] = useState<CalendarData | null>(null);
   const [brands, setBrands] = useState<BrandOption[]>([]);
   const [adding, setAdding] = useState(false);
   const [addDate, setAddDate] = useState("");
   const [pickedDay, setPickedDay] = useState<string | null>(null);
-  const view = params.get("view") === "list" ? "list" : "month";
   const [editingShoot, setEditingShoot] = useState<string | null>(null);
   const [editingBlock, setEditingBlock] = useState<{ shootId: string; block: ShootBlock | null } | null>(null);
   const [openAsset, setOpenAsset] = useState<string | null>(null);
@@ -209,10 +324,20 @@ export default function ProductionCalendarPage() {
   const days = useMemo(() => groupByDate(data?.shoots ?? []), [data]);
   const castingsOf = (s: Shoot) => (data?.castings ?? []).filter((c) => c.client_slug === s.client_slug);
   const goMonth = (m: string) => { setPickedDay(null); setParams({ month: m, ...(view === "list" ? { view } : {}) }, { replace: true }); };
-  const goView = (v: "month" | "list") => setParams({ month, ...(v === "list" ? { view: v } : {}) }, { replace: true });
+  const goDay = (d: string) => setParams({ month: d.slice(0, 7), view: "day", day: d }, { replace: true });
+  const goView = (v: "month" | "list" | "day") => {
+    if (v === "day") {
+      const today = todayValue(new Date());
+      goDay(pickedDay ?? (today.startsWith(month) ? today : `${month}-01`));
+      return;
+    }
+    setParams({ month, ...(v === "list" ? { view: v } : {}) }, { replace: true });
+  };
+  const clientName = (slug: string) => names.get(slug) ?? slug;
+  const monthBookings = useMemo(() => bookingsFromCalendar(data?.shoots ?? [], data?.castings ?? []), [data]);
   const grid = useMemo(() => monthGrid(month), [month]);
   const byDay = useMemo(() => shootsByDay(data?.shoots ?? []), [data]);
-  const shownDays = view === "list" ? days : days.filter(([d]) => d === pickedDay);
+  const shownDays = view === "list" ? days : days.filter(([d]) => d === (view === "day" ? day : pickedDay));
   const startAdd = (date: string) => { setAddDate(date); setAdding(true); setError(null); setNotice(null); };
 
   const run = async (fn: () => Promise<string>): Promise<boolean> => {
@@ -287,12 +412,22 @@ export default function ProductionCalendarPage() {
     <PageShell data-testid="production-calendar-page">
       <PageHeader title="Production calendar" description="Booked shoots by day: location, confirmed talent, schedule blocks and call sheets." />
       <div className="flex flex-wrap items-center gap-2 text-sm">
-        <Button type="button" size="sm" variant="outline" onClick={() => goMonth(shiftMonth(month, -1))}>Previous month</Button>
-        <span className="font-semibold" data-testid="calendar-month">{monthLabel(month)}</span>
-        <Button type="button" size="sm" variant="outline" onClick={() => goMonth(shiftMonth(month, 1))}>Next month</Button>
+        {view === "day" && day ? (
+          <>
+            <Button type="button" size="sm" variant="outline" onClick={() => goDay(shiftDay(day, -1))}>Previous day</Button>
+            <span className="font-semibold" data-testid="calendar-day">{formatDay(day)}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => goDay(shiftDay(day, 1))}>Next day</Button>
+          </>
+        ) : (
+          <>
+            <Button type="button" size="sm" variant="outline" onClick={() => goMonth(shiftMonth(month, -1))}>Previous month</Button>
+            <span className="font-semibold" data-testid="calendar-month">{monthLabel(month)}</span>
+            <Button type="button" size="sm" variant="outline" onClick={() => goMonth(shiftMonth(month, 1))}>Next month</Button>
+          </>
+        )}
         <div role="group" aria-label="Calendar view" className="ml-auto flex gap-1">
-          {(["month", "list"] as const).map((v) => (
-            <Button key={v} type="button" size="sm" variant={view === v ? "secondary" : "outline"} aria-pressed={view === v} onClick={() => goView(v)}>{v === "month" ? "Month" : "List"}</Button>
+          {(["month", "list", "day"] as const).map((v) => (
+            <Button key={v} type="button" size="sm" variant={view === v ? "secondary" : "outline"} aria-pressed={view === v} onClick={() => goView(v)}>{v === "month" ? "Month" : v === "list" ? "List" : "Day"}</Button>
           ))}
         </div>
       </div>
@@ -300,9 +435,9 @@ export default function ProductionCalendarPage() {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       {adding ? (
-        <ShootEditor key={addDate} initial={{ ...EMPTY_SHOOT_FORM, shoot_date: addDate }} title="Schedule a shoot" busy={busy} brands={brands} locations={data?.locations ?? []} fixedClient={false} onSave={(f) => saveShoot(f, null)} onCancel={() => setAdding(false)} />
+        <ShootEditor key={addDate} initial={{ ...EMPTY_SHOOT_FORM, shoot_date: addDate }} title="Schedule a shoot" busy={busy} brands={brands} locations={data?.locations ?? []} fixedClient={false} clientName={clientName} onSave={(f) => saveShoot(f, null)} onCancel={() => setAdding(false)} />
       ) : (
-        <Button type="button" size="sm" variant="outline" onClick={() => startAdd(pickedDay ?? "")}>New shoot</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => startAdd((view === "day" ? day : pickedDay) ?? "")}>New shoot</Button>
       )}
 
       {loadError ? (
@@ -321,6 +456,7 @@ export default function ProductionCalendarPage() {
                   <div key={cell.date} role="gridcell" data-testid={`day-${cell.date}`} className={`min-h-24 bg-background p-1 ${cell.inMonth ? "" : "opacity-40"} ${pickedDay === cell.date ? "ring-2 ring-ring" : ""}`}>
                     <div className="flex items-center justify-between">
                       <button type="button" aria-label={`Open ${formatDay(cell.date)}`} className="font-medium underline-offset-2 hover:underline" onClick={() => setPickedDay(cell.date)}>{Number(cell.date.slice(8))}</button>
+                      {list.length > 0 && <button type="button" aria-label={`Day view of ${formatDay(cell.date)}`} className="rounded px-1 text-muted-foreground hover:bg-muted" onClick={() => goDay(cell.date)}>Day</button>}
                       {cell.inMonth && <button type="button" aria-label={`New shoot on ${formatDay(cell.date)}`} className="rounded px-1 text-muted-foreground hover:bg-muted" onClick={() => { setPickedDay(cell.date); startAdd(cell.date); }}>+</button>}
                     </div>
                     {list.map((s) => (
@@ -333,6 +469,7 @@ export default function ProductionCalendarPage() {
             {days.length === 0 && <p className="mt-2 text-sm text-muted-foreground">{`No shoots in ${monthLabel(month)}.`}</p>}
           </div>
         )}
+        {view === "day" && day && <DayGrid day={day} shoots={byDay.get(day) ?? []} clientName={clientName} />}
         {shownDays.map(([date, shoots]) => (
           <section key={date} aria-label={formatDay(date)} className="space-y-2">
             <h2 className="text-sm font-semibold">{formatDay(date)}</h2>
@@ -341,6 +478,7 @@ export default function ProductionCalendarPage() {
               const confirmed = castings.filter((c) => c.shoot_id === s.id);
               const available = castings.filter((c) => c.shoot_id !== s.id && !["declined", "passed"].includes(c.stage));
               const talentName = new Map(confirmed.map((c) => [c.id, c.actors?.name ?? "Actor"]));
+              const bookedElsewhere = busyOnDate(monthBookings, s.shoot_date, s.id);
               const sheet = callSheetState(s);
               return (
                 <article key={s.id} className="rounded-lg border p-3 text-sm" data-testid={`shoot-${s.id}`}>
@@ -362,7 +500,7 @@ export default function ProductionCalendarPage() {
                     ))}
                   </div>
                   {editingShoot === s.id && (
-                    <ShootEditor initial={shootToForm(s)} title="Edit shoot" busy={busy} brands={brands} locations={data.locations} fixedClient onSave={(f) => saveShoot(f, s.id)} onCancel={() => setEditingShoot(null)} />
+                    <ShootEditor initial={shootToForm(s)} title="Edit shoot" busy={busy} brands={brands} locations={data.locations} fixedClient shootId={s.id} confirmed={confirmed} clientName={clientName} onSave={(f) => saveShoot(f, s.id)} onCancel={() => setEditingShoot(null)} />
                   )}
 
                   <div className="mt-2 text-xs">
@@ -373,9 +511,11 @@ export default function ProductionCalendarPage() {
                         <Button type="button" variant="link" size="sm" aria-label={`Remove ${c.actors?.name ?? "actor"} from the shoot`} className="ml-1 h-auto p-0 text-xs" disabled={busy} onClick={() => void run(async () => { await unconfirmTalent(c.id); return `${c.actors?.name ?? "Actor"} removed from the shoot.`; })}>remove</Button>
                       </span>
                     ))}
+                    {confirmed.flatMap((c) => { const other = bookedElsewhere.get(c.actor_id); return other ? [<p key={`dbl-${c.id}`} role="note" className="text-amber-800">Double-booking: {bookingWarning(c.actors?.name ?? "Actor", other, clientName)}</p>] : []; })}
                     {available.length > 0 && (
-                      <SelectField label={`Confirm talent for ${s.id}`} hideLabel className="inline-block w-56 align-middle" value="" disabled={busy} onChange={(e) => { const id = e.target.value; const c = available.find((x) => x.id === id); if (c) void run(async () => { await confirmTalent(c.id, s.id); return `${c.actors?.name ?? "Actor"} confirmed for the shoot.`; }); }} placeholder="Confirm a cast actor..." options={available.map((c) => ({ value: c.id, label: `${c.actors?.name ?? "Actor"} (${c.stage.replace(/_/g, " ")})` }))} />
+                      <SelectField label={`Confirm talent for ${s.id}`} hideLabel className="inline-block w-56 align-middle" value="" disabled={busy} onChange={(e) => { const id = e.target.value; const c = available.find((x) => x.id === id); if (c) void run(async () => { await confirmTalent(c.id, s.id); return `${c.actors?.name ?? "Actor"} confirmed for the shoot.`; }); }} placeholder="Confirm a cast actor..." options={available.map((c) => { const other = bookedElsewhere.get(c.actor_id); return { value: c.id, label: `${c.actors?.name ?? "Actor"} (${c.stage.replace(/_/g, " ")})${other ? `, booked with ${clientName(other.client_slug)} that day` : ""}` }; })} />
                     )}
+                    <CastFromRoster shoot={s} booked={bookedElsewhere} confirmedActorIds={new Set(confirmed.map((c) => c.actor_id))} disabled={busy} clientName={clientName} onCast={(a) => void run(async () => { await castActorOntoShoot(a.id, s.id); return `${a.name} cast onto the ${clientName(s.client_slug)} shoot on ${formatDay(s.shoot_date)}.`; })} />
                   </div>
 
                   <div className="mt-2">

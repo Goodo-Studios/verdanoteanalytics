@@ -258,3 +258,78 @@ export function formToBlockArgs(f: BlockForm): BlockArgs {
   if (f.end_time <= f.start_time) throw new Error("A block must end after it starts. A block that runs past midnight is entered as two blocks.");
   return { p_label: label, p_start_time: f.start_time, p_end_time: f.end_time, p_location: f.location.trim() || null, p_notes: f.notes.trim() || null, p_actor_assignment_ids: f.talent, p_crew_member_ids: f.crew };
 }
+
+// ---------------------------------------------------------------- who is free on a date (US-031)
+
+/** One actor confirmed onto a shoot, with that shoot's client and date. */
+export interface Booking {
+  assignment_id: string;
+  actor_id: string;
+  actor_name: string;
+  client_slug: string;
+  shoot_id: string;
+  shoot_date: string;
+}
+
+/**
+ * Actors already confirmed on another shoot on `date`, keyed by actor id.
+ * Advisory only, as in the old dashboard: two shoots on one day can be real,
+ * so a producer sees the warning and decides. The shoot being edited never
+ * counts against itself.
+ */
+export function busyOnDate(bookings: Booking[], date: string, excludeShootId?: string | null): Map<string, Booking> {
+  const out = new Map<string, Booking>();
+  if (!date) return out;
+  for (const b of bookings) {
+    if (b.shoot_date !== date || (excludeShootId && b.shoot_id === excludeShootId) || out.has(b.actor_id)) continue;
+    out.set(b.actor_id, b);
+  }
+  return out;
+}
+
+/** Bookings from a loaded month: every casting confirmed onto one of the month's shoots. */
+export function bookingsFromCalendar(shoots: Shoot[], castings: Casting[]): Booking[] {
+  const byId = new Map(shoots.map((s) => [s.id, s]));
+  return castings.flatMap((c) => {
+    const s = c.shoot_id ? byId.get(c.shoot_id) : undefined;
+    return s ? [{ assignment_id: c.id, actor_id: c.actor_id, actor_name: c.actors?.name ?? "Actor", client_slug: s.client_slug, shoot_id: s.id, shoot_date: s.shoot_date }] : [];
+  });
+}
+
+/** "Indigo Reyes is already booked with Bearaby that day." */
+export function bookingWarning(name: string, other: Booking, clientName: (slug: string) => string): string {
+  return `${name} is already booked with ${clientName(other.client_slug)} that day.`;
+}
+
+// ---------------------------------------------------------------- day view (US-035)
+
+/** A real YYYY-MM-DD, or null. */
+export function parseDay(value: string | null): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d ? value : null;
+}
+
+export function shiftDay(day: string, by: number): string {
+  const [y, m, d] = day.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + by));
+  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+}
+
+/** "09:30:00" -> 570. */
+export function minutesOf(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + (m || 0);
+}
+
+/** Hours the day view's time grid covers: 7 AM to 7 PM, stretched to fit every block. */
+export function dayHours(shoots: Shoot[]): { startHour: number; endHour: number } {
+  let start = 7;
+  let end = 19;
+  for (const b of shoots.flatMap((s) => s.shoot_schedule_blocks)) {
+    start = Math.min(start, Math.floor(minutesOf(b.start_time) / 60));
+    end = Math.max(end, Math.ceil(minutesOf(b.end_time) / 60));
+  }
+  return { startHour: start, endHour: Math.min(end, 24) };
+}
