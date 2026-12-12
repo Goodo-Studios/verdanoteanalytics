@@ -17,6 +17,9 @@ export interface GearShot {
   description: string;
   est_minutes: number | null;
   asset: string | null;
+  lens?: string | null;
+  support?: string | null;
+  camera_motion?: string | null;
 }
 
 export interface GearInput {
@@ -92,13 +95,44 @@ export class GearModelError extends Error {
 
 /** What the model is sent: the shots in order, the shot count, the day's length and the notes. */
 export function gearPrompt(input: GearInput): string {
-  const shots = input.shots.slice(0, MAX_SHOTS_SENT).map((s, i) => ({ n: i + 1, shot: s.description.slice(0, 500), minutes: s.est_minutes, asset: s.asset }));
+  const shots = input.shots.slice(0, MAX_SHOTS_SENT).map((s, i) => ({
+    n: i + 1,
+    shot: s.description.slice(0, 500),
+    minutes: s.est_minutes,
+    asset: s.asset,
+    ...(s.lens ? { lens: s.lens } : {}),
+    ...(s.support ? { support: s.support } : {}),
+    ...(s.camera_motion ? { camera_motion: s.camera_motion } : {}),
+  }));
+  const authoredGear = authoredCameraGear(input.shots);
   return `Shoot day (JSON):\n${JSON.stringify({
     shot_count: input.shots.length,
     day_length_minutes: input.dayMinutes,
     shots,
+    ...(authoredGear.length ? { already_included: authoredGear.map((item) => item.item) } : {}),
     notes: input.notes.slice(0, 5000),
   })}`;
+}
+
+const SUPPORT_GEAR = new Map([
+  ["sticks", "Tripod (sticks)"],
+  ["dolly", "Dolly"],
+  ["slider", "Slider"],
+  ["gimbal", "Gimbal"],
+]);
+
+function authoredCameraGear(shots: GearShot[]): DraftGear[] {
+  const items = new Map<string, DraftGear>();
+  const add = (item: string, category: "lens" | "support") => {
+    items.set(item.toLowerCase(), { item, category, quantity: 1 });
+  };
+  for (const shot of shots) {
+    const lens = shot.lens?.trim();
+    if (lens) add(/\blens$/i.test(lens) ? lens : `${lens} lens`, "lens");
+    const support = shot.support ? SUPPORT_GEAR.get(shot.support) : undefined;
+    if (support) add(support, "support");
+  }
+  return [...items.values()];
 }
 
 const isBattery = (item: string) => /\bbatter(y|ies)\b/i.test(item) && !/\b(aa|aaa|v-?mount\s+charger|charger)\b/i.test(item);
@@ -147,7 +181,9 @@ export async function draftGearList(opts: { apiKey: string; model: string; input
     body: JSON.stringify({
       model: opts.model,
       max_tokens: 8000,
-      system: GEAR_SYSTEM,
+      system: opts.input.shots.some((shot) => shot.lens || shot.support || shot.camera_motion)
+        ? GEAR_SYSTEM + "\nRespect the chosen lens, support and camera motion. The already_included items will be packed separately. Do not repeat them or substitute different gear for an explicitly specified setup."
+        : GEAR_SYSTEM,
       fallbacks: "default",
       output_config: { effort: "medium", format: { type: "json_schema", schema: GEAR_SCHEMA } },
       messages: [{ role: "user", content: gearPrompt(opts.input) }],
@@ -177,5 +213,5 @@ export async function draftGearList(opts: { apiKey: string; model: string; input
   }
   const gear = parsed && typeof parsed === "object" ? (parsed as { gear?: unknown }).gear : undefined;
   if (!Array.isArray(gear)) throw new GearModelError("invalid_output");
-  return validateGear(gear, opts.input.dayMinutes);
+  return validateGear([...authoredCameraGear(opts.input.shots), ...gear], opts.input.dayMinutes);
 }

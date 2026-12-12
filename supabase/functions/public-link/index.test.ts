@@ -11,6 +11,7 @@ const { sha256Hex } = await import("../_shared/public-link.ts");
 
 const TOKEN = "A".repeat(48);
 const UUID = "11111111-1111-4111-8111-111111111111";
+const SECOND_SHOT_ID = "22222222-2222-4222-8222-222222222222";
 
 const LOCATIONS = {
   status: "ok", label: "Spring", client_name: "Glow Co", cost: 900, contact_email: "host@example.test",
@@ -23,7 +24,10 @@ const SHEET = {
     person_number: 1, call_time: "09:00:00", wardrobe: "Blue denim", talent_notes: "Bring sneakers", asset_ids: [UUID] }],
   updated_at: "2026-12-01T10:42:00Z",
   assets: [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48), clickup_task_id: "private-task" }, { id: UUID, name: null, brief_token: "../x" }],
-  shots: [{ id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z", got_it_by: "private-person" }],
+  shots: [
+    { id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z", got_it_by: "private-person" },
+    { id: SECOND_SHOT_ID, asset_id: UUID, description: "Dolly reveal", lens: "25mm", support: "dolly", camera_motion: "push in", got_it_by: "private-person" },
+  ],
   scripts: [{ asset_id: UUID, body: "Line one" }],
   notes: [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z", author: "private-person" }],
   roles: { director: "Slow push-ins", production: null, camera: null },
@@ -328,7 +332,10 @@ Deno.test("call sheet talent sections: name, email, phone, wardrobe; never rate_
 
 Deno.test("call sheet live keys: shots, scripts, notes, roles, assets and updated_at pass with their own keys only", async () => {
   const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
-  assertEquals(body.shots, [{ id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z" }]);
+  assertEquals(body.shots, [
+    { id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z" },
+    { id: SECOND_SHOT_ID, asset_id: UUID, description: "Dolly reveal", est_minutes: null, got_it: false, got_it_at: null, lens: "25mm", support: "dolly", camera_motion: "push in" },
+  ]);
   assertEquals(body.scripts, [{ asset_id: UUID, body: "Line one" }]);
   assertEquals(body.notes, [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z" }]);
   assertEquals(body.roles, { director: "Slow push-ins", production: null, camera: null });

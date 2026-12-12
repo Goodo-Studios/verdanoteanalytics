@@ -77,7 +77,7 @@ function databaseStore(env: (name: string) => string | undefined): GearStore {
       if (sheet.error) throw new Error(`call_sheets: ${sheet.error.message}`);
       if (!sheet.data) return null;
       const [shots, blocks, assets, roles, checklist] = await Promise.all([
-        sb.from("call_sheet_shots").select("description, est_minutes, shoot_asset_id, position").eq("call_sheet_id", id).order("position"),
+        sb.from("call_sheet_shots").select("description, est_minutes, shoot_asset_id, position, lens, support, camera_motion").eq("call_sheet_id", id).order("position"),
         sb.from("shoot_schedule_blocks").select("start_time, end_time").eq("shoot_id", sheet.data.shoot_id),
         sb.from("shoot_assets").select("id, asset_name").eq("shoot_id", sheet.data.shoot_id),
         sb.from("call_sheet_role_notes").select("role, notes").eq("call_sheet_id", id),
@@ -94,6 +94,9 @@ function databaseStore(env: (name: string) => string | undefined): GearStore {
             description: String(s.description ?? ""),
             est_minutes: typeof s.est_minutes === "number" ? s.est_minutes : null,
             asset: s.shoot_asset_id ? assetName.get(String(s.shoot_asset_id)) ?? null : null,
+            lens: typeof s.lens === "string" ? s.lens : null,
+            support: typeof s.support === "string" ? s.support : null,
+            camera_motion: typeof s.camera_motion === "string" ? s.camera_motion : null,
           })),
           dayMinutes: dayLengthMinutes(blocks.data as { start_time: string; end_time: string }[]),
           notes,

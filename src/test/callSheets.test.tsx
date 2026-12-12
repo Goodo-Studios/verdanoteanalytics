@@ -264,7 +264,7 @@ describe("live call sheet model", () => {
     expect(shotStarts([shot("a", 0)], [], null).size).toBe(0);
   });
   it("checks a shot, a person number and says who ticked a shot", () => {
-    expect(formToShot({ shoot_asset_id: "", description: " Wide ", est_minutes: "" })).toEqual({ shoot_asset_id: null, description: "Wide", est_minutes: null });
+    expect(formToShot({ ...EMPTY_SHOT_FORM, description: " Wide " })).toEqual({ shoot_asset_id: null, description: "Wide", est_minutes: null, lens: null, support: null, camera_motion: null });
     expect(() => formToShot({ ...EMPTY_SHOT_FORM, description: "" })).toThrow(/Describe/);
     expect(() => formToShot({ ...EMPTY_SHOT_FORM, description: "x", est_minutes: "1.5" })).toThrow(/whole minutes/);
     expect(parsePersonNumber("")).toBeNull();
@@ -305,7 +305,7 @@ describe("live call sheet on the staff page", () => {
     fireEvent.change(within(add).getByLabelText("Minutes"), { target: { value: "5" } });
     fireEvent.change(within(add).getByLabelText("Asset"), { target: { value: "sa2" } });
     fireEvent.click(within(add).getByText("Add shot"));
-    await waitFor(() => expect(api.addShot).toHaveBeenCalledWith("cs1", 3, { shoot_asset_id: "sa2", description: "Close-up of the label", est_minutes: 5 }));
+    await waitFor(() => expect(api.addShot).toHaveBeenCalledWith("cs1", 3, { shoot_asset_id: "sa2", description: "Close-up of the label", est_minutes: 5, lens: null, support: null, camera_motion: null }));
     fireEvent.click(await within(await screen.findByRole("region", { name: "Shot list" })).findByLabelText("Move up: Shot x3"));
     await waitFor(() => expect(api.reorderShots).toHaveBeenCalledWith([{ id: "x3", position: 1 }, { id: "x2", position: 2 }]));
     fireEvent.click(await screen.findByLabelText("Got it: Shot x1"));
@@ -313,6 +313,43 @@ describe("live call sheet on the staff page", () => {
     fireEvent.click(within(await screen.findByTestId("shot-row-x1")).getByText("Remove"));
     await answerConfirm("Remove");
     await waitFor(() => expect(api.removeShot).toHaveBeenCalledWith("x1"));
+  });
+
+  it("authors technical fields on asset shots and displays saved settings under Camera/gear", async () => {
+    const technicalShot = shot("x1", 0, { lens: "25mm", support: "dolly", camera_motion: "push in" });
+    api.loadCallSheets.mockResolvedValue({
+      ...LIVE_DATA,
+      shoots: [shoot("s1", "2099-12-04", {
+        call_sheets: [{ ...LIVE_SHEET, call_sheet_shots: [technicalShot, shot("x2", 1)] }],
+        shoot_assets: ASSETS,
+      })],
+    });
+    renderPage();
+    const gear = await screen.findByRole("region", { name: "Gear checklist" });
+    const summary = within(gear).getByRole("list", { name: "Technical shot details" });
+    expect(summary.textContent).toContain("1. Shot x1 · Lens 25mm · dolly · push in");
+    expect(summary.textContent).not.toContain("Shot x2");
+
+    const row = screen.getByTestId("shot-row-x1");
+    fireEvent.click(within(row).getByText("Edit"));
+    expect(within(row).getByLabelText("Lens")).toHaveValue("25mm");
+    expect(within(row).getByLabelText("Support")).toHaveValue("dolly");
+    expect(within(row).getByLabelText("Camera motion")).toHaveValue("push in");
+    fireEvent.change(within(row).getByLabelText("Support"), { target: { value: "" } });
+    fireEvent.click(within(row).getByText("Save shot"));
+    await waitFor(() => expect(api.updateShot).toHaveBeenCalledWith("x1", expect.objectContaining({
+      shoot_asset_id: "sa1", lens: "25mm", support: null, camera_motion: "push in",
+    })));
+
+    const add = screen.getByRole("form", { name: "Add a shot" });
+    fireEvent.change(within(add).getByLabelText("New shot"), { target: { value: "Wide reveal" } });
+    fireEvent.change(within(add).getByLabelText("Lens"), { target: { value: " 50mm " } });
+    fireEvent.change(within(add).getByLabelText("Support"), { target: { value: "gimbal" } });
+    fireEvent.change(within(add).getByLabelText("Camera motion"), { target: { value: "orbit" } });
+    fireEvent.click(within(add).getByText("Add shot"));
+    await waitFor(() => expect(api.addShot).toHaveBeenCalledWith("cs1", 2, expect.objectContaining({
+      shoot_asset_id: "sa1", lens: "50mm", support: "gimbal", camera_motion: "orbit",
+    })));
   });
 
   it("drops a dragged shot where another was", async () => {

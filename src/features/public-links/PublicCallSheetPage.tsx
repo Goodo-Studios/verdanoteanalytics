@@ -23,6 +23,7 @@ import { PublicLinkFailure } from "./PublicLinkFailure";
 import { PublicShell } from "./PublicShell";
 import { usePublicLink } from "./usePublicLink";
 import { callPublicLink, publicLinkUrl } from "./publicLinkApi";
+import { shotTechnicalSummary, type ShotTechnicalFields } from "@/lib/shotTechnicalFields";
 import { invoiceFormLink } from "@/features/dashboard/invoicesModel";
 import {
   FONT_MAX,
@@ -53,7 +54,7 @@ interface Talent {
   asset_ids: string[];
 }
 interface Asset { id: string; name: string; brief_token: string | null }
-interface Shot { id: string; asset_id: string | null; description: string; est_minutes: number | null; got_it: boolean; got_it_at: string | null }
+interface Shot extends ShotTechnicalFields { id: string; asset_id: string | null; description: string; est_minutes: number | null; got_it: boolean; got_it_at: string | null }
 interface Note { id: string; kind: "note" | "change"; body: string; created_at: string | null }
 interface PropItem { id: string; item: string; quantity: number; asset_id: string | null; sourcing: "shipped_to_studio" | "buy_in_person" | null; have_it: boolean }
 
@@ -227,6 +228,10 @@ export default function PublicCallSheetPage() {
   if (failure && !data) return <PublicLinkFailure failure={failure} onRetry={() => void reload()} />;
   if (!data) return <PublicShell title="Loading"><p role="status" className="text-muted-foreground">Loading your page</p></PublicShell>;
 
+  const cameraShots = order.flatMap(({ shot, index }) => {
+    const summary = shotTechnicalSummary(shot);
+    return summary ? [{ shot, index, summary }] : [];
+  });
   const loc = data.location;
   const rows = LOCATION_ROWS.filter(([key]) => loc?.[key]?.trim());
   const blocks = data.schedule;
@@ -411,6 +416,16 @@ export default function PublicCallSheetPage() {
       </Section>
       <Section id="camera" label="Camera/gear" open={isOpen("camera")} onToggle={toggle}>
         {roles.camera ? <p className="whitespace-pre-wrap text-sm">{roles.camera}</p> : <Coming />}
+        {cameraShots.length > 0 && (
+          <ul aria-label="Technical shot details" className="mt-2 space-y-1 text-sm">
+            {cameraShots.map(({ shot, index, summary }) => (
+              <li key={shot.id}>
+                <span className="font-medium">{index}. {shot.description}</span>
+                <span className="text-muted-foreground"> · {summary}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <GearChecklist gear={data.gear} />
       </Section>
 

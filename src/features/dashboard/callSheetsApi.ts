@@ -12,14 +12,14 @@ import type { LinkStat } from "@/features/public-links/linkStats";
 import { ensureBriefLink } from "@/features/public-links/briefLinkApi";
 import { supabase } from "@/integrations/supabase/client";
 import { edgeFunctionError } from "@/lib/edgeFunctionError";
-import type { CrewOption, LocationArgs, SheetArgs, SheetProp, SheetShoot, ShootCasting, TalentArgs } from "./callSheetsModel";
+import type { CrewOption, LocationArgs, SheetArgs, SheetProp, SheetShoot, ShootCasting, ShotFields, TalentArgs } from "./callSheetsModel";
 
 const SHOOT_COLUMNS =
   "id, client_slug, shoot_date, location, location_id, notes, " +
   "shoot_assets(id, clickup_task_id, asset_name, client_slug, position, created_at), shoot_schedule_blocks(start_time), " +
   "call_sheets(id, shoot_id, token, call_time, wrap_time_estimate, general_notes, location_name, location_address, entry_instructions, parking_instructions, wifi, location_contact, nearest_hospital, revoked, created_at, updated_at, " +
   "call_sheet_crew(crew_member_id), call_sheet_talent_entries(actor_assignment_id, call_time, wardrobe, talent_notes, rate_note, internal_note, person_number, updated_at), " +
-  "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by), " +
+  "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by, lens, support, camera_motion), " +
   "call_sheet_scripts(shoot_asset_id, body, updated_at), call_sheet_notes(id, body, kind, author, created_at), " +
   "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id), " +
   "call_sheet_props(id, shoot_asset_id, item, quantity, sourcing, have_it, prop_id, origin, edited, position), " +
@@ -92,12 +92,12 @@ export async function removeTalentLine(sheetId: string, assignmentId: string): P
 // staff row rules (migration 20261221073001). One location box and a talent person's number and
 // assets go through set_call_sheet_location_field and set_call_sheet_talent_section.
 
-export async function addShot(sheetId: string, position: number, s: { shoot_asset_id: string | null; description: string; est_minutes: number | null }): Promise<void> {
+export async function addShot(sheetId: string, position: number, s: ShotFields): Promise<void> {
   const row = await unwrapOne(db.from("call_sheet_shots").insert<{ id: string }[]>({ call_sheet_id: sheetId, position, ...s }).select("id").maybeSingle());
   if (!row) throw new DashboardError({ message: "The shot was not added." });
 }
 
-export async function updateShot(id: string, patch: Partial<{ shoot_asset_id: string | null; description: string; est_minutes: number | null; got_it: boolean; position: number }>): Promise<void> {
+export async function updateShot(id: string, patch: Partial<ShotFields & { got_it: boolean; position: number }>): Promise<void> {
   const row = await unwrapOne(db.from("call_sheet_shots").update(patch).eq("id", id).select("id").maybeSingle());
   if (!row) throw new DashboardError({ message: "That shot no longer exists." });
 }

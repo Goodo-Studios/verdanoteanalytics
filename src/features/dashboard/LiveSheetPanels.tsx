@@ -3,6 +3,7 @@
 // changes log, and the Director, Production/props and Camera/gear notes. Everything here shows on
 // the public sheet within 30 seconds (it polls). Talent sections are edited on the talent lines.
 import { useState } from "react";
+import { CAMERA_MOTION_OPTIONS, SHOT_LENS_MAX_LENGTH, SHOT_SUPPORT_OPTIONS, shotTechnicalSummary } from "@/lib/shotTechnicalFields";
 import { Button } from "@/components/ui/button";
 import { SelectField, TextField, TextareaField } from "@/components/page-kit";
 import {
@@ -99,6 +100,16 @@ function LocationBoxes({ sheet, busy, run }: Pick<Props, "sheet" | "busy" | "run
   );
 }
 
+function ShotTechnicalInputs({ form, onChange }: { form: ShotForm; onChange: (next: ShotForm) => void }) {
+  return (
+    <div className="grid gap-2 sm:col-span-full sm:grid-cols-3">
+      <TextField label="Lens" placeholder="25mm" maxLength={SHOT_LENS_MAX_LENGTH} value={form.lens} onChange={(e) => onChange({ ...form, lens: e.target.value })} />
+      <SelectField label="Support" placeholder="Unspecified" options={SHOT_SUPPORT_OPTIONS} value={form.support} onChange={(e) => onChange({ ...form, support: e.target.value })} />
+      <SelectField label="Camera motion" placeholder="Unspecified" options={CAMERA_MOTION_OPTIONS} value={form.camera_motion} onChange={(e) => onChange({ ...form, camera_motion: e.target.value })} />
+    </div>
+  );
+}
+
 function ShotList({ sheet, assets, blockStarts, staffNames, busy, run, confirm }: Props) {
   const shots = sortShots(sheet.call_sheet_shots ?? []);
   const [form, setForm] = useState<ShotForm>({ ...EMPTY_SHOT_FORM, shoot_asset_id: assets[0]?.id ?? "" });
@@ -115,7 +126,7 @@ function ShotList({ sheet, assets, blockStarts, staffNames, busy, run, confirm }
     try { s = formToShot(form); } catch (e) { void run(async () => { throw e; }); return; }
     const position = shots.length ? Math.max(...shots.map((x) => x.position)) + 1 : 0;
     void run(async () => { await addShot(sheet.id, position, s); return "Shot added."; })
-      .then((ok) => { if (ok) setForm((f) => ({ ...f, description: "", est_minutes: "" })); });
+      .then((ok) => { if (ok) setForm((f) => ({ ...EMPTY_SHOT_FORM, shoot_asset_id: f.shoot_asset_id })); });
   };
   const move = (moves: { id: string; position: number }[]) => {
     if (!moves.length) return;
@@ -147,11 +158,12 @@ function ShotList({ sheet, assets, blockStarts, staffNames, busy, run, confirm }
               className="rounded border p-2 text-xs"
             >
               {editing === s.id ? (
-                <div className="grid gap-2 sm:grid-cols-[1fr_2fr_8rem_auto]">
+                <div className="grid gap-2 sm:grid-cols-[1fr_2fr_8rem]">
                   <SelectField label="Asset" value={edit.shoot_asset_id} onChange={(e) => setEdit({ ...edit, shoot_asset_id: e.target.value })} placeholder="General" options={assetOptions} />
                   <TextField label="Shot" value={edit.description} onChange={(e) => setEdit({ ...edit, description: e.target.value })} />
                   <TextField label="Minutes" inputMode="numeric" value={edit.est_minutes} onChange={(e) => setEdit({ ...edit, est_minutes: e.target.value })} />
-                  <div className="flex items-end gap-2">
+                  <ShotTechnicalInputs form={edit} onChange={setEdit} />
+                  <div className="flex gap-2 sm:col-span-full">
                     <Button type="button" size="sm" disabled={busy} onClick={() => saveEdit(s)}>Save shot</Button>
                     <Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)}>Cancel</Button>
                   </div>
@@ -168,11 +180,12 @@ function ShotList({ sheet, assets, blockStarts, staffNames, busy, run, confirm }
                     {starts.get(s.id) && ` · ${formatTime(starts.get(s.id)!)}`}
                     {s.est_minutes != null && ` · ${s.est_minutes} min`}
                   </span>
+                  {shotTechnicalSummary(s) && <span className="text-muted-foreground">{shotTechnicalSummary(s)}</span>}
                   {s.got_it && <span className="text-muted-foreground" data-testid={`got-it-by-${s.id}`}>{gotItBy(s, staffNames, stamp)}</span>}
                   <span className="ml-auto flex gap-2">
                     <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy || i === 0} aria-label={`Move up: ${s.description}`} onClick={() => move(moveShot(shots, s.id, -1))}>Up</Button>
                     <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy || i === shots.length - 1} aria-label={`Move down: ${s.description}`} onClick={() => move(moveShot(shots, s.id, 1))}>Down</Button>
-                    <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => { setEditing(s.id); setEdit({ shoot_asset_id: s.shoot_asset_id ?? "", description: s.description, est_minutes: s.est_minutes == null ? "" : String(s.est_minutes) }); }}>Edit</Button>
+                    <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => { setEditing(s.id); setEdit({ shoot_asset_id: s.shoot_asset_id ?? "", description: s.description, est_minutes: s.est_minutes == null ? "" : String(s.est_minutes), lens: s.lens ?? "", support: s.support ?? "", camera_motion: s.camera_motion ?? "" }); }}>Edit</Button>
                     <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void remove(s)}>Remove</Button>
                   </span>
                 </div>
@@ -181,11 +194,12 @@ function ShotList({ sheet, assets, blockStarts, staffNames, busy, run, confirm }
           ))}
         </ol>
       )}
-      <form aria-label="Add a shot" className="grid gap-2 sm:grid-cols-[1fr_2fr_8rem_auto]" onSubmit={(e) => { e.preventDefault(); add(); }}>
+      <form aria-label="Add a shot" className="grid gap-2 sm:grid-cols-[1fr_2fr_8rem]" onSubmit={(e) => { e.preventDefault(); add(); }}>
         <SelectField label="Asset" value={form.shoot_asset_id} onChange={(e) => setForm({ ...form, shoot_asset_id: e.target.value })} placeholder="General" options={assetOptions} />
         <TextField label="New shot" placeholder="Wide of the kitchen, product on counter" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         <TextField label="Minutes" inputMode="numeric" placeholder="10" value={form.est_minutes} onChange={(e) => setForm({ ...form, est_minutes: e.target.value })} />
-        <div className="flex items-end"><Button type="submit" size="sm" disabled={busy}>Add shot</Button></div>
+        <ShotTechnicalInputs form={form} onChange={setForm} />
+        <div className="sm:col-span-full"><Button type="submit" size="sm" disabled={busy}>Add shot</Button></div>
       </form>
       {assets.length === 0 && <p className="text-xs text-muted-foreground">No assets linked to this shoot yet. Link them on the Production calendar to group shots and scripts by asset.</p>}
     </section>
@@ -381,7 +395,11 @@ function PropsPanel({ sheet, assets, busy, run, confirm }: Pick<Props, "sheet" |
 function GearPanel({ sheet, staffNames, busy, run, confirm }: Pick<Props, "sheet" | "staffNames" | "busy" | "run" | "confirm">) {
   const gear = sortGear(sheet.call_sheet_gear ?? []);
   const review = gearReviewOf(sheet);
-  const shots = sheet.call_sheet_shots ?? [];
+  const shots = sortShots(sheet.call_sheet_shots ?? []);
+  const cameraShots = shots.flatMap((shot, index) => {
+    const summary = shotTechnicalSummary(shot);
+    return summary ? [{ shot, index: index + 1, summary }] : [];
+  });
   const [item, setItem] = useState("");
   const [qty, setQty] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
@@ -420,6 +438,16 @@ function GearPanel({ sheet, staffNames, busy, run, confirm }: Pick<Props, "sheet
         )}
         {shots.length === 0 && <span className="text-xs text-muted-foreground">Add the shot list first.</span>}
       </div>
+      {cameraShots.length > 0 && (
+        <ul aria-label="Technical shot details" className="space-y-1 text-xs">
+          {cameraShots.map(({ shot, index, summary }) => (
+            <li key={shot.id}>
+              <span className="font-medium">{index}. {shot.description}</span>
+              <span className="text-muted-foreground"> · {summary}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {gear.length > 0 && (
         <p className="text-xs text-muted-foreground" data-testid="gear-review">
           {packed} of {gear.length} packed · {review ? `Reviewed by ${(review.reviewed_by && staffNames.get(review.reviewed_by)) || "a staff member"}, ${stamp(review.reviewed_at)}` : "Not reviewed yet"}

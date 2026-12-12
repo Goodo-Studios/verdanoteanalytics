@@ -5,6 +5,7 @@
 // staff-only rate and internal notes). The per-talent lines live in
 // call_sheet_talent_entries (migration 20261110220001), one line per talent
 // confirmed onto the sheet's shoot. Pure helpers only.
+import { CAMERA_MOTION_OPTIONS, SHOT_LENS_MAX_LENGTH, SHOT_SUPPORT_OPTIONS, type ShotTechnicalFields } from "@/lib/shotTechnicalFields";
 import { publicLinkUrl } from "@/features/public-links/publicLinkApi";
 
 export interface TalentEntry {
@@ -240,7 +241,7 @@ export interface ShootAsset {
   created_at: string;
 }
 
-export interface SheetShot {
+export interface SheetShot extends ShotTechnicalFields {
   id: string;
   shoot_asset_id: string | null;
   position: number;
@@ -323,12 +324,21 @@ export interface ShotForm {
   shoot_asset_id: string;
   description: string;
   est_minutes: string;
+  lens: string;
+  support: string;
+  camera_motion: string;
 }
 
-export const EMPTY_SHOT_FORM: ShotForm = { shoot_asset_id: "", description: "", est_minutes: "" };
+export const EMPTY_SHOT_FORM: ShotForm = { shoot_asset_id: "", description: "", est_minutes: "", lens: "", support: "", camera_motion: "" };
+
+export interface ShotFields extends ShotTechnicalFields {
+  shoot_asset_id: string | null;
+  description: string;
+  est_minutes: number | null;
+}
 
 /** Checks a shot the way the table will. */
-export function formToShot(f: ShotForm): { shoot_asset_id: string | null; description: string; est_minutes: number | null } {
+export function formToShot(f: ShotForm): ShotFields {
   const description = f.description.trim();
   if (!description) throw new Error("Describe the shot.");
   if (description.length > 1000) throw new Error("A shot description must be 1000 characters or fewer.");
@@ -338,7 +348,18 @@ export function formToShot(f: ShotForm): { shoot_asset_id: string | null; descri
     est = Number(raw);
     if (!Number.isInteger(est) || est < 0 || est > 1440) throw new Error("Enter the time estimate as whole minutes.");
   }
-  return { shoot_asset_id: f.shoot_asset_id || null, description, est_minutes: est };
+  const lens = f.lens.trim();
+  if (lens.length > SHOT_LENS_MAX_LENGTH) throw new Error(`Enter a lens of ${SHOT_LENS_MAX_LENGTH} characters or fewer.`);
+  if (f.support && !SHOT_SUPPORT_OPTIONS.some((o) => o.value === f.support)) throw new Error("Select a camera support.");
+  if (f.camera_motion && !CAMERA_MOTION_OPTIONS.some((o) => o.value === f.camera_motion)) throw new Error("Select a camera motion.");
+  return {
+    shoot_asset_id: f.shoot_asset_id || null,
+    description,
+    est_minutes: est,
+    lens: lens || null,
+    support: f.support || null,
+    camera_motion: f.camera_motion || null,
+  };
 }
 
 /** Planned start of each shot ("HH:MM"), from the first block's start or the call time, adding each estimate. */

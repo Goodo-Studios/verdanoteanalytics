@@ -138,6 +138,19 @@ const LIVE = {
 describe("live public call sheet", () => {
   beforeEach(() => window.localStorage.clear());
 
+  it("shows authored shot settings inside Camera/gear without changing earlier shots", async () => {
+    fetchMock.mockImplementation(() => reply(200, {
+      ...LIVE,
+      shots: LIVE.shots.map((shot, i) => i === 1 ? { ...shot, lens: "25mm", support: "dolly", camera_motion: "push in" } : shot),
+    }));
+    renderAt("/call-sheet/tok");
+    const camera = await screen.findByRole("region", { name: "Camera/gear" });
+    const summary = within(camera).getByRole("list", { name: "Technical shot details" });
+    expect(summary.textContent).toContain("2. Shot 2 · Lens 25mm · dolly · push in");
+    expect(summary.textContent).not.toContain("Shot 1");
+    expect(screen.getByLabelText("Got it: Shot 1")).toBeChecked();
+  });
+
   it("shows a section per talent person with name, email, phone, wardrobe, person number, brief and invoice links", async () => {
     fetchMock.mockImplementation(() => reply(200, LIVE));
     renderAt("/call-sheet/tok");

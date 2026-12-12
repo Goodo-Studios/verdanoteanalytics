@@ -98,12 +98,32 @@ Deno.test("drafts gear from the shot list, with batteries for the day's length",
   assertStringIncludes(content, "\"day_length_minutes\":540");
   assertStringIncludes(content, "Macro close-up of the label stitching");
   assertStringIncludes(content, "bring the 85mm");
+  assert(!content.includes("already_included"));
   const gear = s.saved[0].gear;
   // The model's "Camera batteries: 2" is replaced: 9 hours is 6 x 90 minutes, plus a spare.
   assertEquals(gear.filter((g) => /batter/i.test(g.item) && !/charger/i.test(g.item)), [{ item: BATTERY_ITEM, quantity: 7, category: "power" }]);
   assert(gear.some((g) => g.item === "V-mount battery charger"));
   assertEquals(gear.find((g) => g.item === "Sticks")?.category, "other");
   assertEquals((await res.json()).items, gear.length);
+});
+
+Deno.test("authored camera settings reach the model and keep required gear even when it omits them", async () => {
+  const shot = { ...INPUT.shots[0], lens: "25mm", support: "dolly", camera_motion: "push in" };
+  const s = store({ [SHEET_ID]: { input: { ...INPUT, shots: [shot, shot, INPUT.shots[1]] } } });
+  const f = stubFetch(() => reply([{ item: "Cinema camera body", quantity: 1, category: "camera" }]));
+  const res = await handler(req({ call_sheet_id: SHEET_ID }), {
+    resolveCaller: () => Promise.resolve(STAFF), env: env("sk"), fetch: f.fn, store: s,
+  });
+  assertEquals(res.status, 200);
+  const sent = JSON.parse(String(f.calls[0].init.body));
+  const content = JSON.parse(sent.messages[0].content.split("\n")[1]);
+  assertEquals([content.shots[0].lens, content.shots[0].support, content.shots[0].camera_motion], ["25mm", "dolly", "push in"]);
+  assertEquals(content.shots[2].lens, undefined);
+  assertEquals(content.already_included, ["25mm lens", "Dolly"]);
+  assertEquals(s.saved[0].gear.filter((item) => ["lens", "support"].includes(item.category ?? "")), [
+    { item: "25mm lens", quantity: 1, category: "lens" },
+    { item: "Dolly", quantity: 1, category: "support" },
+  ]);
 });
 
 Deno.test("battery count follows the day's length", () => {
