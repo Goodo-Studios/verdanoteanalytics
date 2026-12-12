@@ -222,17 +222,44 @@ function Scripts({ sheet, assets, busy, run }: Pick<Props, "sheet" | "assets" | 
   );
 }
 
-function NotesLog({ sheet, staffNames, busy, run, confirm }: Pick<Props, "sheet" | "staffNames" | "busy" | "run" | "confirm">) {
+function NotesLog({ sheet, assets, staffNames, busy, run, confirm }: Pick<Props, "sheet" | "assets" | "staffNames" | "busy" | "run" | "confirm">) {
   const [body, setBody] = useState("");
   const [kind, setKind] = useState<NoteKind>("note");
+  const [assetIds, setAssetIds] = useState<string[]>([]);
   const notes = [...(sheet.call_sheet_notes ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const save = () => {
+    const linkedIds = assets.filter((asset) => assetIds.includes(asset.id)).map((asset) => asset.id);
+    void run(async () => {
+      await addNote(sheet.id, body, kind, linkedIds);
+      return kind === "change" ? "Change logged." : "Note added.";
+    }).then((ok) => {
+      if (ok) {
+        setBody("");
+        setAssetIds([]);
+      }
+    });
+  };
   return (
     <section aria-label="Notes and changes" className="space-y-1">
       <h4 className="text-xs font-semibold">Notes and changes (newest first on the public sheet)</h4>
-      <form aria-label="Add a note" className="grid gap-2 sm:grid-cols-[8rem_1fr_auto]" onSubmit={(e) => { e.preventDefault(); void run(async () => { await addNote(sheet.id, body, kind); return kind === "change" ? "Change logged." : "Note added."; }).then((ok) => { if (ok) setBody(""); }); }}>
+      <form aria-label="Add a note" className="grid gap-2 sm:grid-cols-[8rem_1fr_auto]" onSubmit={(e) => { e.preventDefault(); save(); }}>
         <SelectField label="Kind" value={kind} onChange={(e) => setKind(e.target.value as NoteKind)} options={[{ value: "note", label: "Note" }, { value: "change", label: "Change" }]} />
         <TextField label="Note" placeholder="Wi-Fi password changed to ..." value={body} onChange={(e) => setBody(e.target.value)} />
         <div className="flex items-end"><Button type="submit" size="sm" disabled={busy}>Add</Button></div>
+        {assets.length > 0 && (
+          <fieldset className="flex flex-wrap gap-2 text-xs sm:col-span-3">
+            <legend>Tag linked assets</legend>
+            {assets.map((asset) => (
+              <label key={asset.id} className="inline-flex items-center gap-1">
+                <input type="checkbox" checked={assetIds.includes(asset.id)} disabled={busy} onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setAssetIds((ids) => checked ? [...ids, asset.id] : ids.filter((id) => id !== asset.id));
+                }} />
+                {assetLabel(asset)}
+              </label>
+            ))}
+          </fieldset>
+        )}
       </form>
       {notes.length > 0 && (
         <ul className="space-y-1">
@@ -241,6 +268,9 @@ function NotesLog({ sheet, staffNames, busy, run, confirm }: Pick<Props, "sheet"
               <span className="mr-1 rounded bg-muted px-1 font-medium">{n.kind === "change" ? "Change" : "Note"}</span>
               <span className="text-muted-foreground">{stamp(n.created_at)}{n.author && staffNames.get(n.author) ? `, ${staffNames.get(n.author)}` : ""}: </span>
               <span className="whitespace-pre-wrap">{n.body}</span>{" "}
+              {(n.call_sheet_note_assets ?? []).map(({ shoot_asset_id }) => (
+                <span key={shoot_asset_id} className="mr-1 rounded bg-muted px-1">{assetLabel(assets.find((asset) => asset.id === shoot_asset_id))}</span>
+              ))}
               <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void (async () => {
                 if (!(await confirm({ title: "Delete this note?", description: n.body, actionLabel: "Delete" }))) return;
                 void run(async () => { await removeNote(n.id); return "Note deleted."; });
@@ -283,7 +313,7 @@ export function LiveSheetPanels(props: Props) {
       <ShotList {...props} />
       <Scripts sheet={props.sheet} assets={props.assets} busy={props.busy} run={props.run} />
       <RoleNotes sheet={props.sheet} busy={props.busy} run={props.run} />
-      <NotesLog sheet={props.sheet} staffNames={props.staffNames} busy={props.busy} run={props.run} confirm={props.confirm} />
+      <NotesLog key={props.sheet.id} {...props} />
     </div>
   );
 }
