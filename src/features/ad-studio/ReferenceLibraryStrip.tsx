@@ -1,7 +1,8 @@
 /**
  * The picked client's reference library in Ad Studio (US-010): a strip of thumbnails next to the
- * reference uploads. One click downloads the image with the staff session and adds it to the
- * references exactly like an upload, named by its label. An image already added is not added again.
+ * reference uploads. One click adds it to the references, named by its label. Generate sends it as a
+ * stored reference (the row id; the server loads the file, US-012); the image is downloaded with the
+ * staff session only for the thumbnail on screen. An image already added is not added again.
  */
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -47,7 +48,8 @@ export function ReferenceLibraryStrip({
     setPending((s) => new Set(s).add(id));
     try {
       const { dataUrl, mimeType } = await referenceDataUrl(row);
-      onAdd({ id, name: row.label || "Reference", dataUrl, mimeType });
+      // Generate sends the row id; the downloaded copy is only the thumbnail on screen.
+      onAdd({ id, name: row.label || "Reference", dataUrl, mimeType, stored: { source: "library", id: row.id } });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {

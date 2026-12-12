@@ -5,9 +5,10 @@
  * second after they stop typing, or at once on Enter (ad-studio-reference-search embeds the text
  * and matches it against the client's described library). "Also search the Vault" (off by default)
  * adds matching Vault items, labeled separately. Thumbnails come from one batch of signed URLs per
- * bucket. One click adds a result to the references exactly like the strip: a library image is
- * downloaded from brand-assets, a Vault item's thumbnail (or its file when that is an image) from
- * inspiration-media. A result already added is not added again; a library image added from the
+ * bucket. One click adds a result to the references exactly like the strip: Generate sends it as a
+ * stored reference by row id (US-012), and a copy is downloaded only for the thumbnail on screen (a
+ * library image from brand-assets, a Vault item's thumbnail, or its file when that is an image, from
+ * inspiration-media). A result already added is not added again; a library image added from the
  * strip counts as added here too (same reference id).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -24,7 +25,7 @@ import {
   vaultReferenceId,
   type ReferenceSearchResult,
 } from "@/lib/adStudioReferences";
-import type { ReferenceImage } from "./engine/types";
+import type { ReferenceImage, StoredReference } from "./engine/types";
 
 export const SEARCH_DEBOUNCE_MS = 500;
 /** Typing shorter than this does not search on its own; Enter still does. */
@@ -37,6 +38,7 @@ interface ResultItem {
   name: string;
   title: string;
   path: string;
+  stored: StoredReference;
   load: () => Promise<{ dataUrl: string; mimeType: string }>;
 }
 
@@ -48,6 +50,7 @@ function toItems(result: ReferenceSearchResult): ResultItem[] {
     name: r.label || "Reference",
     title: r.description ?? r.label,
     path: r.storage_path,
+    stored: { source: "library", id: r.id },
     load: () => referenceDataUrl(r),
   }));
   const vault: ResultItem[] = [];
@@ -62,6 +65,7 @@ function toItems(result: ReferenceSearchResult): ResultItem[] {
       name,
       title: [v.title, v.brand].filter(Boolean).join(" · ") || name,
       path,
+      stored: { source: "vault", id: v.id },
       load: () => vaultImageDataUrl(v),
     });
   }
@@ -167,7 +171,7 @@ export function ReferenceSearch({
     setPending((s) => new Set(s).add(item.refId));
     try {
       const { dataUrl, mimeType } = await item.load();
-      onAdd({ id: item.refId, name: item.name, dataUrl, mimeType });
+      onAdd({ id: item.refId, name: item.name, dataUrl, mimeType, stored: item.stored });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
