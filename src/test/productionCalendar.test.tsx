@@ -30,6 +30,7 @@ const { FakeDashboardError } = vi.hoisted(() => ({
 }));
 const api = vi.hoisted(() => ({
   loadCalendar: vi.fn(), createShoot: vi.fn(), updateShoot: vi.fn(), deleteShoot: vi.fn(), confirmTalent: vi.fn(), unconfirmTalent: vi.fn(),
+  markFootageUploaded: vi.fn(),
   createBlock: vi.fn(), updateBlock: vi.fn(), deleteBlock: vi.fn(), searchClientAssets: vi.fn(), setShootAssets: vi.fn(), loadBookingsOn: vi.fn(), searchActors: vi.fn(), castActorOntoShoot: vi.fn(),
 }));
 const taskLookup = vi.hoisted(() => vi.fn());
@@ -39,11 +40,11 @@ vi.mock("@/features/dashboard/api", () => ({ DashboardError: FakeDashboardError,
 vi.mock("@/features/dashboard/productionApi", () => api);
 vi.mock("@/hooks/useMyWork", () => ({ useTaskByClickupId: (id: string | null) => taskLookup(id) }));
 // US-023: the current ClickUp status of each linked asset.
-const assetStatusIds = vi.hoisted(() => ({ last: [] as string[] }));
+const assetStatusIds = vi.hoisted(() => ({ last: [] as string[], refetch: vi.fn() }));
 vi.mock("@/hooks/useTaskStatuses", () => ({
   useAssetStatuses: (ids: string[]) => {
     assetStatusIds.last = ids;
-    return { data: new Map([["cu-b1", { clickupTaskId: "cu-b1", status: "shooting client", name: "Shooting Client", color: "#f8ae00", stuck: false }]]) };
+    return { data: new Map([["cu-b1", { clickupTaskId: "cu-b1", status: "shooting client", name: "Shooting Client", color: "#f8ae00", stuck: false }]]), refetch: assetStatusIds.refetch };
   },
 }));
 vi.mock("@/features/home/TaskSidePanel", () => ({
@@ -56,7 +57,7 @@ import ProductionCalendarPage from "@/features/dashboard/ProductionCalendarPage"
 import { activeClientOptions, addPicked, bookingsFromCalendar, busyOnDate, dayHours, likePattern, monthGrid, parseDay, shiftDay, shootToForm, shootsByDay, sortAssets, EMPTY_BLOCK_FORM, EMPTY_SHOOT_FORM, formToBlockArgs, formToShootArgs, formatTime, groupByDate, monthRange, parseMonth, shiftMonth, type Booking } from "@/features/dashboard/productionModel";
 
 const shoot = (id: string, date: string, extra: Partial<Shoot> = {}): Shoot => ({
-  id, client_slug: "harbor", shoot_date: date, location: "Demo Loft", location_id: "l1", notes: null, shoot_schedule_blocks: [], call_sheets: [], ...extra,
+  id, client_slug: "harbor", shoot_date: date, updated_at: "2026-12-12T10:00:00Z", location: "Demo Loft", location_id: "l1", notes: null, shoot_schedule_blocks: [], call_sheets: [], ...extra,
 });
 const S1 = shoot("s1", "2026-12-04", {
   call_sheets: [{ id: "cs1", revoked: false }],
@@ -216,13 +217,21 @@ describe("Production calendar page", () => {
   });
 
   it("offers only the client's open castings to confirm, and confirms and removes talent", async () => {
+    let resolveConfirmation!: () => void;
+    api.confirmTalent.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveConfirmation = resolve;
+    }));
     renderAt();
     const s1 = await screen.findByTestId("shoot-s1");
     const select = within(s1).getByLabelText("Confirm talent for s1");
     expect(within(select).queryByText(/Lane Foster/)).toBeNull();
     fireEvent.change(select, { target: { value: "a2" } });
     await waitFor(() => expect(api.confirmTalent).toHaveBeenCalledWith("a2", "s1"));
-    fireEvent.click(within(screen.getByTestId("shoot-s1")).getByLabelText("Remove Indigo Reyes from the shoot"));
+    const remove = within(screen.getByTestId("shoot-s1")).getByRole("button", { name: "Remove Indigo Reyes from the shoot" });
+    expect(remove).toBeDisabled();
+    resolveConfirmation();
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
     await waitFor(() => expect(api.unconfirmTalent).toHaveBeenCalledWith("a1"));
   });
 
@@ -426,6 +435,30 @@ describe("Production calendar: shoots linked to assets (US-008)", () => {
   });
 
   const renderAt = () => render(<MemoryRouter initialEntries={["/x?month=2026-12&view=list"]}><Routes><Route path="/x" element={<ProductionCalendarPage />} /></Routes></MemoryRouter>);
+
+  it("records a shoot upload and refreshes the linked asset statuses", async () => {
+    assetStatusIds.refetch.mockClear();
+    api.markFootageUploaded.mockResolvedValue({ advanced: 2, already_recorded: 0, unavailable: 1, unchanged: 0 });
+    renderAt();
+    const shootCard = await screen.findByTestId("shoot-s15");
+    fireEvent.click(within(shootCard).getByRole("button", { name: "Footage uploaded" }));
+    await screen.findByText(/Moved 2 assets to Editing. ClickUp sync is queued/);
+    expect(screen.getByText(/Check client, asset access or ClickUp status setup for 1 linked asset/)).toBeTruthy();
+    expect(api.markFootageUploaded).toHaveBeenCalledOnce();
+    expect(api.markFootageUploaded).toHaveBeenCalledWith(expect.objectContaining({
+      id: "s15", client_slug: "bearaby", updated_at: DEC15.updated_at,
+    }));
+    expect(assetStatusIds.refetch).toHaveBeenCalledOnce();
+  });
+
+  it("explains a duplicate upload without restarting status sync", async () => {
+    assetStatusIds.refetch.mockClear();
+    api.markFootageUploaded.mockResolvedValue({ advanced: 0, already_recorded: 2, unavailable: 1, unchanged: 0 });
+    renderAt();
+    fireEvent.click(within(await screen.findByTestId("shoot-s15")).getByRole("button", { name: "Footage uploaded" }));
+    await screen.findByText(/No assets moved to Editing. Already recorded: 2/);
+    expect(assetStatusIds.refetch).not.toHaveBeenCalled();
+  });
 
   it("shows all three assets with their client on the Dec 15 shoot, and each opens its asset", async () => {
     renderAt();

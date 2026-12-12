@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
-import { castActorOntoShoot, confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadBookingsOn, loadCalendar, searchActors, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type ActorOption, type CalendarData } from "./productionApi";
+import { castActorOntoShoot, confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadBookingsOn, loadCalendar, markFootageUploaded, searchActors, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type ActorOption, type CalendarData } from "./productionApi";
 import { shootInvolvesClient } from "./productionOverviewModel";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import { AssetStatusChip } from "@/features/home/AssetStatusChip";
@@ -347,7 +347,7 @@ export default function ProductionCalendarPage() {
   const byDay = useMemo(() => shootsByDay(shownShoots), [shownShoots]);
   // US-023: each linked asset shows its current ClickUp status, re-read every minute.
   const assetIds = useMemo(() => (data?.shoots ?? []).flatMap((s) => (s.shoot_assets ?? []).map((a) => a.clickup_task_id)), [data]);
-  const assetStatuses = useAssetStatuses(assetIds).data;
+  const { data: assetStatuses, refetch: refetchAssetStatuses } = useAssetStatuses(assetIds);
   const shownDays = view === "list" ? days : days.filter(([d]) => d === (view === "day" ? day : pickedDay));
   const startAdd = (date: string) => { setAddDate(date); setAdding(true); setError(null); setNotice(null); };
 
@@ -365,6 +365,21 @@ export default function ProductionCalendarPage() {
     setBusy(false);
     await load();
     return ok;
+  };
+
+  const recordFootage = (shoot: Shoot) => {
+    void run(async () => {
+      const result = await markFootageUploaded(shoot);
+      if (result.advanced) void refetchAssetStatuses();
+      return [
+        result.advanced
+          ? `Moved ${result.advanced} ${result.advanced === 1 ? "asset" : "assets"} to Editing. ClickUp sync is queued.`
+          : "No assets moved to Editing.",
+        result.already_recorded ? `Already recorded: ${result.already_recorded}.` : "",
+        result.unchanged ? `Outside Production: ${result.unchanged}.` : "",
+        result.unavailable ? `Check client, asset access or ClickUp status setup for ${result.unavailable} linked ${result.unavailable === 1 ? "asset" : "assets"}.` : "",
+      ].filter(Boolean).join(" ");
+    });
   };
 
   const saveShoot = (form: ShootForm, id: string | null) => {
@@ -517,6 +532,9 @@ export default function ProductionCalendarPage() {
                       </span>
                     ))}
                   </div>
+                  {(s.shoot_assets ?? []).some((asset) => asset.client_slug === s.client_slug) && (
+                    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => recordFootage(s)}>Footage uploaded</Button>
+                  )}
                   {editingShoot === s.id && (
                     <ShootEditor initial={shootToForm(s)} title="Edit shoot" busy={busy} brands={brands} locations={data.locations} fixedClient shootId={s.id} confirmed={confirmed} clientName={clientName} onSave={(f) => saveShoot(f, s.id)} onCancel={() => setEditingShoot(null)} />
                   )}
