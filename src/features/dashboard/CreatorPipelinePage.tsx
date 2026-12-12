@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
 import { DataTable, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm, type DataColumn } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
@@ -30,6 +31,7 @@ import {
 import { addAssignmentToTracking, loadClientAssets, loadTrackingLinks, type AssetChoice, type TrackingLink } from "./creatorTrackingApi";
 import {
   ALL_BRANDS,
+  PIPELINE_LIST_COLUMNS,
   STAGES,
   TERMINAL_STAGES,
   addableCreators,
@@ -41,11 +43,13 @@ import {
   oldStageLabel,
   ownerName,
   ownerOptions,
+  readHiddenColumns,
   searchAssignments,
   stageIndex,
   stageLabel,
   trackingFor,
   trackingHref,
+  writeHiddenColumns,
   type AppUser,
   type Assignment,
   type CreatorOption,
@@ -125,6 +129,35 @@ function AssignmentCard({ a, users, brandName, canRemove, tracking, prefix, onPa
   );
 }
 
+/** "Columns": show or hide list columns. Creator always shows; the choice is kept per user in this browser. */
+function ColumnPicker({ offered, hidden, onToggle, onShowAll }: {
+  offered: readonly { key: string; label: string }[];
+  hidden: Set<string>;
+  onToggle: (key: string) => void;
+  onShowAll: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const count = offered.filter((c) => hidden.has(c.key)).length;
+  return (
+    <div className="relative">
+      <Button type="button" variant="outline" className="h-10" aria-expanded={open} aria-controls="pipeline-columns" onClick={() => setOpen(!open)}>
+        Columns{count ? ` (${count} hidden)` : ""}
+      </Button>
+      {open && (
+        <fieldset id="pipeline-columns" className="absolute right-0 z-20 mt-1 w-52 space-y-1 rounded-md border bg-popover p-2 text-sm shadow">
+          <legend className="sr-only">Columns shown</legend>
+          {offered.map((c) => (
+            <label key={c.key} className="flex items-center gap-2">
+              <input type="checkbox" checked={!hidden.has(c.key)} onChange={() => onToggle(c.key)} /> {c.label}
+            </label>
+          ))}
+          {count > 0 && <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onShowAll}>Show all columns</Button>}
+        </fieldset>
+      )}
+    </div>
+  );
+}
+
 function AddCreators({ creators, onBrand, onAdd }: { creators: CreatorOption[] | null; onBrand: Assignment[]; onAdd: (ids: string[]) => void }) {
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -165,6 +198,21 @@ export default function CreatorPipelinePage() {
   const selected = useSelectedClientSlug();
   const brand = selected || ALL_BRANDS;
   const [view, setView] = useState<"board" | "list">("board");
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const storage = typeof window === "undefined" ? null : window.localStorage;
+  const [hidden, setHidden] = useState<Set<string>>(() => readHiddenColumns(storage, userId));
+  useEffect(() => setHidden(readHiddenColumns(storage, userId)), [storage, userId]);
+  const saveHidden = (next: Set<string>) => {
+    setHidden(next);
+    writeHiddenColumns(storage, userId, next);
+  };
+  const toggleColumn = (key: string) => {
+    const next = new Set(hidden);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    saveHidden(next);
+  };
   const [query, setQuery] = useState("");
   const [base, setBase] = useState<{ brands: BrandOption[]; users: AppUser[] } | null>(null);
   const [rows, setRows] = useState<Assignment[] | null>(null);
@@ -236,15 +284,18 @@ export default function CreatorPipelinePage() {
     void run(() => removeAssignment(a.id), `${creatorName(a)} removed.`, "The creator could not be removed.");
   };
   const add = (ids: string[]) => void run(() => addCreatorsToBrand(brand, ids), `${ids.length} added as Applied.`, "The creators could not be added.");
-  const listColumns: DataColumn<Assignment>[] = [
+  // Client is only a column on All clients; on one client it would repeat the same name on every row.
+  const offeredColumns = PIPELINE_LIST_COLUMNS.filter((c) => isAll || c.key !== "client");
+  const allColumns: DataColumn<Assignment>[] = [
     { key: "creator", header: "Creator", cell: (a) => creatorName(a) },
-    ...(isAll ? [{ key: "client", header: "Client", cell: (a: Assignment) => brandNames.get(a.client_slug) ?? a.client_slug }] : []),
+    { key: "client", header: "Client", cell: (a: Assignment) => brandNames.get(a.client_slug) ?? a.client_slug },
     { key: "stage", header: "Stage", cell: (a) => stageLabel(a.stage) },
     { key: "owner", header: "Owner", cell: (a) => ownerName(users, a.owner_id) },
     { key: "followup", header: "Follow-up", cell: (a) => (a.next_follow_up_at ? fmtDate(a.next_follow_up_at) : "") },
     { key: "brief", header: "Brief", cell: (a) => a.brief_name ?? "" },
     { key: "tracking", header: "Tracking", cell: (a) => (isClientApproved(a.stage) ? <Link to={trackingHref(prefix, a, trackingFor(tracking, a))} className="underline">See tracking</Link> : "") },
   ];
+  const listColumns = allColumns.filter((c) => c.key === "creator" || (offeredColumns.some((o) => o.key === c.key) && !hidden.has(c.key)));
   const card = (a: Assignment) => (
     <AssignmentCard key={a.id} a={a} users={users} brandName={isAll ? brandNames.get(a.client_slug) ?? a.client_slug : null} canRemove={!isAll}
       tracking={trackingFor(tracking, a)} prefix={prefix} onPatch={patch} onRemove={(x) => void remove(x)} onAddTracking={addTracking} />
@@ -262,6 +313,7 @@ export default function CreatorPipelinePage() {
               </Button>
             ))}
           </div>
+          {view === "list" && <ColumnPicker offered={offeredColumns} hidden={hidden} onToggle={toggleColumn} onShowAll={() => saveHidden(new Set())} />}
           {!isAll && <Button type="button" variant="outline" onClick={() => setAdding(!adding)}>{adding ? "Close" : "Add creators"}</Button>}
           {!isAll && <Link to={`${prefix}/clients/${encodeURIComponent(brand)}`} className="flex h-10 items-center text-sm underline">Client page</Link>}
         </FilterBar>

@@ -37,7 +37,7 @@ vi.mock("@/features/dashboard/castingApi", () => api);
 
 import { answerConfirm } from "@/test/productionConfirm";
 import CastingPage from "@/features/dashboard/CastingPage";
-import { addableActors, castingUrl, sortCastings, splitActorVotes } from "@/features/dashboard/castingModel";
+import { addableActors, castingBoardStages, castingUrl, groupCastings, sortCastings, splitActorVotes } from "@/features/dashboard/castingModel";
 
 const row = (id: string, name: string, stage: string, extra: Partial<CastingRow> = {}): CastingRow => ({
   id, actor_id: `act-${id}`, client_slug: "harbor", stage, owner_id: null, next_follow_up_at: null, notes: null, scheduled_shoot_date: null, shoot_id: null,
@@ -54,6 +54,15 @@ const VOTES = [
 ];
 
 describe("casting model", () => {
+  it("lays out the board by stage, closed stages only on request (US-037)", () => {
+    expect(castingBoardStages(false)).toEqual(["sourced", "outreach_sent", "interested", "shortlisted", "client_approved", "booked", "shooting", "wrapped"]);
+    expect(castingBoardStages(true).slice(-2)).toEqual(["declined", "passed"]);
+    const g = groupCastings([...ROWS, row("c4", "Ada Lane", "shortlisted")], castingBoardStages(false));
+    expect(g.get("shortlisted")?.map((r) => r.id)).toEqual(["c4", "c2"]);
+    expect(g.get("booked")?.map((r) => r.id)).toEqual(["c1"]);
+    expect(g.has("declined")).toBe(false);
+  });
+
   it("sorts by stage and hides closed castings unless asked", () => {
     expect(sortCastings(ROWS, false).map((r) => r.id)).toEqual(["c2", "c1"]);
     expect(sortCastings(ROWS, true).map((r) => r.id)).toEqual(["c2", "c1", "c3"]);
@@ -84,6 +93,38 @@ describe("Casting page", () => {
   });
 
   const renderAt = (slug = "harbor") => render(<WithClient slug={slug}><MemoryRouter initialEntries={["/x"]}><Routes><Route path="/x" element={<CastingPage />} /></Routes></MemoryRouter></WithClient>);
+
+  it("has a Board view: actors in stage columns, and moving a card to the next column changes the stage (US-037)", async () => {
+    renderAt();
+    await screen.findByTestId("casting-c1");
+    fireEvent.click(screen.getByRole("button", { name: "Board" }));
+    const board = screen.getByLabelText("Casting board");
+    expect(within(board).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Sourced", "Outreach Sent", "Interested", "Shortlisted", "Client Approved", "Booked", "Shooting", "Wrapped"]);
+    const shortlisted = screen.getByRole("region", { name: "Shortlisted" });
+    const card = within(shortlisted).getByTestId("casting-card-c2");
+    expect(card).toHaveTextContent("Jules Carter");
+    expect(within(screen.getByRole("region", { name: "Booked" })).getByTestId("casting-card-c1")).toBeTruthy();
+    expect(screen.queryByTestId("casting-card-c3")).toBeNull();
+    // Drag Jules from Shortlisted to the next column, Client Approved.
+    const store = new Map<string, string>();
+    const dataTransfer = { setData: (k: string, v: string) => store.set(k, v), getData: (k: string) => store.get(k) ?? "", dropEffect: "", effectAllowed: "" };
+    fireEvent.dragStart(card, { dataTransfer });
+    const next = screen.getByRole("region", { name: "Client Approved" });
+    fireEvent.dragOver(next, { dataTransfer });
+    fireEvent.drop(next, { dataTransfer });
+    await waitFor(() => expect(api.updateCasting).toHaveBeenCalledWith("c2", { stage: "client_approved" }));
+    expect(await screen.findByText("Jules Carter: moved to Client Approved.")).toBeTruthy();
+    // Dropping a card on its own column changes nothing.
+    api.updateCasting.mockClear();
+    fireEvent.dragStart(within(screen.getByRole("region", { name: "Booked" })).getByTestId("casting-card-c1"), { dataTransfer });
+    fireEvent.drop(screen.getByRole("region", { name: "Booked" }), { dataTransfer });
+    expect(api.updateCasting).not.toHaveBeenCalled();
+    // The stage picker on a card does the same without dragging; closed stages show on request.
+    fireEvent.click(screen.getByLabelText("Show declined and passed"));
+    expect(within(screen.getByRole("region", { name: "Declined" })).getByTestId("casting-card-c3")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(await screen.findByTestId("casting-c1")).toBeTruthy();
+  });
 
   it("asks for a client when none is selected and has no client dropdown of its own", async () => {
     renderAt("");

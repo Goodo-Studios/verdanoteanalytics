@@ -11,9 +11,11 @@
 // This is the one talent and casting flow: Goodo OS talent profiles and talent
 // approvals pointed at these same actors and casting links. The page a client
 // opens (/cast/<token>) is served by Verdanote and reads this database; the
-// votes here refresh on their own. Not ported: the casting follow-ups list (removed from the
-// old dashboard) and the card board view.
-import { useCallback, useEffect, useMemo, useState } from "react";
+// votes here refresh on their own. Board/List (US-037): Board shows actors in stage columns and a
+// card dragged to another column moves the actor to that stage (each card also has the stage
+// picker, for the keyboard). Not ported: the casting follow-ups list (removed from the old
+// dashboard).
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { PickClientPrompt } from "@/components/PickClientPrompt";
@@ -24,9 +26,27 @@ import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { describeActivity, lastResponse } from "@/features/public-links/linkStats";
 import { activeBoard, boardState } from "./approvalBoardsModel";
 import { addActors, applyActorVotes, createCastingLink, loadActorOptions, loadCasting, removeCasting, revokeCastingLink, updateCasting, type CastingData, type CastingPatch } from "./castingApi";
-import { addableActors, castingUrl, sortCastings, splitActorVotes, stageCounts, type ActorOption, type CastingRow } from "./castingModel";
+import { addableActors, castingBoardStages, castingUrl, groupCastings, sortCastings, splitActorVotes, stageCounts, type ActorOption, type CastingRow } from "./castingModel";
 import { ACTOR_STAGES, actorStageLabel } from "./rosterModel";
 import { errorText, formatDay, type AppUser } from "./model";
+
+const DRAG_TYPE = "application/x-verdanote-casting";
+
+/** One stage column on the casting board. A card dropped here moves that actor to this stage. */
+function BoardColumn({ stage, rows, onDropCasting, children }: { stage: string; rows: CastingRow[]; onDropCasting: (id: string, stage: string) => void; children: (r: CastingRow) => ReactNode }) {
+  const [over, setOver] = useState(false);
+  return (
+    <section aria-label={actorStageLabel(stage)} data-testid={`casting-column-${stage}`}
+      className={`w-60 shrink-0 rounded-lg p-2 ${over ? "bg-primary/10 ring-2 ring-primary/40" : "bg-muted"}`}
+      onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; setOver(true); }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); const id = e.dataTransfer.getData(DRAG_TYPE) || e.dataTransfer.getData("text/plain"); if (id) onDropCasting(id, stage); }}>
+      <h2 className="mb-2 text-xs font-semibold">{actorStageLabel(stage)} ({rows.length})</h2>
+      <ul className="space-y-2">{rows.map(children)}</ul>
+      {rows.length === 0 && <p className="rounded border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">{over ? "Drop here" : "Empty"}</p>}
+    </section>
+  );
+}
 
 function messageOf(e: unknown, fallback: string): string {
   if (e instanceof DashboardError) return e.code === "P0002" ? "An actor on this link is no longer cast on the client. Nothing was applied." : errorText(e.code, e.message || fallback);
@@ -42,6 +62,7 @@ export default function CastingPage() {
   const [actors, setActors] = useState<ActorOption[]>([]);
   const [data, setData] = useState<CastingData | null>(null);
   const [showClosed, setShowClosed] = useState(false);
+  const [view, setView] = useState<"list" | "board">("list");
   const [toAdd, setToAdd] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,6 +136,27 @@ export default function CastingPage() {
     void run(async () => { const n = await applyActorVotes(brand, payload); return `Applied ${n} decision${n === 1 ? "" : "s"}: ${up} approved, ${down} declined.`; });
   };
   const patch = (r: CastingRow, p: CastingPatch, what: string) => void run(async () => { await updateCasting(r.id, p); return `${r.actors?.name ?? "Actor"}: ${what}.`; });
+  const boardStages = useMemo(() => castingBoardStages(showClosed), [showClosed]);
+  const grouped = useMemo(() => groupCastings(data?.castings ?? [], boardStages), [data, boardStages]);
+  const moveTo = (id: string, stage: string) => {
+    const r = data?.castings.find((c) => c.id === id);
+    if (!r || r.stage === stage || busy) return;
+    patch(r, { stage }, `moved to ${actorStageLabel(stage)}`);
+  };
+  const boardCard = (r: CastingRow) => {
+    const name = r.actors?.name ?? "Unknown actor";
+    return (
+      <li key={r.id} draggable={!busy} data-testid={`casting-card-${r.id}`} aria-label={`${name}, ${actorStageLabel(r.stage)}`}
+        className="cursor-grab rounded-md border bg-card p-2 text-xs active:cursor-grabbing"
+        onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, r.id); e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; }}>
+        <Link to={`${prefix}/actors/${r.actor_id}`} className="font-medium underline">{name}</Link>
+        <div className="text-muted-foreground">{[r.actors?.gender, ...(r.actors?.age_range ?? [])].filter(Boolean).join(" · ")}</div>
+        {r.actors?.do_not_use_again && <span className="rounded bg-muted px-1 font-medium">Do not use</span>}
+        {r.scheduled_shoot_date && <div className="text-muted-foreground">Shoot {formatDay(r.scheduled_shoot_date)}</div>}
+        <SelectField label={`Stage for ${name}`} hideLabel className="mt-1" inputClassName="h-8 text-xs" value={r.stage} disabled={busy} onChange={(e) => moveTo(r.id, e.target.value)} options={ACTOR_STAGES.map((st) => ({ value: st.value, label: st.label }))} />
+      </li>
+    );
+  };
 
   const columns: DataColumn<CastingRow>[] = [
     {
@@ -187,9 +229,23 @@ export default function CastingPage() {
             <SelectField label="Actor to add" hideLabel value={toAdd} onChange={(e) => setToAdd(e.target.value)} placeholder="Add an actor from the roster..." options={addable.map((a) => ({ value: a.id, label: a.name }))} />
             <Button type="button" size="sm" variant="outline" disabled={busy || !toAdd} onClick={() => { const id = toAdd; setToAdd(""); void run(async () => { await addActors(brand, [id]); return `${actors.find((a) => a.id === id)?.name ?? "Actor"} added to ${brandName} as Sourced.`; }); }}>Add</Button>
             <label><input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Show declined and passed</label>
+            <div role="group" aria-label="View" className="ml-auto flex gap-1">
+              {(["board", "list"] as const).map((v) => (
+                <Button key={v} type="button" size="sm" variant={view === v ? "secondary" : "outline"} aria-pressed={view === v} onClick={() => setView(v)}>{v === "board" ? "Board" : "List"}</Button>
+              ))}
+            </div>
           </div>
 
-          {rows.length === 0 ? (
+          {view === "board" ? (
+            <>
+              <div className="flex gap-3 overflow-x-auto pb-2" aria-label="Casting board">
+                {boardStages.map((stage) => (
+                  <BoardColumn key={stage} stage={stage} rows={grouped.get(stage) ?? []} onDropCasting={moveTo}>{boardCard}</BoardColumn>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">Drag a card to another column to change the actor&apos;s stage, or pick the stage on the card.</p>
+            </>
+          ) : rows.length === 0 ? (
             <EmptyState title="No castings to show." />
           ) : (
             <DataTable label="Castings" columns={columns} rows={rows} rowKey={(r) => r.id} rowTestId={(r) => `casting-${r.id}`} minWidthClass="min-w-[56rem]" />
