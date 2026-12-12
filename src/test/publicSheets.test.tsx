@@ -97,6 +97,9 @@ describe("public call sheet page", () => {
     expect(boRow?.textContent).toContain("8:00 AM");
     expect(boRow?.textContent).toContain("555-0101");
     expect(screen.getAllByRole("columnheader", { name: "Phone" }).length).toBe(2);
+    // The invoice link points at the Verdanote invoice form, not the old Google Form.
+    const invoice = within(screen.getByRole("region", { name: "Invoices" })).getByRole("link", { name: "Submit your invoice" });
+    expect(invoice.getAttribute("href")).toBe(`${window.location.origin}/invoice`);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ type: "call-sheet", action: "get", token: "tok" });
   });
   it.each([

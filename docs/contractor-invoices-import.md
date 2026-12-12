@@ -16,9 +16,8 @@ PRD stories US-043 and US-044. Contractor invoices move from the Google Form beh
 - Repeated invoice numbers: the same contractor using the same invoice number on two or more
   invoices is flagged on each of those rows ("Repeated invoice number"). Nothing is rejected
   automatically, because some repeats are on purpose.
-- Call sheet link (US-013): use `invoiceFormLink()` from
-  `src/features/dashboard/invoicesModel.ts` as the default invoice link once the call sheet has
-  that setting.
+- Call sheet link: every public call sheet ends with an "Invoices" box that links to this form
+  (`invoiceFormLink()` from `src/features/dashboard/invoicesModel.ts`).
 - Database: migration `supabase/migrations/20261212052932_contractor_invoices.sql`, tests in
   `supabase/tests/contractor_invoices_test.sql`. The edge function is `public-apply` (kind
   `invoice`).

@@ -6,11 +6,13 @@
 // the schedule as a table, then Talent and Crew tables where each person has
 // their own call time, phone and email. The location box shows what staff
 // typed on the call sheet (migration 20261218060001), only the filled-in rows.
+// Every sheet ends with the contractor invoice form (US-043), which replaced the Google Form.
 import type { ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { PublicLinkFailure } from "./PublicLinkFailure";
 import { PublicShell } from "./PublicShell";
 import { usePublicLink } from "./usePublicLink";
+import { invoiceFormLink } from "@/features/dashboard/invoicesModel";
 
 interface Block { id: string; label: string; start_time: string; end_time: string; location: string | null; notes: string | null; talent: { name: string }[]; crew: { id: string; name: string }[] }
 
@@ -188,6 +190,15 @@ export default function PublicCallSheetPage() {
           <p className="whitespace-pre-wrap text-sm">{data.general_notes}</p>
         </Box>
       )}
+
+      <Box label="Invoices">
+        <p className="text-sm">
+          Talent and crew: send your invoice for this shoot on our invoice form.{" "}
+          <a className="break-all font-medium underline" href={invoiceFormLink()} target="_blank" rel="noopener noreferrer" data-testid="call-sheet-invoice-link">
+            Submit your invoice
+          </a>
+        </p>
+      </Box>
     </PublicShell>
   );
 }
