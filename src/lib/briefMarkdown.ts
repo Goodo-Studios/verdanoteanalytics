@@ -50,6 +50,19 @@ function tidyTable(header: string[], rows: string[][]): { header: string[]; rows
   const keep = h.map((_, i) => h[i] !== "" || body.some((r) => r[i] !== ""));
   h = h.filter((_, i) => keep[i]);
   body = body.map((r) => r.filter((_, i) => keep[i]));
+  // A column with no title that follows a titled one is that column's overflow: in a script table
+  // it is the on-screen text an editor typed into an extra cell after Visual. Fold it into the
+  // titled column before it, on its own line, so every column on screen has a title.
+  if (header.length > 0) {
+    for (let i = h.length - 1; i >= 1; i--) {
+      if (h[i] !== "" || h[i - 1] === "") continue;
+      body = body.map((r) => {
+        const merged = [r[i - 1], r[i]].filter(Boolean).join("\n\n");
+        return [...r.slice(0, i - 1), merged, ...r.slice(i + 1)];
+      });
+      h = [...h.slice(0, i), ...h.slice(i + 1)];
+    }
+  }
   // A table with no divider line has no header row at all.
   return { header: header.length === 0 ? [] : h, rows: body };
 }
