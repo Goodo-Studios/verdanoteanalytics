@@ -1,14 +1,11 @@
 // US-015: a prop checklist drafted from each linked asset's brief and script. One Messages API
-// call with structured output, the same pattern as _shared/meeting-recaps.ts (key server side,
-// fenced JSON stripped, refusals and truncation are errors). Whatever the model returns is
+// call with structured output. Whatever the model returns is
 // untrusted: only item, quantity and which asset are kept, checked and capped. Sourcing ("Shipped
 // to studio" or "Buy in person"), the "have it" check and the Props link are never taken from the
 // model; a person sets them on the Call sheets page.
-import { ANTHROPIC_URL, DEFAULT_RECAP_MODEL, type FetchLike, stripJsonFence } from "./meeting-recaps.ts";
+import type { FetchLike } from "./meeting-recaps.ts";
+import { requestChecklist } from "./checklist-model.ts";
 
-export { ANTHROPIC_URL };
-/** Same default model as the other staff tools; ANTHROPIC_PROP_MODEL overrides it. */
-export const DEFAULT_PROP_MODEL = DEFAULT_RECAP_MODEL;
 export const MAX_PROPS = 150;
 /** Text per asset sent to the model, so one huge brief cannot crowd out the rest. */
 export const MAX_ASSET_TEXT = 20_000;
@@ -57,12 +54,6 @@ export const PROP_SCHEMA = {
   },
 };
 
-export class PropModelError extends Error {
-  constructor(public readonly code: "auth_failed" | "refused" | "truncated" | "provider_error" | "invalid_output") {
-    super(code);
-  }
-}
-
 /** What the model is sent: each asset's id, name, brief and script, cut to MAX_ASSET_TEXT each. */
 export function propPrompt(sources: readonly PropSource[]): string {
   const assets = sources.map((s) => ({
@@ -106,49 +97,15 @@ export function validateProps(raw: unknown, assetIds: ReadonlySet<string>): Draf
 
 /** One model call. Returns the checked list. */
 export async function draftPropList(
-  opts: { apiKey: string; model: string; sources: readonly PropSource[]; fetch?: FetchLike },
+  opts: { apiKey: string; sources: readonly PropSource[]; fetch?: FetchLike },
 ): Promise<DraftProp[]> {
-  const fetcher: FetchLike = opts.fetch ?? ((input, init) => fetch(input, init));
-  const res = await fetcher(ANTHROPIC_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": opts.apiKey,
-      "anthropic-version": "2023-06-01",
-      "anthropic-beta": "server-side-fallback-2026-07-01",
-    },
-    body: JSON.stringify({
-      model: opts.model,
-      max_tokens: 8000,
-      system: PROP_SYSTEM,
-      fallbacks: "default",
-      output_config: { effort: "medium", format: { type: "json_schema", schema: PROP_SCHEMA } },
-      messages: [{ role: "user", content: propPrompt(opts.sources) }],
-    }),
+  const props = await requestChecklist({
+    apiKey: opts.apiKey,
+    system: PROP_SYSTEM,
+    input: propPrompt(opts.sources),
+    schema: PROP_SCHEMA,
+    listKey: "props",
+    fetcher: opts.fetch,
   });
-  if (res.status === 401 || res.status === 403) {
-    await res.body?.cancel();
-    throw new PropModelError("auth_failed");
-  }
-  if (!res.ok) {
-    await res.body?.cancel();
-    throw new PropModelError("provider_error");
-  }
-  const body = await res.json().catch(() => null) as Record<string, unknown> | null;
-  if (!body) throw new PropModelError("invalid_output");
-  if (body.stop_reason === "refusal") throw new PropModelError("refused");
-  if (body.stop_reason === "max_tokens") throw new PropModelError("truncated");
-  const text = (Array.isArray(body.content) ? body.content : [])
-    .filter((b): b is { type: string; text: string } => !!b && typeof b === "object" && (b as { type?: unknown }).type === "text" && typeof (b as { text?: unknown }).text === "string")
-    .map((b) => b.text)
-    .join("");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripJsonFence(text));
-  } catch {
-    throw new PropModelError("invalid_output");
-  }
-  const props = parsed && typeof parsed === "object" ? (parsed as { props?: unknown }).props : undefined;
-  if (!Array.isArray(props)) throw new PropModelError("invalid_output");
   return validateProps(props, new Set(opts.sources.map((s) => s.id)));
 }

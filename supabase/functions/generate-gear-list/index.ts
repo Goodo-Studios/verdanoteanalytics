@@ -2,7 +2,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { type Caller, resolveCaller } from "../_shared/internal-auth.ts";
 import type { FetchLike } from "../_shared/meeting-recaps.ts";
-import { dayLengthMinutes, DEFAULT_GEAR_MODEL, draftGearList, type DraftGear, GearModelError, type GearInput } from "../_shared/gear-list.ts";
+import { dayLengthMinutes, draftGearList, type DraftGear, type GearInput } from "../_shared/gear-list.ts";
+import { CHECKLIST_MODEL, ChecklistModelError } from "../_shared/checklist-model.ts";
 
 // generate-gear-list (US-016): drafts Ricky's gear checklist from a call sheet's shot list (shots,
 // shot count, the day's length from the schedule blocks, and the Director and Camera/gear notes).
@@ -17,7 +18,7 @@ import { dayLengthMinutes, DEFAULT_GEAR_MODEL, draftGearList, type DraftGear, Ge
 //   - drafts a list for each live call sheet whose shoot is two days out (UTC date), has shots and
 //     has no gear yet. It never replaces a list.
 //
-// Fails closed: without ANTHROPIC_API_KEY it answers 503 and makes no request and no read.
+// Fails closed: without GEMINI_API_KEY it answers 503 and makes no request and no read.
 // Gate: a builder or employee login for one sheet; the service role only for { auto: true }.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -164,9 +165,8 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   if (!auto && !UUID.test(id)) return json({ error: "call_sheet_id must be a uuid" }, 400);
 
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
-  const apiKey = env("ANTHROPIC_API_KEY")?.trim();
-  if (!apiKey) return json({ error: "The gear model is not connected in this environment: ANTHROPIC_API_KEY is not set." }, 503);
-  const model = env("ANTHROPIC_GEAR_MODEL")?.trim() || DEFAULT_GEAR_MODEL;
+  const apiKey = env("GEMINI_API_KEY")?.trim();
+  if (!apiKey) return json({ error: "The gear model is not connected in this environment." }, 503);
 
   let store: GearStore;
   try {
@@ -189,7 +189,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
       try {
         const sheet = await store.load(sheetId);
         if (!sheet || sheet.revoked || !sheet.input.shots.length || sheet.itemCount > 0 || sheet.reviewed) continue;
-        const draft = await draftGearList({ apiKey, model, input: sheet.input, fetch: deps.fetch });
+        const draft = await draftGearList({ apiKey, input: sheet.input, fetch: deps.fetch });
         if (await store.replace(sheetId, draft, sheet, null) === "saved") drafted++;
       } catch (error) {
         failed++;
@@ -217,10 +217,10 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   let gear: DraftGear[];
   try {
-    gear = await draftGearList({ apiKey, model, input: sheet.input, fetch: deps.fetch });
+    gear = await draftGearList({ apiKey, input: sheet.input, fetch: deps.fetch });
   } catch (error) {
-    if (error instanceof GearModelError && error.code === "auth_failed") return json({ error: "The model provider rejected ANTHROPIC_API_KEY." }, 503);
-    const code = error instanceof GearModelError ? error.code : "provider_error";
+    if (error instanceof ChecklistModelError && error.code === "auth_failed") return json({ error: "The model provider rejected the checklist configuration." }, 503);
+    const code = error instanceof ChecklistModelError ? error.code : "provider_error";
     return json({ error: `The gear list could not be drafted (${code.replace(/_/g, " ")}). Nothing was changed.` }, 502);
   }
   try {
@@ -233,7 +233,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     console.error("generate-gear-list save:", error instanceof Error ? error.message : error);
     return json({ error: "The gear list could not be saved." }, 500);
   }
-  return json({ items: gear.length, model });
+  return json({ items: gear.length, model: CHECKLIST_MODEL });
 }
 
 // Tests import the handler with GENERATE_GEAR_LIST_NO_SERVE set.
