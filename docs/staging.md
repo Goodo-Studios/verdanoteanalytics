@@ -84,6 +84,19 @@ Tests: `supabase/tests/os_clickup_writeback_test.sql`, `supabase/tests/os_task_c
 - **Test logins only.** The four logins below are made up and exist only in staging. The demo ad account `act_demo_glowdrip` comes from `scripts/seed-demo-account.mjs`, and the `demo-` clients from `scripts/seed-staging-dashboard.mjs`.
 - **Staging holds real old-dashboard rows.** Before step 5a, rows were loaded from the old dashboard into staging, with no recorded run: 27 clients (the `demo-` ones included), 816 creators (796 email addresses), 253 creator assignments, 30 approval boards (their tokens still open live boards on the old dashboard), 80 applications, 20 shoots and 4 staff `app_users` rows, plus actor and applicant rows with emails, phone numbers and shipping addresses. They are staff only: client logins read none of them (pgTAP and both wall scripts check it). No Verdanote production data is copied into staging. Whether to keep these rows or remove them and keep only the `demo-` clients is open decision 10 in the plan; nothing has removed them.
 
+### US-040: a Google Calendar event per shoot (off until connected)
+
+Each shoot gets one event on the shared Goodo Studios Google Calendar with the date, call time, location and the call sheet link; it moves when the shoot moves and goes away when the shoot is deleted (cancelled). The function is `shoot-calendar-sync`: the app calls it for one shoot right after a shoot is added, changed or deleted (`src/features/dashboard/shootCalendarSync.ts`), and the cron job `shoot-calendar-sync-every-10-minutes` (migration `20261221110001`, production only) runs `{"sweep":true}` to catch call sheet and schedule edits and to delete events of deleted shoots. `shoots.google_calendar_event_id` holds the event id.
+
+It uses the same event keys as the old dashboard's job (HQ `companies/goodo-studios/scripts/google-calendar/sync_shoot_calendar.py`, cron every 20 minutes), so it takes over the existing events instead of adding a second one per shoot. It only changes or deletes events that carry its fingerprint key.
+
+**It is off.** Two locks, both needed:
+
+1. Secrets on the production functions: `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET`, `GOOGLE_CALENDAR_REFRESH_TOKEN` (an OAuth refresh token with the `calendar.events` scope for a Google account that can edit the calendar) and `GOOGLE_CALENDAR_ID` (the shared calendar's id). Without them the function answers `not_configured` and lists what is missing. Redeploy `shoot-calendar-sync` after setting them.
+2. The switch: `insert into public.outbound_switches (name, enabled, note) values ('shoot_calendar_sync', true, 'Google Calendar event per shoot') on conflict (name) do update set enabled = true;`. Until then it answers `switch_off`.
+
+Turn the old job off first (remove its line from the HQ crontab): both write to the same calendar and would undo each other. To check after turning it on, call the function with the service role key and `{"sweep":true}`; it answers how many events it created, updated, left alone and deleted. Turn off: set the switch row to `enabled = false`.
+
 ## Test logins
 
 All use the shared test password stored in the goodo-studios vault as `STAGING_TEST_PASSWORD`.

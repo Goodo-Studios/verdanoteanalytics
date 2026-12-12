@@ -3,7 +3,10 @@
 // hold only a read grant on shoots and schedule blocks. Confirming talent sets
 // the casting's shoot (and its date and location) through
 // confirm_actor_for_shoot, which refuses a casting of another client.
+// US-040: adding, changing or deleting a shoot (or adding to its schedule) then asks for its Google
+// Calendar event to be brought in step (shootCalendarSync.ts, best effort).
 import { DashboardError, db, unwrap, unwrapOne } from "./api";
+import { syncShootCalendar } from "./shootCalendarSync";
 import { likePattern, pickedToArgs, type AssetOption, type BlockArgs, type Booking, type Casting, type Option, type PickedAsset, type Shoot, type ShootArgs } from "./productionModel";
 
 const SHOOT_COLUMNS =
@@ -33,16 +36,19 @@ export async function loadCalendar(from: string, to: string): Promise<CalendarDa
 export async function createShoot(a: ShootArgs): Promise<string> {
   const row = await unwrapOne(db.rpc<{ id: string }>("create_shoot", { ...a }));
   if (!row?.id) throw new DashboardError({ message: "The shoot was not added." });
+  syncShootCalendar(row.id);
   return row.id;
 }
 
 /** update_shoot cannot move a shoot to another client. */
 export async function updateShoot(id: string, a: ShootArgs): Promise<void> {
   await unwrap(db.rpc("update_shoot", { p_id: id, p_shoot_date: a.p_shoot_date, p_location: a.p_location, p_notes: a.p_notes, p_location_id: a.p_location_id }));
+  syncShootCalendar(id);
 }
 
 export async function deleteShoot(id: string): Promise<void> {
   await unwrap(db.rpc("delete_shoot", { p_id: id }));
+  syncShootCalendar(id);
 }
 
 export async function confirmTalent(assignmentId: string, shootId: string): Promise<void> {
@@ -55,6 +61,7 @@ export async function unconfirmTalent(assignmentId: string): Promise<void> {
 
 export async function createBlock(shootId: string, a: BlockArgs): Promise<void> {
   await unwrap(db.rpc("create_shoot_schedule_block", { p_shoot_id: shootId, ...a }));
+  syncShootCalendar(shootId);
 }
 
 export async function updateBlock(id: string, a: BlockArgs): Promise<void> {
