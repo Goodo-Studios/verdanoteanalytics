@@ -3,7 +3,8 @@
  * dashboard's approval panel).
  *
  * - Per brand: the live creator link (opens on Verdanote) with copy and
- *   revoke, a new link with an expiry when none is live, past links.
+ *   revoke, a new link with no expiry when none is live (US-005: links never
+ *   expire), past links shown as revoked or still open.
  * - The client's thumbs up and down, with the unverified typed name, linked to
  *   the creator page; Apply sends them to apply_approval_votes after a confirm.
  * - Open count and last response show for the live link.
@@ -50,14 +51,14 @@ import {
   activeBoard,
   approvalUrl,
   generateBoardToken,
-  parseExpiry,
+  boardState,
   splitVotes,
   votesPayload,
 } from "@/features/dashboard/approvalBoardsModel";
 
 const NOW = new Date("2026-11-10T12:00:00Z");
 const board = (id: string, extra: Partial<ApprovalBoard> = {}): ApprovalBoard => ({
-  id, client_slug: "glow", board_type: "creators", token: `tok-${id}`, expires_at: "2026-11-20T00:00:00Z", revoked: false,
+  id, client_slug: "glow", board_type: "creators", token: `tok-${id}`, expires_at: null, revoked: false,
   created_at: "2026-11-06T00:00:00Z", ...extra,
 });
 const vote = (id: string, v: "up" | "down", name: string, extra: Partial<ApprovalVote> = {}): ApprovalVote => ({
@@ -106,7 +107,8 @@ describe("Approval boards page", () => {
     renderPage();
     const live = await screen.findByTestId("live-link");
     expect(within(live).getByRole("link").getAttribute("href")).toBe(`${window.location.origin}/approve/tok-b1`);
-    expect(live).toHaveTextContent("expires Nov 20, 2026");
+    expect(live).toHaveTextContent("open until revoked");
+    expect(live).not.toHaveTextContent(/expire/i);
     expect(loadVotes).toHaveBeenCalledWith("b1");
     const approved = await screen.findByRole("region", { name: "Approved" });
     expect(approved).toHaveTextContent("Approved (2)");
@@ -114,6 +116,7 @@ describe("Approval boards page", () => {
     expect(within(approved).getByTestId("vote-v1")).toHaveTextContent("Sam (name typed by the reviewer)");
     expect(screen.getByRole("region", { name: "Passed on" })).toHaveTextContent("Casey Moreno");
     expect(screen.getByTestId("past-b0")).toHaveTextContent("revoked");
+    expect(screen.getByTestId("past-b0")).not.toHaveTextContent(/expire/i);
     expect(screen.getByTestId("old-dashboard-note")).toHaveTextContent("Clients open this link on Verdanote with no login");
     expect(screen.getByTestId("link-activity")).toHaveTextContent("Opened 4 times, last on Nov 9, 2026. Last response Nov 8, 2026.");
     expect(screen.getByRole("link", { name: "Creator pipeline" }).getAttribute("href")).toBe("/employee/talent/pipeline");
@@ -148,19 +151,30 @@ describe("Approval boards page", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Link revoked.");
   });
 
-  it("creates a link with an expiry when none is live, and refuses a past date", async () => {
+  it("creates a link with no expiry when none is live", async () => {
     loadBoards.mockResolvedValue([BOARDS[1]]);
     renderPage();
-    const input = await screen.findByLabelText("Expiry date");
-    expect((input as HTMLInputElement).value).toBe("2026-11-24");
+    const create = await screen.findByRole("button", { name: "Create link" });
+    expect(screen.queryByLabelText("Expiry date")).toBeNull();
+    expect(screen.queryByText(/expire/i)).toBeNull();
     expect(screen.queryByRole("region", { name: "Client responses" })).toBeNull();
-    fireEvent.change(input, { target: { value: "2026-11-01" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Pick an expiry date in the future.");
-    expect(createBoard).not.toHaveBeenCalled();
-    fireEvent.change(input, { target: { value: "2026-12-01" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create link" }));
-    await waitFor(() => expect(createBoard).toHaveBeenCalledWith("glow", new Date("2026-12-01T23:59:59.999Z")));
+    fireEvent.click(create);
+    await waitFor(() => expect(createBoard).toHaveBeenCalledWith("glow"));
+    expect(createBoard.mock.calls[0]).toHaveLength(1);
+    expect(await screen.findByRole("status")).toHaveTextContent("New link created for");
+  });
+
+  it("lists an older link that was never revoked as still open, with its own Revoke", async () => {
+    // A board made before US-005 with a date in the past: it opens again, so staff see it as open.
+    const older = board("b9", { created_at: "2026-10-20T00:00:00Z", expires_at: null });
+    loadBoards.mockResolvedValue([board("b1"), older, BOARDS[1]]);
+    renderPage();
+    const row = await screen.findByTestId("past-b9");
+    expect(row).toHaveTextContent("still open");
+    expect(row).not.toHaveTextContent(/expire/i);
+    fireEvent.click(within(row).getByRole("button", { name: "Revoke" }));
+    await answerConfirm("Revoke");
+    await waitFor(() => expect(revokeBoard).toHaveBeenCalledWith("b9"));
   });
 });
 
@@ -172,16 +186,17 @@ describe("approval boards model", () => {
     expect(generateBoardToken()).not.toBe(t);
     expect(generateBoardToken(() => new Uint8Array(48).fill(255))).toBe("_".repeat(48));
   });
-  it("picks the newest board that is neither revoked nor expired", () => {
-    const boards = [board("old", { created_at: "2026-11-01T00:00:00Z" }), board("new", { created_at: "2026-11-09T00:00:00Z", revoked: true }), board("exp", { created_at: "2026-11-09T01:00:00Z", expires_at: "2026-11-09T00:00:00Z" })];
-    expect(activeBoard(boards, NOW)?.id).toBe("old");
-    expect(activeBoard([], NOW)).toBeNull();
+  it("picks the newest board that is not revoked; a past date does not close a link", () => {
+    const boards = [board("old", { created_at: "2026-11-01T00:00:00Z" }), board("new", { created_at: "2026-11-09T00:00:00Z", revoked: true }), board("dated", { created_at: "2026-11-09T01:00:00Z", expires_at: "2026-11-09T00:00:00Z" })];
+    expect(activeBoard(boards)?.id).toBe("dated");
+    expect(activeBoard(boards.slice(0, 2))?.id).toBe("old");
+    expect(activeBoard([board("r", { revoked: true })])).toBeNull();
+    expect(activeBoard([])).toBeNull();
   });
-  it("parses an expiry as the end of a future day", () => {
-    expect(parseExpiry("2026-11-11", NOW)?.toISOString()).toBe("2026-11-11T23:59:59.999Z");
-    expect(parseExpiry("2026-11-09", NOW)).toBeNull();
-    expect(parseExpiry("2026-02-30", NOW)).toBeNull();
-    expect(parseExpiry("soon", NOW)).toBeNull();
+  it("knows only live and revoked", () => {
+    expect(boardState(board("a"))).toBe("live");
+    expect(boardState(board("b", { expires_at: "2020-01-01T00:00:00Z" }))).toBe("live");
+    expect(boardState(board("c", { revoked: true }))).toBe("revoked");
   });
   it("splits and sends votes", () => {
     expect(splitVotes(VOTES).approved.map((v) => v.id)).toEqual(["v1", "v2"]);

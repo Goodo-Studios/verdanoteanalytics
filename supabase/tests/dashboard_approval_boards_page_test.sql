@@ -12,7 +12,7 @@
 -- login may read one, not even for its own client.
 
 BEGIN;
-SELECT plan(24);
+SELECT plan(28);
 
 -- ---------------------------------------------------------------- fixtures
 INSERT INTO auth.users (id, email) VALUES
@@ -96,6 +96,14 @@ SELECT is((SELECT stage FROM public.creator_assignments WHERE id = 'b2d00000-000
 SELECT is((SELECT token FROM public.approval_boards WHERE id = 'b2d00000-0000-4000-8000-0000000000b1'),
   'b2vSecretTokenAlpha000000000000000000000000000001', 'employee reads the token to copy the link');
 SELECT lives_ok($$UPDATE public.approval_boards SET revoked = true WHERE id = 'b2d00000-0000-4000-8000-0000000000b1'$$, 'employee revokes the link');
+-- US-005: links never expire. A new link carries no expiry, is served, and only Revoke stops one.
+SELECT lives_ok(
+  $$INSERT INTO public.approval_boards (client_slug, board_type, token) VALUES ('b2v-beta', 'creators', 'b2vNoExpiryTokenBeta000000000000000000000000000003')$$,
+  'employee makes a link with no expiry');
+SELECT ok((SELECT expires_at IS NULL FROM public.approval_boards WHERE token = 'b2vNoExpiryTokenBeta000000000000000000000000000003'), 'the new link has no expiry date');
+RESET role;
+SELECT is(public.public_board_get(public.public_link_hash('b2vNoExpiryTokenBeta000000000000000000000000000003'), 'creators') ->> 'status', 'ok', 'a board with no expiry is served');
+SELECT is(public.public_board_get(public.public_link_hash('b2vSecretTokenAlpha000000000000000000000000000001'), 'creators') ->> 'status', 'revoked', 'a revoked board is refused');
 
 SELECT * FROM finish();
 ROLLBACK;

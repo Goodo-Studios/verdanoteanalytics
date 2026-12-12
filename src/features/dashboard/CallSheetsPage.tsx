@@ -322,7 +322,7 @@ export default function CallSheetsPage() {
     <PageShell data-testid="call-sheets-page">
       <PageHeader title="Call sheets" description="One call sheet per shoot: call time, wrap, notes, crew, and a line for each confirmed talent." />
       <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900" data-testid="call-sheets-old-dashboard-note">
-        Crew and clients open call sheets on Verdanote with no login, and a link stops 30 days after the shoot. Revoke stops a link at once. Talent lines, rate notes and internal notes are staff only and never appear on the public page.
+        Crew and clients open call sheets on Verdanote with no login. Links never expire; Revoke stops a link at once. Talent lines, rate notes and internal notes are staff only and never appear on the public page.
       </p>
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

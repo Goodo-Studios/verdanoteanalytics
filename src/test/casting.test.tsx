@@ -6,7 +6,7 @@
  * - Per production client: castings in stage order, closed ones on request;
  *   stage, owner, follow-up and notes written back; add from the roster (not
  *   already cast, not do-not-use); remove after a confirm.
- * - The casting link served by the old dashboard: create with an expiry,
+ * - The casting link: create with no expiry (US-005, links never expire),
  *   copy, revoke, the client's votes and Apply after a confirm.
  * - The page says that clients use the old dashboard's copy until the release.
  * The row rules and apply_actor_approval_votes are in supabase/tests/dashboard_casting_page_test.sql.
@@ -155,6 +155,9 @@ describe("Casting page", () => {
     renderAt();
     const create = await screen.findAllByText("Create link");
     fireEvent.click(create[create.length - 1]);
-    await waitFor(() => expect(api.createCastingLink).toHaveBeenCalledWith("harbor", expect.any(Date)));
+    expect(screen.queryByLabelText("Expiry date")).toBeNull();
+    await waitFor(() => expect(api.createCastingLink).toHaveBeenCalledWith("harbor"));
+    expect(api.createCastingLink.mock.calls[0]).toHaveLength(1);
+    expect(screen.queryByText(/expire/i)).toBeNull();
   });
 });

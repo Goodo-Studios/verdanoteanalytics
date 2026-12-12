@@ -1,6 +1,6 @@
 // Approval boards: staff page (consolidation step 5b, port of the staff side
 // of the old dashboard's approval boards). Per brand: the live client link
-// (copy, revoke), a new link with an expiry when none is live, the client's
+// (copy, revoke), a new link when none is live (links never expire), the client's
 // thumbs up and down with the name they typed, applying those decisions to the
 // Creator pipeline, and past links.
 //
@@ -13,7 +13,7 @@ import { Link } from "react-router-dom";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { PickClientPrompt } from "@/components/PickClientPrompt";
 import { Button } from "@/components/ui/button";
-import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, TextField, useConfirm } from "@/components/page-kit";
+import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, useConfirm } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { applyVotes, createBoard, loadBoards, loadLinkStats, loadVotes, revokeBoard } from "./approvalBoardsApi";
@@ -22,8 +22,6 @@ import {
   activeBoard,
   approvalUrl,
   boardState,
-  defaultExpiry,
-  parseExpiry,
   splitVotes,
   voteCreatorName,
   votesPayload,
@@ -59,12 +57,10 @@ export default function ApprovalBoardsPage() {
   const prefix = useRolePrefix();
   // The client comes from the one switcher at the top of the app (or the client hub address).
   const brand = useSelectedClientSlug();
-  const [now] = useState(() => new Date());
   const [brands, setBrands] = useState<BrandOption[] | null>(null);
   const [boards, setBoards] = useState<ApprovalBoard[] | null>(null);
   const [votes, setVotes] = useState<ApprovalVote[]>([]);
   const [stats, setStats] = useState<Record<string, LinkStat>>({});
-  const [expiry, setExpiry] = useState(() => defaultExpiry(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -84,7 +80,7 @@ export default function ApprovalBoardsPage() {
     try {
       const b = await loadBoards(brand);
       setBoards(b);
-      const live = activeBoard(b, new Date());
+      const live = activeBoard(b);
       setVotes(live ? await loadVotes(live.id) : []);
       setStats(await loadLinkStats(b.map((x) => x.id)).catch(() => ({})));
       setLoadError(null);
@@ -98,7 +94,7 @@ export default function ApprovalBoardsPage() {
   }, [load]);
 
   // Votes arrive while staff watch: look again every 15 seconds while a link is live.
-  const hasLive = !!boards && !!activeBoard(boards, new Date());
+  const hasLive = !!boards && !!activeBoard(boards);
   useEffect(() => {
     if (!hasLive) return;
     const t = window.setInterval(() => void load(), 15000);
@@ -106,7 +102,7 @@ export default function ApprovalBoardsPage() {
   }, [hasLive, load]);
 
   const brandName = brands?.find((b) => b.slug === brand)?.name ?? brand;
-  const live = boards ? activeBoard(boards, now) : null;
+  const live = boards ? activeBoard(boards) : null;
   const past = (boards ?? []).filter((b) => b.id !== live?.id);
   const responses = splitVotes(votes);
 
@@ -124,13 +120,8 @@ export default function ApprovalBoardsPage() {
   };
 
   const create = () => {
-    const at = parseExpiry(expiry, new Date());
-    if (!at) {
-      setError("Pick an expiry date in the future.");
-      return;
-    }
     void run(async () => {
-      await createBoard(brand, at);
+      await createBoard(brand);
       return `New link created for ${brandName}.`;
     });
   };
@@ -178,7 +169,7 @@ export default function ApprovalBoardsPage() {
             {live ? (
               <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="live-link">
                 <a href={approvalUrl(live.token)} target="_blank" rel="noopener noreferrer" className="break-all underline">{approvalUrl(live.token)}</a>
-                <span className="text-xs text-muted-foreground">expires {formatDay(live.expires_at)}</span>
+                <span className="text-xs text-muted-foreground">open until revoked</span>
                 <Button type="button" size="sm" variant="outline" onClick={() => copy(approvalUrl(live.token))}>Copy link</Button>
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revoke(live)}>Revoke</Button>
                 <p className="w-full text-xs text-muted-foreground" data-testid="link-activity">{describeActivity(stats[live.id], lastResponse(votes), formatDay)}</p>
@@ -186,7 +177,6 @@ export default function ApprovalBoardsPage() {
             ) : (
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">No live link for {brandName}.</span>
-                <TextField label="Expiry date" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={create}>Create link</Button>
               </div>
             )}
@@ -213,7 +203,12 @@ export default function ApprovalBoardsPage() {
               <ul className="mt-1">
                 {past.map((b) => (
                   <li key={b.id} className="border-t py-1" data-testid={`past-${b.id}`}>
-                    Made {formatDay(b.created_at)}, {boardState(b, now) === "revoked" ? "revoked" : `expired ${formatDay(b.expires_at)}`}
+                    Made {formatDay(b.created_at)}, {boardState(b) === "revoked" ? "revoked" : (
+                      <>
+                        still open{" "}
+                        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revoke(b)}>Revoke</Button>
+                      </>
+                    )}
                   </li>
                 ))}
               </ul>
