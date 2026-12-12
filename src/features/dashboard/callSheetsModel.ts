@@ -14,6 +14,8 @@ export interface TalentEntry {
   talent_notes: string | null;
   rate_note: string | null;
   internal_note: string | null;
+  /** US-013: "You're person 1" on the public sheet. */
+  person_number?: number | null;
   updated_at: string;
 }
 
@@ -37,6 +39,12 @@ export interface CallSheet {
   updated_at: string;
   call_sheet_crew: { crew_member_id: string }[];
   call_sheet_talent_entries: TalentEntry[];
+  /** US-009 to US-014. Optional so older fixtures still load. */
+  call_sheet_shots?: SheetShot[];
+  call_sheet_scripts?: SheetScript[];
+  call_sheet_notes?: SheetNote[];
+  call_sheet_role_notes?: SheetRoleNote[];
+  call_sheet_talent_assets?: TalentAsset[];
 }
 
 export interface SheetShoot {
@@ -47,6 +55,10 @@ export interface SheetShoot {
   location_id: string | null;
   notes: string | null;
   call_sheets: CallSheet[];
+  /** Assets linked to the shoot (US-008). */
+  shoot_assets?: ShootAsset[];
+  /** Block starts, so the shot running order starts with the day (US-009). */
+  shoot_schedule_blocks?: { start_time: string }[];
 }
 
 export interface ShootCasting {
@@ -210,3 +222,150 @@ export function formToTalentArgs(f: TalentForm): TalentArgs {
   if (talentNotes.length > 1000 || internal.length > 1000) throw new Error("Notes must be 1000 characters or fewer.");
   return { p_call_time: f.call_time || null, p_wardrobe: wardrobe || null, p_talent_notes: talentNotes || null, p_rate_note: rate || null, p_internal_note: internal || null };
 }
+
+// ------------------------------------------------------------------ live call sheet (US-009 to US-014)
+
+/** An asset linked to the shoot (US-008). Its brief link and script hang off it. */
+export interface ShootAsset {
+  id: string;
+  clickup_task_id: string;
+  asset_name: string | null;
+  client_slug: string;
+  position: number;
+  created_at: string;
+}
+
+export interface SheetShot {
+  id: string;
+  shoot_asset_id: string | null;
+  position: number;
+  description: string;
+  est_minutes: number | null;
+  got_it: boolean;
+  got_it_at: string | null;
+  /** The staff user who ticked it; null with got_it_at set means it was ticked on the public link. */
+  got_it_by: string | null;
+}
+
+export interface SheetScript {
+  shoot_asset_id: string;
+  body: string;
+  updated_at: string;
+}
+
+export type NoteKind = "note" | "change";
+
+export interface SheetNote {
+  id: string;
+  body: string;
+  kind: NoteKind;
+  author: string | null;
+  created_at: string;
+}
+
+export type RoleKey = "director" | "production" | "camera";
+
+/** The role sections on the public sheet (US-014), in the order they print. */
+export const ROLE_SECTIONS: { key: RoleKey; label: string; checklist: string | null }[] = [
+  { key: "director", label: "Director", checklist: null },
+  { key: "production", label: "Production/props", checklist: "Prop checklist" },
+  { key: "camera", label: "Camera/gear", checklist: "Gear checklist" },
+];
+
+export interface SheetRoleNote {
+  role: RoleKey;
+  notes: string;
+  updated_at: string;
+}
+
+export interface TalentAsset {
+  actor_assignment_id: string;
+  shoot_asset_id: string;
+}
+
+export function assetLabel(a: Pick<ShootAsset, "asset_name"> | null | undefined): string {
+  return a?.asset_name?.trim() || "Untitled asset";
+}
+
+/** Shots in running order. */
+export function sortShots(shots: SheetShot[]): SheetShot[] {
+  return [...shots].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+}
+
+/**
+ * The shot list after moving one shot `by` places (negative is up). Returns the new
+ * positions (0, 1, 2 ...) for every shot whose position changed, or [] when nothing moves.
+ */
+export function moveShot(shots: SheetShot[], id: string, by: number): { id: string; position: number }[] {
+  const list = sortShots(shots);
+  const from = list.findIndex((s) => s.id === id);
+  const to = from + by;
+  if (from < 0 || to < 0 || to >= list.length || by === 0) return [];
+  const [item] = list.splice(from, 1);
+  list.splice(to, 0, item);
+  return list.map((s, i) => ({ id: s.id, position: i })).filter((p, i) => list[i].position !== p.position);
+}
+
+/** The same, for a drag that drops shot `id` where shot `onto` was. */
+export function dropShot(shots: SheetShot[], id: string, onto: string): { id: string; position: number }[] {
+  const list = sortShots(shots);
+  const from = list.findIndex((s) => s.id === id);
+  const to = list.findIndex((s) => s.id === onto);
+  return from < 0 || to < 0 ? [] : moveShot(shots, id, to - from);
+}
+
+export interface ShotForm {
+  shoot_asset_id: string;
+  description: string;
+  est_minutes: string;
+}
+
+export const EMPTY_SHOT_FORM: ShotForm = { shoot_asset_id: "", description: "", est_minutes: "" };
+
+/** Checks a shot the way the table will. */
+export function formToShot(f: ShotForm): { shoot_asset_id: string | null; description: string; est_minutes: number | null } {
+  const description = f.description.trim();
+  if (!description) throw new Error("Describe the shot.");
+  if (description.length > 1000) throw new Error("A shot description must be 1000 characters or fewer.");
+  const raw = f.est_minutes.trim();
+  let est: number | null = null;
+  if (raw) {
+    est = Number(raw);
+    if (!Number.isInteger(est) || est < 0 || est > 1440) throw new Error("Enter the time estimate as whole minutes.");
+  }
+  return { shoot_asset_id: f.shoot_asset_id || null, description, est_minutes: est };
+}
+
+/** Planned start of each shot ("HH:MM"), from the first block's start or the call time, adding each estimate. */
+export function shotStarts(shots: SheetShot[], blockStarts: string[], callTime: string | null): Map<string, string> {
+  const toMin = (t: string | null | undefined) => {
+    const m = t ? /^(\d{2}):(\d{2})/.exec(t) : null;
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+  const first = blockStarts.map(toMin).filter((n): n is number => n !== null).sort((a, b) => a - b)[0];
+  let at = first ?? toMin(callTime);
+  const out = new Map<string, string>();
+  if (at === null) return out;
+  for (const s of sortShots(shots)) {
+    out.set(s.id, `${String(Math.floor(at / 60) % 24).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}`);
+    at += Math.max(0, s.est_minutes ?? 0);
+  }
+  return out;
+}
+
+/** "Got it by Chloe at 10:42 AM" for staff ticks, "Got it on the link at ..." for crew ticks. */
+export function gotItBy(s: Pick<SheetShot, "got_it" | "got_it_at" | "got_it_by">, names: Map<string, string>, fmt: (iso: string) => string): string {
+  if (!s.got_it || !s.got_it_at) return "";
+  const who = s.got_it_by ? names.get(s.got_it_by) ?? "a staff member" : null;
+  return who ? `Got it by ${who}, ${fmt(s.got_it_at)}` : `Got it on the shared link, ${fmt(s.got_it_at)}`;
+}
+
+/** Person number from the talent box: blank is none, else a whole number 1 to 99. */
+export function parsePersonNumber(v: string): number | null {
+  const t = v.trim();
+  if (!t) return null;
+  const n = Number(t);
+  if (!Number.isInteger(n) || n < 1 || n > 99) throw new Error("The person number must be a whole number from 1 to 99.");
+  return n;
+}
+

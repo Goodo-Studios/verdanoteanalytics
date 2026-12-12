@@ -148,7 +148,11 @@ INSERT INTO allow
     'asset_brief_link_for_task', 'revoke_asset_brief_link',
     -- US-017: a Tracking row's own brief link (20261221100001). Refuses anyone who is not builder
     -- or employee; tested in asset_brief_links_test.sql.
-    'creator_production_brief_link'
+    'creator_production_brief_link',
+    -- US-012 and US-013: one location box, and a talent person's number and assets
+    -- (20261221073001). Both refuse anyone who is not builder or employee; tested in
+    -- call_sheet_live_test.sql.
+    'set_call_sheet_location_field', 'set_call_sheet_talent_section'
   ]);
 
 -- SECURITY DEFINER functions in public (extension functions excluded).

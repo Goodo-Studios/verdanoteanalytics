@@ -1,5 +1,5 @@
-// Public location boards and call sheets, behind the `public-link` function. Both are read only
-// (the old dashboard pages had no pick, confirm or acknowledge action). The database functions
+// Public location boards and call sheets, behind the `public-link` function. Location boards are
+// read only; a call sheet also takes a "got it" tick per shot (US-009). The database functions
 // scope to the token; this file shapes each answer from an explicit key list, signs location
 // photos with the service role, and never lets a storage path out.
 import { jsonResponse, statusResponse } from "./public-link.ts";
@@ -13,6 +13,13 @@ const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 const arr = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const token = (v: unknown): string | null => {
+  const s = str(v);
+  return s && /^[A-Za-z0-9_-]{32,128}$/.test(s) ? s : null;
+};
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const httpUrl = (v: unknown): string | null => {
   const s = str(v);
@@ -48,6 +55,8 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
   if (error || !data || typeof data !== "object") return jsonResponse({ error: "server_error" }, 500);
   if (data.status !== "ok") return statusResponse(String(data.status));
   const loc = data.location && typeof data.location === "object" ? (data.location as Record<string, unknown>) : null;
+  const roles = data.roles && typeof data.roles === "object" ? (data.roles as Record<string, unknown>) : {};
+  // Every key is listed here on purpose: rate notes and internal notes never leave (US-013).
   return jsonResponse({
     call_time: str(data.call_time),
     wrap_time_estimate: str(data.wrap_time_estimate),
@@ -55,7 +64,29 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
     shoot_date: str(data.shoot_date),
     shoot_location: str(data.shoot_location),
     client_name: str(data.client_name) ?? "",
-    talent: arr(data.talent).map((t) => ({ name: str(t.name), phone: str(t.phone), email: str(t.email) })),
+    updated_at: str(data.updated_at),
+    talent: arr(data.talent).map((t) => ({
+      name: str(t.name),
+      phone: str(t.phone),
+      email: str(t.email),
+      person_number: num(t.person_number),
+      call_time: str(t.call_time),
+      wardrobe: str(t.wardrobe),
+      talent_notes: str(t.talent_notes),
+      asset_ids: strs(t.asset_ids),
+    })),
+    assets: arr(data.assets).map((a) => ({ id: str(a.id), name: str(a.name) ?? "Asset", brief_token: token(a.brief_token) })),
+    shots: arr(data.shots).map((x) => ({
+      id: str(x.id),
+      asset_id: str(x.asset_id),
+      description: str(x.description) ?? "",
+      est_minutes: num(x.est_minutes),
+      got_it: x.got_it === true,
+      got_it_at: str(x.got_it_at),
+    })),
+    scripts: arr(data.scripts).map((x) => ({ asset_id: str(x.asset_id), body: str(x.body) ?? "" })),
+    notes: arr(data.notes).map((x) => ({ id: str(x.id), kind: x.kind === "change" ? "change" : "note", body: str(x.body) ?? "", created_at: str(x.created_at) })),
+    roles: { director: str(roles.director), production: str(roles.production), camera: str(roles.camera) },
     // Typed on the call sheet (migration 20261218060001), not read from Locations.
     location: loc
       ? {
@@ -80,4 +111,25 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
     })),
     crew: arr(data.crew).map((c) => ({ id: str(c.id), name: str(c.name), role: str(c.role), phone: str(c.phone), email: str(c.email) })),
   });
+}
+
+
+/**
+ * "Got it" on one shot from the public call sheet (US-009). The database checks the token, that
+ * the link is live and that the shot is on this sheet. A malformed body still resolves the token
+ * first, so a bad token answers like any other bad token. Last change wins.
+ */
+export async function tickShot(db: Db, tokenHash: string, body: Record<string, unknown>): Promise<Response> {
+  const shotId = str(body.shot_id);
+  const gotIt = typeof body.got_it === "boolean" ? body.got_it : null;
+  const valid = !!shotId && UUID.test(shotId) && gotIt !== null;
+  const { data, error } = await db.rpc("public_call_sheet_shot_tick", {
+    p_token_hash: tokenHash,
+    p_shot_id: valid ? shotId : null,
+    p_got_it: valid ? gotIt : null,
+  });
+  if (error) return jsonResponse({ error: "server_error" }, 500);
+  if (data === "ok" && valid) return jsonResponse({ ok: true });
+  if (data === "invalid" || data === "ok") return jsonResponse({ error: "invalid" }, 400);
+  return statusResponse(String(data));
 }
