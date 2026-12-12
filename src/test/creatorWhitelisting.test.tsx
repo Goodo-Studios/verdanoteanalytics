@@ -21,6 +21,8 @@ vi.mock("@/features/dashboard/creatorTrackingApi", () => tracking);
 vi.mock("@/features/dashboard/api", () => ({ loadBrandsAndTeam: () => loadBrandsAndTeam() }));
 vi.mock("@/contexts/ClientSelectionContext", () => ({ useSelectedClientSlug: () => selected.slug }));
 vi.mock("@/features/home/OpenAssetPanel", () => ({ OpenAssetPanel: () => null }));
+// The Tracking tab's asset status chips (US-023) read through React Query; not under test here.
+vi.mock("@/hooks/useTaskStatuses", () => ({ useAssetStatuses: () => ({ data: undefined }) }));
 
 import { answerConfirm } from "@/test/productionConfirm";
 import CreatorTrackingPage from "@/features/dashboard/CreatorTrackingPage";
