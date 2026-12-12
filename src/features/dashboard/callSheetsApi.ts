@@ -10,7 +10,9 @@ import { generateBoardToken } from "./approvalBoardsModel";
 import { loadLinkStats } from "./approvalBoardsApi";
 import type { LinkStat } from "@/features/public-links/linkStats";
 import { ensureBriefLink } from "@/features/public-links/briefLinkApi";
-import type { CrewOption, LocationArgs, SheetArgs, SheetShoot, ShootCasting, TalentArgs } from "./callSheetsModel";
+import { supabase } from "@/integrations/supabase/client";
+import { edgeFunctionError } from "@/lib/edgeFunctionError";
+import type { CrewOption, LocationArgs, SheetArgs, SheetProp, SheetShoot, ShootCasting, TalentArgs } from "./callSheetsModel";
 
 const SHOOT_COLUMNS =
   "id, client_slug, shoot_date, location, location_id, notes, " +
@@ -19,7 +21,8 @@ const SHOOT_COLUMNS =
   "call_sheet_crew(crew_member_id), call_sheet_talent_entries(actor_assignment_id, call_time, wardrobe, talent_notes, rate_note, internal_note, person_number, updated_at), " +
   "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by), " +
   "call_sheet_scripts(shoot_asset_id, body, updated_at), call_sheet_notes(id, body, kind, author, created_at), " +
-  "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id))";
+  "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id), " +
+  "call_sheet_props(id, shoot_asset_id, item, quantity, sourcing, have_it, prop_id, origin, edited, position))";
 
 export interface CallSheetsData {
   shoots: SheetShoot[];
@@ -155,4 +158,45 @@ export async function saveTalentSection(sheetId: string, assignmentId: string, p
   await unwrap(db.rpc("set_call_sheet_talent_section", { p_call_sheet_id: sheetId, p_actor_assignment_id: assignmentId, p_person_number: personNumber, p_shoot_asset_ids: assets.map((a) => a.id) }));
   for (const a of assets) await ensureBriefLink(a.clickup_task_id, a.client_slug);
 }
+
+// ------------------------------------------------------------------ prop checklist (US-015)
+// Drafted by the generate-prop-list edge function from the linked assets' briefs and scripts;
+// people edit, add, delete, set sourcing, check and link rows straight in call_sheet_props under the
+// staff row rules. The model never sets sourcing or "have it".
+
+export type PropDraftResult = { items: number } | { hasEdits: number };
+
+/** Drafts the sheet's prop list. Answers { hasEdits } instead when people changed props and replaceEdited is false. */
+export async function generateProps(sheetId: string, replaceEdited: boolean): Promise<PropDraftResult> {
+  const { data, error } = await supabase.functions.invoke("generate-prop-list", { body: { call_sheet_id: sheetId, replace_edited: replaceEdited } });
+  if (error) {
+    const ctx = (error as { context?: unknown }).context;
+    if (ctx instanceof Response) {
+      const body = await ctx.clone().json().catch(() => null) as { error?: string; message?: string; count?: number } | null;
+      if (ctx.status === 409 && body?.error === "has_edits") return { hasEdits: Number(body.count) || 1 };
+      if (body?.message) throw new DashboardError({ message: body.message });
+    }
+    throw new DashboardError({ message: await edgeFunctionError(error, "The prop list could not be drafted.") });
+  }
+  return { items: Number((data as { items?: unknown } | null)?.items) || 0 };
+}
+
+export async function addProp(sheetId: string, position: number, p: { item: string; quantity: number; shoot_asset_id: string | null }): Promise<void> {
+  await unwrap(db.from("call_sheet_props").insert({ call_sheet_id: sheetId, position, origin: "staff", ...p }).select("id"));
+}
+
+export async function updateProp(id: string, patch: Partial<{ item: string; quantity: number; shoot_asset_id: string | null; sourcing: SheetProp["sourcing"]; have_it: boolean; prop_id: string | null }>): Promise<void> {
+  const row = await unwrapOne(db.from("call_sheet_props").update(patch).eq("id", id).select("id").maybeSingle());
+  if (!row) throw new DashboardError({ message: "That prop no longer exists." });
+}
+
+export async function removeProp(id: string): Promise<void> {
+  await unwrap(db.from("call_sheet_props").delete().eq("id", id).select("id"));
+}
+
+/** Rows of the Props page, to link a checklist line to a prop the studio already has. */
+export async function loadPropOptions(): Promise<{ id: string; name: string }[]> {
+  return unwrap(db.from("props").select<{ id: string; name: string }[]>("id, name").order("name"));
+}
+
 

@@ -55,6 +55,7 @@ interface Talent {
 interface Asset { id: string; name: string; brief_token: string | null }
 interface Shot { id: string; asset_id: string | null; description: string; est_minutes: number | null; got_it: boolean; got_it_at: string | null }
 interface Note { id: string; kind: "note" | "change"; body: string; created_at: string | null }
+interface PropItem { id: string; item: string; quantity: number; asset_id: string | null; sourcing: "shipped_to_studio" | "buy_in_person" | null; have_it: boolean }
 
 export interface Sheet {
   call_time: string | null;
@@ -73,6 +74,32 @@ export interface Sheet {
   scripts?: { asset_id: string; body: string }[];
   notes?: Note[];
   roles?: { director: string | null; production: string | null; camera: string | null };
+  /** US-015: the prop checklist, read only here. */
+  props?: { generated: boolean; items: PropItem[] };
+}
+
+const SOURCING_LABEL = { shipped_to_studio: "Shipped to studio", buy_in_person: "Buy in person" } as const;
+
+function PropChecklist({ props, assetName }: { props: Sheet["props"]; assetName: (id: string | null) => string }) {
+  if (!props?.generated) return <p className="mt-2 text-sm"><span className="font-medium">Prop checklist:</span> <span className="text-muted-foreground">Not generated yet</span></p>;
+  const missing = props.items.filter((p) => !p.have_it);
+  return (
+    <div className="mt-3" data-testid="prop-checklist">
+      <p className="text-sm font-medium">Prop checklist</p>
+      <p data-testid="props-status" className={`my-2 rounded px-2 py-1 text-sm ${missing.length ? "bg-amber-100 text-amber-900" : "bg-green-100 text-green-900"}`}>
+        {missing.length ? `Do we have everything? Not yet. Missing: ${missing.map((p) => p.item).join(", ")}` : "Do we have everything? Yes, every prop is checked."}
+      </p>
+      <ul className="divide-y text-sm">
+        {props.items.map((p) => (
+          <li key={p.id} className="flex flex-wrap items-baseline gap-2 py-1">
+            <span aria-label={p.have_it ? "Have it" : "Not yet"}>{p.have_it ? "☑" : "☐"}</span>
+            <span className="font-medium">{p.quantity > 1 ? `${p.quantity} x ` : ""}{p.item}</span>
+            <span className="text-xs text-muted-foreground">{assetName(p.asset_id)}{p.sourcing ? ` · ${SOURCING_LABEL[p.sourcing]}` : ""}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** The location rows in the order the sheet prints them. The staff form uses the same labels. */
@@ -354,7 +381,7 @@ export default function PublicCallSheetPage() {
       </Section>
       <Section id="production" label="Production/props" open={isOpen("production")} onToggle={toggle}>
         {roles.production ? <p className="whitespace-pre-wrap text-sm">{roles.production}</p> : <Coming />}
-        <p className="mt-2 text-sm"><span className="font-medium">Prop checklist:</span> <span className="text-muted-foreground">Not generated yet</span></p>
+        <PropChecklist props={data.props} assetName={assetName} />
       </Section>
       <Section id="camera" label="Camera/gear" open={isOpen("camera")} onToggle={toggle}>
         {roles.camera ? <p className="whitespace-pre-wrap text-sm">{roles.camera}</p> : <Coming />}

@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   loadCallSheets: vi.fn(), createCallSheet: vi.fn(), updateCallSheet: vi.fn(), setCallSheetLocation: vi.fn(), setCallSheetRevoked: vi.fn(), saveTalentLine: vi.fn(), removeTalentLine: vi.fn(),
   saveTalentSection: vi.fn(), addShot: vi.fn(), updateShot: vi.fn(), reorderShots: vi.fn(), removeShot: vi.fn(), saveScript: vi.fn(), loadAssetBrief: vi.fn(),
   addNote: vi.fn(), removeNote: vi.fn(), saveRoleNotes: vi.fn(), setLocationField: vi.fn(),
+  generateProps: vi.fn(), addProp: vi.fn(), updateProp: vi.fn(), removeProp: vi.fn(), loadPropOptions: vi.fn(),
 }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
@@ -44,10 +45,12 @@ import {
   dropShot,
   formToSheetArgs,
   formToShot,
+  formToProp,
   formToTalentArgs,
   gotItBy,
   moveShot,
   parsePersonNumber,
+  propsStatus,
   shotStarts,
   splitShoots,
   talentLines,
@@ -378,5 +381,91 @@ describe("live call sheet on the staff page", () => {
     fireEvent.click(within(line).getByText("Save line"));
     expect((await screen.findByRole("alert")).textContent).toMatch(/1 to 99/);
     expect(api.saveTalentLine).not.toHaveBeenCalled();
+  });
+});
+
+// ------------------------------------------------------------------ prop checklist (US-015)
+
+const prop = (id: string, position: number, extra: Record<string, unknown> = {}) => ({
+  id, shoot_asset_id: "sa1", item: `Prop ${id}`, quantity: 1, sourcing: null, have_it: false, prop_id: null, origin: "ai", edited: false, position, ...extra,
+});
+
+describe("prop checklist model", () => {
+  it("is ready only when every prop is checked, and lists what is missing", () => {
+    expect(propsStatus([])).toEqual({ ready: false, missing: [] });
+    expect(propsStatus([prop("a", 0, { have_it: true }), prop("b", 1, { quantity: 2 })] as never)).toEqual({ ready: false, missing: ["2 x Prop b"] });
+    expect(propsStatus([prop("a", 0, { have_it: true })] as never).ready).toBe(true);
+    expect(formToProp(" Notepad ", "")).toEqual({ item: "Notepad", quantity: 1 });
+    expect(() => formToProp("", "1")).toThrow(/Name the prop/);
+    expect(() => formToProp("Pen", "0")).toThrow(/1 to 999/);
+  });
+});
+
+describe("prop checklist on the staff page", () => {
+  const withProps = (props: unknown[]) => ({
+    ...LIVE_DATA,
+    shoots: [shoot("s1", "2099-12-04", { call_sheets: [{ ...LIVE_SHEET, call_sheet_props: props as never }], shoot_assets: ASSETS })],
+  });
+  beforeEach(() => {
+    Object.values(api).forEach((f) => f.mockReset());
+    loadBrandsAndTeam.mockReset();
+    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "harbor", name: "Demo Harbor", active: true }], users: [] });
+    api.loadPropOptions.mockResolvedValue([{ id: "p1", name: "Studio notepad" }]);
+  });
+
+  it("drafts props from the briefs", async () => {
+    api.loadCallSheets.mockResolvedValue(withProps([]));
+    api.generateProps.mockResolvedValue({ items: 7 });
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Prop checklist" });
+    fireEvent.click(within(panel).getByText("Generate props"));
+    await waitFor(() => expect(api.generateProps).toHaveBeenCalledWith("cs1", false));
+    expect(await screen.findByText(/Drafted 7 props from the briefs/)).toBeTruthy();
+  });
+
+  it("asks before replacing props a person changed", async () => {
+    api.loadCallSheets.mockResolvedValue(withProps([prop("a", 0, { edited: true })]));
+    api.generateProps.mockResolvedValueOnce({ hasEdits: 1 }).mockResolvedValueOnce({ items: 4 });
+    renderPage();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Prop checklist" })).getByText("Regenerate props"));
+    await answerConfirm("Replace");
+    await waitFor(() => expect(api.generateProps).toHaveBeenNthCalledWith(2, "cs1", true));
+    expect(await screen.findByText(/Drafted 4 props/)).toBeTruthy();
+  });
+
+  it("keeps the list when the replace is cancelled", async () => {
+    api.loadCallSheets.mockResolvedValue(withProps([prop("a", 0, { have_it: true })]));
+    api.generateProps.mockResolvedValueOnce({ hasEdits: 1 });
+    renderPage();
+    fireEvent.click(within(await screen.findByRole("region", { name: "Prop checklist" })).getByText("Regenerate props"));
+    await answerConfirm("Cancel");
+    expect(await screen.findByText("Kept the current prop list.")).toBeTruthy();
+    expect(api.generateProps).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets sourcing and have it by hand, shows what is missing, adds and deletes", async () => {
+    api.loadCallSheets.mockResolvedValue(withProps([prop("a", 0, { have_it: true, sourcing: "shipped_to_studio" }), prop("b", 1)]));
+    renderPage();
+    const panel = await screen.findByRole("region", { name: "Prop checklist" });
+    expect(within(panel).getByTestId("props-ready").textContent).toBe("Do we have everything? Not yet. Missing: Prop b");
+    const row = within(panel).getByTestId("prop-row-b");
+    fireEvent.change(within(row).getByLabelText("Sourcing for Prop b"), { target: { value: "buy_in_person" } });
+    await waitFor(() => expect(api.updateProp).toHaveBeenCalledWith("b", { sourcing: "buy_in_person" }));
+    fireEvent.click(within(await screen.findByTestId("prop-row-b")).getByLabelText("Have it: Prop b"));
+    await waitFor(() => expect(api.updateProp).toHaveBeenCalledWith("b", { have_it: true }));
+    const add = within(await screen.findByRole("region", { name: "Prop checklist" })).getByRole("form", { name: "Add a prop" });
+    fireEvent.change(within(add).getByLabelText("New prop"), { target: { value: "Notepad" } });
+    fireEvent.change(within(add).getByLabelText("Qty"), { target: { value: "2" } });
+    fireEvent.click(within(add).getByText("Add prop"));
+    await waitFor(() => expect(api.addProp).toHaveBeenCalledWith("cs1", 2, { item: "Notepad", quantity: 2, shoot_asset_id: null }));
+    fireEvent.click(within(await screen.findByTestId("prop-row-a")).getByText("Delete"));
+    await answerConfirm("Delete");
+    await waitFor(() => expect(api.removeProp).toHaveBeenCalledWith("a"));
+  });
+
+  it("is green when every prop is checked", async () => {
+    api.loadCallSheets.mockResolvedValue(withProps([prop("a", 0, { have_it: true })]));
+    renderPage();
+    expect((await screen.findByTestId("props-ready")).textContent).toBe("Do we have everything? Yes, every prop is checked.");
   });
 });
