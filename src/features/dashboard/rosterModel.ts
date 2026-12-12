@@ -519,13 +519,21 @@ function sortBy<T extends { name: string }>(rows: T[], value: (r: T) => string |
 
 // ---- age bands. age_range is free text[]; one person can read as several bands.
 
-const bandKey = (v: string) => v.replace(/\s+/g, " ").trim().toLowerCase();
+/**
+ * One spelling per band: spaces collapsed and trimmed, and any hyphen or en/em
+ * dash between two parts written as a plain "-" with no spaces, so the typed
+ * "45 - 55" and "45-55" (or the same with an en dash) are one band.
+ */
+export function cleanAgeBand(v: string): string {
+  return v.replace(/\s*[-\u2013\u2014]\s*/g, "-").replace(/\s+/g, " ").trim();
+}
+const bandKey = (v: string) => cleanAgeBand(v).toLowerCase();
 
 /** Trimmed, deduped case-insensitively (first spelling wins), in natural order. */
 export function normalizeAgeBands(bands: string[]): string[] {
   const byKey = new Map<string, string>();
   for (const raw of bands) {
-    const label = raw.replace(/\s+/g, " ").trim();
+    const label = cleanAgeBand(raw);
     if (label && !byKey.has(bandKey(label))) byKey.set(bandKey(label), label);
   }
   return [...byKey.values()].sort((a, b) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" }));

@@ -51,6 +51,7 @@ import {
   actorFiltersToParams,
   addToBrandSummary,
   ageBandOptions,
+  cleanAgeBand,
   creatorFiltersFromParams,
   creatorFiltersToParams,
   doNotUseSummary,
@@ -280,6 +281,31 @@ describe("roster bulk model", () => {
     expect(ageBandOptions([{ age_range: ["65+", "18-24"] }, { age_range: ["18-24 ", "5-12"] }])).toEqual(["5-12", "18-24", "65+"]);
     expect(toggleAgeBand(["25-34"], "18-24", true)).toEqual(["18-24", "25-34"]);
     expect(toggleAgeBand(["18-24", "25-34"], "25-34", false)).toEqual(["18-24"]);
+  });
+
+  it("treats spacing around the dash as one band", () => {
+    expect(cleanAgeBand(" 45 - 55 ")).toBe("45-55");
+    expect(cleanAgeBand("45 \u2013 55")).toBe("45-55");
+    expect(cleanAgeBand("65+")).toBe("65+");
+    expect(ageBandOptions([{ age_range: ["45 - 55", "55-65"] }, { age_range: ["45-55", "55 - 65", "65+"] }])).toEqual(["45-55", "55-65", "65+"]);
+    expect(matchesAgeBands(["45 - 55"], ["45-55"])).toBe(true);
+    expect(matchesAgeBands(["45-55"], ["45 - 55"])).toBe(true);
+    // An old link written with the spaced spelling still reads as the one band.
+    expect(actorFiltersFromParams(new URLSearchParams("age=45-55,45 - 55")).ageBands).toEqual(["45-55"]);
+  });
+
+  it("shows one age option per band on the page and filters both spellings", async () => {
+    loadActorRoster.mockResolvedValue({
+      actors: [actor("s1", "Spaced", { age_range: ["45 - 55"] }), actor("t1", "Tight", { age_range: ["45-55"] }), actor("o1", "Other", { age_range: ["18-24"] })],
+      castings: [],
+      withVideo: new Set(),
+    });
+    renderAt("/actors", "/actors", <ActorsPage />);
+    await screen.findByTestId("actors-count");
+    const menu = screen.getByTestId("age-band-menu");
+    expect(within(menu).getAllByRole("checkbox").map((c) => c.parentElement!.textContent)).toEqual(["18-24", "45-55"]);
+    fireEvent.click(within(menu).getByLabelText("45-55"));
+    await waitFor(() => expect(names("actor")).toEqual(["s1", "t1"]));
   });
 
   it("keeps age, gaps and sort direction in the address and drops junk", () => {
