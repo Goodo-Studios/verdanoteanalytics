@@ -76,6 +76,7 @@ FUNCTIONS=(
   clickup-os-sync
   clickup-webhook
   clickup-writeback
+  clickup-connection
   run-slack-jobs
   shoot-calendar-sync
   fireflies-transcript

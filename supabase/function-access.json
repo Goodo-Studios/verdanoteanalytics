@@ -67,6 +67,11 @@
       "class": "staff",
       "minRole": "builder"
     },
+    "clickup-connection": {
+      "class": "account-scoped",
+      "gate": "own-session",
+      "note": "Requires an authenticated user. Each operation acts on that user's personal connection; only account metadata is returned."
+    },
     "clickup-os-sync": {
       "class": "service",
       "note": "OS-007: ClickUp -> os_tasks full or nightly walk. GET only against ClickUp."
