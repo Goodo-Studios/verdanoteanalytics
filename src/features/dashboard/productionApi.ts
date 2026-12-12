@@ -10,7 +10,7 @@ import { syncShootCalendar } from "./shootCalendarSync";
 import { likePattern, pickedToArgs, type AssetOption, type BlockArgs, type Booking, type Casting, type Option, type PickedAsset, type Shoot, type ShootArgs } from "./productionModel";
 
 const SHOOT_COLUMNS =
-  "id, client_slug, shoot_date, location, location_id, notes, shoot_schedule_blocks(id, label, start_time, end_time, location, notes, shoot_schedule_block_talent(actor_assignment_id), shoot_schedule_block_crew(crew_member_id)), call_sheets(id, revoked), shoot_assets(clickup_task_id, client_slug, asset_name, position)";
+  "id, client_slug, shoot_date, updated_at, location, location_id, notes, shoot_schedule_blocks(id, label, start_time, end_time, location, notes, shoot_schedule_block_talent(actor_assignment_id), shoot_schedule_block_crew(crew_member_id)), call_sheets(id, revoked), shoot_assets(clickup_task_id, client_slug, asset_name, position)";
 
 export interface CalendarData {
   shoots: Shoot[];
@@ -38,6 +38,23 @@ export async function createShoot(a: ShootArgs): Promise<string> {
   if (!row?.id) throw new DashboardError({ message: "The shoot was not added." });
   syncShootCalendar(row.id);
   return row.id;
+}
+
+interface FootageResult {
+  advanced: number;
+  already_recorded: number;
+  unavailable: number;
+  unchanged: number;
+}
+
+export async function markFootageUploaded(shoot: Pick<Shoot, "id" | "client_slug" | "updated_at">): Promise<FootageResult> {
+  const [result] = await unwrap(db.rpc<FootageResult[]>("mark_shoot_footage_uploaded", {
+    p_shoot_id: shoot.id,
+    p_expected_client_slug: shoot.client_slug,
+    p_expected_updated_at: shoot.updated_at,
+  }));
+  if (!result) throw new DashboardError({ message: "No result came back. You can retry Footage uploaded." });
+  return result;
 }
 
 /** update_shoot cannot move a shoot to another client. */

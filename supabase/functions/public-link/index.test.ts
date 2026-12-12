@@ -11,6 +11,7 @@ const { sha256Hex } = await import("../_shared/public-link.ts");
 
 const TOKEN = "A".repeat(48);
 const UUID = "11111111-1111-4111-8111-111111111111";
+const SECOND_SHOT_ID = "22222222-2222-4222-8222-222222222222";
 
 const LOCATIONS = {
   status: "ok", label: "Spring", client_name: "Glow Co", cost: 900, contact_email: "host@example.test",
@@ -23,7 +24,10 @@ const SHEET = {
     person_number: 1, call_time: "09:00:00", wardrobe: "Blue denim", talent_notes: "Bring sneakers", asset_ids: [UUID] }],
   updated_at: "2026-12-01T10:42:00Z",
   assets: [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48), clickup_task_id: "private-task" }, { id: UUID, name: null, brief_token: "../x" }],
-  shots: [{ id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z", got_it_by: "private-person" }],
+  shots: [
+    { id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z", got_it_by: "private-person" },
+    { id: SECOND_SHOT_ID, asset_id: UUID, description: "Dolly reveal", lens: "25mm", support: "dolly", camera_motion: "push in", got_it_by: "private-person" },
+  ],
   scripts: [{ asset_id: UUID, body: "Line one" }],
   notes: [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z", author: "private-person" }],
   roles: { director: "Slow push-ins", production: null, camera: null },
@@ -90,6 +94,18 @@ function fakeDb(opts: FakeOpts = {}) {
       if (name === "public_board_vote") {
         const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
         return Promise.resolve({ data: answer, error: null });
+      }
+      if (name === "public_call_sheet_props") {
+        return Promise.resolve({ data: { status: "ok", props: [
+          { id: UUID, item: "Notepad", quantity: 2, asset_id: UUID, sourcing: "buy_in_person", have_it: true, prop_id: "private-prop", updated_by: "private-person" },
+          { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: "teleport", have_it: false },
+        ] }, error: null });
+      }
+      if (name === "public_call_sheet_gear") {
+        return Promise.resolve({ data: { status: "ok", reviewed: true, reviewed_by: "Ricky", gear: [
+          { id: UUID, item: "Slider", quantity: 1, category: "support", packed: true, updated_by: "private-person" },
+          { id: UUID, item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+        ] }, error: null });
       }
       if (name === "public_call_sheet_shot_tick") {
         return Promise.resolve({ data: opts.tick ?? (args.p_shot_id === null ? "invalid" : "ok"), error: null });
@@ -316,7 +332,10 @@ Deno.test("call sheet talent sections: name, email, phone, wardrobe; never rate_
 
 Deno.test("call sheet live keys: shots, scripts, notes, roles, assets and updated_at pass with their own keys only", async () => {
   const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
-  assertEquals(body.shots, [{ id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z" }]);
+  assertEquals(body.shots, [
+    { id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z" },
+    { id: SECOND_SHOT_ID, asset_id: UUID, description: "Dolly reveal", est_minutes: null, got_it: false, got_it_at: null, lens: "25mm", support: "dolly", camera_motion: "push in" },
+  ]);
   assertEquals(body.scripts, [{ asset_id: UUID, body: "Line one" }]);
   assertEquals(body.notes, [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z" }]);
   assertEquals(body.roles, { director: "Slow push-ins", production: null, camera: null });
@@ -324,6 +343,47 @@ Deno.test("call sheet live keys: shots, scripts, notes, roles, assets and update
   assertEquals(body.assets, [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48) }, { id: UUID, name: "Asset", brief_token: null }]);
   assertEquals(body.updated_at, "2026-12-01T10:42:00Z");
   assert(!JSON.stringify(body).includes("got_it_by"));
+});
+
+Deno.test("call sheet prop checklist (US-015): read only, its own keys, unknown sourcing dropped", async () => {
+  const db = fakeDb();
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db)).json();
+  assertEquals(body.props, {
+    generated: true,
+    items: [
+      { id: UUID, item: "Notepad", quantity: 2, asset_id: UUID, sourcing: "buy_in_person", have_it: true },
+      { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: null, have_it: false },
+    ],
+  });
+  assertEquals(db.calls.find((c) => c.name === "public_call_sheet_props")!.args, { p_token_hash: await sha256Hex(TOKEN) });
+  assert(!JSON.stringify(body).includes("private"));
+});
+
+Deno.test("call sheet without a prop list says not generated, and a failed prop read still shows the sheet", async () => {
+  const db = fakeDb();
+  const orig = db.rpc.bind(db);
+  db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_props" ? Promise.resolve({ data: { status: "ok", props: [] }, error: null }) : orig(name, args));
+  assertEquals((await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db)).json()).props, { generated: false, items: [] });
+  const broken = fakeDb();
+  const o2 = broken.rpc.bind(broken);
+  broken.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_props" ? Promise.resolve({ data: null, error: { message: "secret" } }) : o2(name, args));
+  const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), broken);
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).props, { generated: false, items: [] });
+});
+
+Deno.test("call sheet gear checklist (US-016): read only, reviewer's first name, its own keys", async () => {
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
+  assertEquals(body.gear, {
+    generated: true,
+    reviewed: true,
+    reviewed_by: "Ricky",
+    items: [
+      { id: UUID, item: "Slider", quantity: 1, category: "support", packed: true },
+      { id: UUID, item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+    ],
+  });
+  assert(!JSON.stringify(body.gear).includes("private"));
 });
 
 Deno.test("call sheet tick: records through the token-checked function as a write", async () => {

@@ -73,7 +73,7 @@ INSERT INTO allow
     'app_user_role_mapping', 'apply_actor_approval_votes', 'apply_approval_votes',
     'approve_actor_application', 'approve_application', 'archive_crew_member',
     'cast_actor_onto_shoot', 'claim_ad_code', 'claim_and_save_ad_name', 'confirm_actor_for_shoot',
-    'create_call_sheet', 'create_client', 'create_crew_member', 'create_location',
+    'create_call_sheet', 'create_client', 'create_crew_member', 'create_location', 'mark_shoot_footage_uploaded',
     'create_prop', 'create_shoot', 'create_shoot_schedule_block',
     'create_studio_shipment', 'delete_location', 'goodo_os_user_role_mapping',
     'replay_job', 'resolve_job_manually', 'cancel_queued_job', 'record_alert_exception', 'delete_prop', 'delete_shoot',

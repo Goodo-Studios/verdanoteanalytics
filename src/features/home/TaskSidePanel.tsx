@@ -10,6 +10,7 @@
 // are edited in place (TaskFields.tsx). Edits to a ClickUp task are queued for write-back, which is off.
 // Brief link (US-007): staff copy the asset's one no-login brief link, see its opens, and revoke it.
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { BookOpen, ExternalLink, X } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -35,6 +36,7 @@ import { toFieldEntries } from "@/lib/taskFields";
 import { BriefEditor, CustomFields, TaskDetails } from "./TaskFields";
 import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { usePostTaskComment } from "@/hooks/useTaskEdit";
+import { loadTaskShootNotes } from "@/features/dashboard/callSheetsApi";
 
 function authorName(c: TaskComment): string {
   const a = c.author ?? {};
@@ -47,6 +49,31 @@ function Section({ title, children, testId }: { title: string; children: React.R
       <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
       {children}
     </section>
+  );
+}
+
+function FromTheShoot({ taskId }: { taskId: string }) {
+  const { data, isError } = useQuery({
+    queryKey: ["task-shoot-notes", taskId],
+    queryFn: () => loadTaskShootNotes(taskId),
+  });
+  if (isError) {
+    return <Section title="From the shoot" testId="task-panel-shoot-notes"><p className="text-sm">Shoot notes could not load.</p></Section>;
+  }
+  if (!data?.length) return null;
+  return (
+    <Section title="From the shoot" testId="task-panel-shoot-notes">
+      <ul className="space-y-2 text-sm">
+        {data.map((note) => (
+          <li key={note.id}>
+            <p className="text-xs text-muted-foreground">
+              {note.kind === "change" ? "Change" : "Note"} · {note.author_name || "Unknown author"} · <time dateTime={note.created_at}>{fmtDateTime(note.created_at)}</time>
+            </p>
+            <p className="whitespace-pre-wrap">{note.body}</p>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 
@@ -296,9 +323,12 @@ export function TaskSidePanel({ task, today, onClose }: { task: MyTaskRow | null
                   </Section>
 
                   {isStaff && detail?.clickup_task_id ? (
-                    <Section title="Brief link" testId="task-panel-brief-link">
-                      <BriefLinkControls clickupTaskId={detail.clickup_task_id} clientSlug={task.client_slug} />
-                    </Section>
+                    <>
+                      <Section title="Brief link" testId="task-panel-brief-link">
+                        <BriefLinkControls clickupTaskId={detail.clickup_task_id} clientSlug={task.client_slug} />
+                      </Section>
+                      <FromTheShoot taskId={task.id} />
+                    </>
                   ) : null}
 
                   <Section title="Details" testId="task-panel-details">

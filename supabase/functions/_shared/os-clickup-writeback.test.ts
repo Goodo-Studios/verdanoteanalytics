@@ -164,6 +164,68 @@ function setup(rows: Row[], extra: { tasks?: Row[]; outboxSent?: Row[] } = {}) {
 
 const one = (db: ReturnType<typeof setup>, id: unknown) => db.table("os_clickup_outbox").find((r) => r.id === id)!;
 
+Deno.test("writeback attributes each actor's changes and keeps unconnected client comments on the shared account", async () => {
+  const db = setup([
+    outbox({ changed_by: "u-ava" }),
+    outbox({ changed_by: "u-sam", kind: "comment", field: "comment", payload: { thread: "client", author: "Sam", body: "Approved" } }),
+    outbox({ changed_by: "u-nomember", kind: "comment", field: "comment", payload: { thread: "client", author: "Guest", body: "Looks good" } }),
+    outbox({ changed_by: null, kind: "comment", field: "comment", payload: { thread: "internal", author: "Staff", body: "Ready" } }),
+    outbox({ changed_by: "u-ava", kind: "decision", field: "decision", payload: { author: "Ava", decision: "approved" } }),
+  ]);
+  const lookups: unknown[] = [];
+  db.supabase.rpc = (fn, args) => {
+    assertEquals(fn, "os_clickup_token_for_actor");
+    const actor = args.p_user_id;
+    lookups.push(actor);
+    const data = actor === "u-ava" || actor === "u-sam" ? [{ token: `fixture-${actor}` }] : [];
+    return Promise.resolve({ data, error: null });
+  };
+  const cu = fakeCu({ t1: cuTask("t1") });
+  const mutations: Array<[string, string | null]> = [];
+  const counts = await runWriteback(db.supabase, envOf({ ...ON, CLICKUP_API_TOKEN: "fixture-shared" }), (url, init) => {
+    if (init?.method !== "GET") mutations.push([init?.method ?? "", new Headers(init?.headers).get("authorization")]);
+    return cu.fetch(url, init);
+  }, NOW);
+  assertEquals(counts.sent, 5);
+  assertEquals(lookups, ["u-ava", "u-sam", "u-nomember"]);
+  assertEquals(mutations, [
+    ["PUT", "fixture-u-ava"],
+    ["POST", "fixture-u-sam"],
+    ["POST", "fixture-shared"],
+    ["POST", "fixture-shared"],
+    ["POST", "fixture-u-ava"],
+  ]);
+  assert(String(cu.writes()[2].body?.comment_text).includes("Looks good"));
+});
+
+Deno.test("an unreadable connection never falls back to the shared account", async () => {
+  const row = outbox({ changed_by: "u-ava" });
+  const db = setup([row]);
+  db.supabase.rpc = () => Promise.resolve({ data: null, error: { message: "fixture database error" } });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  const counts = await runWriteback(db.supabase, envOf(ON), cu.fetch, NOW);
+  assertEquals(counts.retrying, 1);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(one(db, row.id).last_error, "Could not load the actor's ClickUp connection");
+});
+
+Deno.test("an ambiguous personal comment failure sends no duplicate or shared-account attempt", async () => {
+  const row = outbox({ changed_by: "u-ava", kind: "comment", payload: { thread: "client", body: "Looks good" } });
+  const db = setup([row]);
+  db.supabase.rpc = () => Promise.resolve({ data: [{ token: "fixture-personal" }], error: null });
+  const attempts: Array<string | null> = [];
+  const fetchFailed = (_url: string, init?: RequestInit) => {
+    attempts.push(new Headers(init?.headers).get("authorization"));
+    // ClickUp may already have accepted the comment before a gateway fails.
+    return Promise.resolve(new Response("fixture upstream failure", { status: 502 }));
+  };
+  const counts = await runWriteback(db.supabase, envOf(ON), fetchFailed, NOW);
+  await runWriteback(db.supabase, envOf(ON), fetchFailed, new Date(NOW_MS + 60 * 60_000).toISOString());
+  assertEquals(counts.failed, 1);
+  assertEquals(attempts, ["fixture-personal"]);
+  assertEquals(one(db, row.id).state, "failed");
+});
+
 // ------------------------------------------------------------------ pure rules
 
 Deno.test("decideConflict covers every case", () => {
