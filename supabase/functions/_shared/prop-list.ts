@@ -1,6 +1,5 @@
-// US-015: a prop checklist drafted from each linked asset's brief and script. One Messages API
-// call with structured output. Whatever the model returns is
-// untrusted: only item, quantity and which asset are kept, checked and capped. Sourcing ("Shipped
+// US-015: a prop checklist drafted from each linked asset's brief and script with structured output.
+// The model response is untrusted. Only item, quantity and which asset are kept, checked and capped. Sourcing ("Shipped
 // to studio" or "Buy in person"), the "have it" check and the Props link are never taken from the
 // model; a person sets them on the Call sheets page.
 import type { FetchLike } from "./meeting-recaps.ts";
