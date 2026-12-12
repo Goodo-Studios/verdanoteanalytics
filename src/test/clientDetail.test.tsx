@@ -155,7 +155,7 @@ describe("Client page", () => {
     const board = screen.getByRole("region", { name: "Content Pipeline" });
     expect(board).toHaveTextContent("Waiting on the client: Asset 4");
     expect(within(board).getByRole("link", { name: "Open the board" }).getAttribute("href")).toBe("/builder/clients/glow/work");
-    expect(screen.getByRole("region", { name: "Creators" })).toHaveTextContent("Sourced: 2");
+    expect(screen.getByRole("region", { name: "Creators" })).toHaveTextContent("Applied: 2");
     expect(screen.getByRole("region", { name: "Linked accounts" })).toHaveTextContent("Ad account: Glow Meta");
     expect(screen.getByRole("region", { name: "Linked accounts" })).toHaveTextContent("clickup folder: Glow folder");
     // Plain links that carry the client, in place of the old "step 4b" placeholder.
@@ -234,8 +234,8 @@ describe("client page model", () => {
   it("orders deliverables by type and counts stages in board order", () => {
     expect(deliverablesFor(data().deliverables, "2026-11").map((d) => d.type)).toEqual(["cycle_brief", "production"]);
     expect(stageCounts(data().assignments)).toEqual([
-      { stage: "sourced", label: "Sourced", count: 2 },
-      { stage: "contract_sent", label: "Contract Sent", count: 1 },
+      { stage: "sourced", label: "Applied", count: 2 },
+      { stage: "client_approved", label: "Client approved", count: 1 },
     ]);
   });
 });

@@ -161,6 +161,8 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   const statusFilter = params.get("status") ?? "";
   const notGreen = params.get("notgreen") === "1";
   const focusRow = params.get("row");
+  // One creator's rows, from the pipeline's "See tracking" link (US-018).
+  const creatorFilter = params.get("creator") ?? "";
   const today = isoDay(new Date());
   const [rows, setRows] = useState<TrackingRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -185,7 +187,8 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   }, [month, clientSlug]);
   useEffect(() => { setRows(null); void load(); }, [load]);
   const clientName = useClientNames();
-  const shown = useMemo(() => sortRows(filterRows(rows ?? [], { status: statusFilter, notGreen }, today), clientName), [rows, statusFilter, notGreen, today, clientName]);
+  const shown = useMemo(() => sortRows(filterRows(rows ?? [], { status: statusFilter, notGreen, creator: creatorFilter }, today), clientName), [rows, statusFilter, notGreen, creatorFilter, today, clientName]);
+  const creatorFilterName = creatorFilter ? rows?.find((r) => r.creator_id === creatorFilter)?.creator_name?.trim() || "one creator" : "";
   // US-023: a linked asset shows its current ClickUp status, re-read every minute.
   const assetStatuses = useAssetStatuses(useMemo(() => shown.map((r) => r.clickup_task_id ?? "").filter(Boolean), [shown])).data;
   const focusShown = !!focusRow && shown.some((r) => r.id === focusRow);
@@ -283,6 +286,12 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
         <label className="flex items-center gap-1 pb-1 text-xs">
           <input type="checkbox" checked={notGreen} onChange={(e) => setParam({ notgreen: e.target.checked ? "1" : null })} /> Not green only
         </label>
+        {creatorFilter && (
+          <span className="flex items-center gap-2 pb-1 text-xs" data-testid="tracking-creator-filter">
+            Showing {creatorFilterName}
+            <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => setParam({ creator: null })}>Show every creator</Button>
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {!clientSlug && <span className="text-xs text-muted-foreground">Pick a client at the top to add a row.</span>}
           <Button type="button" size="sm" variant="outline" disabled={!clientSlug} onClick={() => void add()}>Add row</Button>

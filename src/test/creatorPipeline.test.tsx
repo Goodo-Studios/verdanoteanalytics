@@ -1,13 +1,17 @@
 /**
- * Creator pipeline (consolidation step 5a, port of the old dashboard Pipeline).
+ * Creator pipeline (US-018: four stages).
  *
- * - The client comes from the one switcher (no page dropdown); one client shows every stage, All clients opens
- *   on the production stages and can widen to all active stages.
- * - Stage, owner and follow-up changes call updateAssignment; delivery goes
- *   through saveDelivery; add and remove change creator_assignments.
+ * - The board has four columns: Applied, Shortlisted, Strategist approved, Client approved. The
+ *   pipeline only covers getting a creator approved; after that, progress is on Tracking.
+ * - Creators stored in an old stage (contract_sent, shooting, ...) show under Client approved with
+ *   a "See tracking" link to their tracking rows; outreach_sent and interested show under Applied.
+ *   No assignment is rewritten or deleted.
+ * - A client-approved card offers "Add to tracking" for an asset (add_creator_assignment_to_tracking).
+ * - The client comes from the one switcher (no page dropdown). Stage, owner and follow-up changes call
+ *   updateAssignment; add and remove change creator_assignments.
  * - The roster picker leaves out creators already on the brand and do-not-use ones.
- * - It is not the Content Pipeline and links to the Approval boards page (step 5b).
- * The row rules are in supabase/tests/dashboard_batch1_test.sql.
+ * The row rules and the database side are in supabase/tests/dashboard_batch1_test.sql and
+ * supabase/tests/dashboard_creators_page_test.sql.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -22,7 +26,9 @@ const api = {
   updateAssignment: vi.fn(),
   addCreatorsToBrand: vi.fn(),
   removeAssignment: vi.fn(),
-  saveDelivery: vi.fn(),
+  loadTrackingLinks: vi.fn(),
+  loadClientAssets: vi.fn(),
+  addAssignmentToTracking: vi.fn(),
 };
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/builder" }));
 vi.mock("@/features/dashboard/api", () => ({
@@ -33,16 +39,39 @@ vi.mock("@/features/dashboard/api", () => ({
   updateAssignment: (...a: unknown[]) => api.updateAssignment(...a),
   addCreatorsToBrand: (...a: unknown[]) => api.addCreatorsToBrand(...a),
   removeAssignment: (...a: unknown[]) => api.removeAssignment(...a),
-  saveDelivery: (...a: unknown[]) => api.saveDelivery(...a),
+}));
+vi.mock("@/features/dashboard/creatorTrackingApi", () => ({
+  loadTrackingLinks: (b: string) => api.loadTrackingLinks(b),
+  loadClientAssets: (s: string) => api.loadClientAssets(s),
+  addAssignmentToTracking: (...a: unknown[]) => api.addAssignmentToTracking(...a),
 }));
 
 import CreatorPipelinePage from "@/features/dashboard/CreatorPipelinePage";
-import { ACTIVE_STAGES, PIPELINE_STAGES, PRODUCTION_STAGES, RETIRED_STAGES, addableCreators, boardColumns, boardStage, currentAppUser, groupByStage, ownerOptions } from "@/features/dashboard/model";
+import {
+  FOLLOW_UP_TERMINAL_STAGES,
+  PIPELINE_STAGES,
+  RETIRED_STAGES,
+  addableCreators,
+  boardColumns,
+  boardStage,
+  currentAppUser,
+  groupByStage,
+  isClientApproved,
+  oldStageLabel,
+  ownerOptions,
+  stageCounts,
+  stageLabel,
+  trackingFor,
+  trackingHref,
+} from "@/features/dashboard/model";
 
 const row = (id: string, stage: string, slug = "glow", extra: Partial<Assignment> = {}): Assignment => ({
   id, creator_id: `c-${id}`, client_slug: slug, stage, owner_id: null, next_follow_up_at: null, next_follow_up_source: null,
   tracking_number: null, product_delivered_at: null, delivery_notes: null, brief_name: null, notes: null,
   dashboard_creators: { name: `Creator ${id}`, scale: 3, do_not_use_again: false }, ...extra,
+});
+const link = (id: string, extra: Record<string, unknown> = {}) => ({
+  id, month: "2026-12", client_slug: "glow", creator_id: null, creator_assignment_id: null, clickup_task_id: null, asset_name: null, ...extra,
 });
 const USERS = [
   { id: "u1", name: "Ellie", email: "ellie@example.test", role: "producer", active: true },
@@ -60,30 +89,94 @@ beforeEach(() => {
     users: USERS,
   });
   api.updateAssignment.mockResolvedValue(undefined);
+  api.loadTrackingLinks.mockResolvedValue([]);
 });
 
 const renderAt = (slug = "") => render(<WithClient slug={slug}><MemoryRouter initialEntries={["/builder/talent/pipeline"]}><CreatorPipelinePage /></MemoryRouter></WithClient>);
+const columnNames = () => within(screen.getByLabelText("Board")).getAllByRole("region").map((r) => r.getAttribute("aria-label"));
 
 describe("Creator pipeline page", () => {
-  it("with no client selected shows every client's creators and has no client dropdown of its own", async () => {
-    api.loadAssignments.mockResolvedValue([row("1", "shooting", "north")]);
-    renderAt("");
-    expect(await screen.findByRole("region", { name: "Shooting" })).toBeTruthy();
-    expect(api.loadAssignments).toHaveBeenCalledWith("all");
-    expect(screen.queryByLabelText("Brand")).toBeNull();
-    expect(screen.queryByLabelText("Client")).toBeNull();
-    expect(screen.queryByText(/Choose a brand/)).toBeNull();
+  it("shows four columns: Applied, Shortlisted, Strategist approved, Client approved", async () => {
+    api.loadAssignments.mockResolvedValue([row("1", "sourced"), row("2", "strategist_approved"), row("3", "declined")]);
+    renderAt("glow");
+    await screen.findByRole("region", { name: "Applied" });
+    expect(columnNames()).toEqual(["Applied", "Shortlisted", "Strategist approved", "Client approved"]);
+    expect(within(screen.getByRole("region", { name: "Strategist approved" })).getByText("Creator 2")).toBeTruthy();
+    // Declined and Passed close a creator out: off the board, still in the list.
+    expect(screen.queryByText("Creator 3")).toBeNull();
+    expect(screen.getByText("1 declined or passed creator is in the List view.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(screen.getByRole("table", { name: "Creator list" })).toHaveTextContent("Creator 3Declined");
   });
 
-  it("shows one brand on every stage and saves stage, owner and follow-up changes", async () => {
-    api.loadAssignments.mockResolvedValue([row("1", "sourced"), row("2", "product_shipped", "glow", { owner_id: "u2" })]);
+  it("shows a creator in contract_sent under Client approved with a See tracking link (PRD e2e case)", async () => {
+    api.loadAssignments.mockResolvedValue([row("7", "contract_sent")]);
+    api.loadTrackingLinks.mockResolvedValue([
+      link("t1", { creator_id: "c-7", month: "2026-11", asset_name: "Asset 3" }),
+      link("t2", { creator_assignment_id: "7", month: "2026-12", asset_name: "Asset 5" }),
+      link("t3", { creator_id: "c-other", month: "2027-01" }),
+    ]);
     renderAt("glow");
-    const sourced = await screen.findByRole("region", { name: "Sourced" });
-    expect(api.loadAssignments).toHaveBeenCalledWith("glow");
-    expect(within(sourced).getByText("Creator 1")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Passed" })).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Stage for Creator 1"), { target: { value: "contract_sent" } });
-    await waitFor(() => expect(api.updateAssignment).toHaveBeenCalledWith("1", { stage: "contract_sent" }));
+    const approved = await screen.findByRole("region", { name: "Client approved" });
+    const card = within(approved).getByTestId("assignment-7");
+    expect(card).toHaveTextContent("Old stage: Contract Sent");
+    expect(card).toHaveTextContent("On tracking: Asset 3, Asset 5");
+    expect(within(card).getByRole("link", { name: "See tracking" }).getAttribute("href")).toBe("/builder/talent/tracking?client=glow&creator=c-7&month=2026-12");
+    // The old stage stays selected until someone picks a current one; nothing is rewritten.
+    const stage = within(card).getByLabelText("Stage for Creator 7") as HTMLSelectElement;
+    expect(stage.value).toBe("contract_sent");
+    expect(within(stage).getByRole("option", { name: "Client approved (old stage: Contract Sent)" })).toBeTruthy();
+    expect(api.updateAssignment).not.toHaveBeenCalled();
+  });
+
+  it("puts a client-approved creator on tracking for an asset", async () => {
+    api.loadAssignments.mockResolvedValue([row("4", "client_approved")]);
+    api.loadClientAssets.mockResolvedValue([{ clickup_task_id: "task-9", task_name: "December Asset 9" }]);
+    api.addAssignmentToTracking.mockResolvedValue({ id: "t9", month: "2026-12" });
+    renderAt("glow");
+    const card = await screen.findByTestId("assignment-4");
+    expect(card).toHaveTextContent("Not on tracking yet");
+    expect(within(card).getByRole("link", { name: "See tracking" }).getAttribute("href")).toBe("/builder/talent/tracking?client=glow&creator=c-4");
+    fireEvent.click(within(card).getByRole("button", { name: "Add to tracking" }));
+    await waitFor(() => expect(api.loadClientAssets).toHaveBeenCalledWith("glow"));
+    const picker = await screen.findByLabelText("Asset to track for Creator 4");
+    await within(picker).findByRole("option", { name: "December Asset 9" });
+    fireEvent.change(picker, { target: { value: "task-9" } });
+    await waitFor(() => expect(api.addAssignmentToTracking).toHaveBeenCalledWith("4", { clickup_task_id: "task-9", task_name: "December Asset 9" }));
+    expect(await screen.findByText("Creator 4 added to tracking for December Asset 9 (2026-12).")).toBeTruthy();
+  });
+
+  it("moving a creator to Client approved points to Add to tracking", async () => {
+    api.loadAssignments.mockResolvedValue([row("5", "strategist_approved")]);
+    renderAt("glow");
+    const stage = await screen.findByLabelText("Stage for Creator 5");
+    expect(within(stage).getAllByRole("option").map((o) => o.textContent)).toEqual(["Applied", "Shortlisted", "Strategist approved", "Client approved", "Declined", "Passed"]);
+    expect(within(screen.getByTestId("assignment-5")).queryByRole("button", { name: "Add to tracking" })).toBeNull();
+    fireEvent.change(stage, { target: { value: "client_approved" } });
+    await waitFor(() => expect(api.updateAssignment).toHaveBeenCalledWith("5", { stage: "client_approved" }));
+    expect(await screen.findByText(/moved to Client approved\. Progress from here is on Tracking: use Add to tracking/)).toBeTruthy();
+  });
+
+  it("with no client selected shows every client's creators and has no client dropdown of its own", async () => {
+    api.loadAssignments.mockResolvedValue([row("1", "shooting", "north"), row("2", "interested", "north")]);
+    renderAt("");
+    const approved = await screen.findByRole("region", { name: "Client approved" });
+    expect(api.loadAssignments).toHaveBeenCalledWith("all");
+    expect(api.loadTrackingLinks).toHaveBeenCalledWith("all");
+    expect(within(approved).getByText("North Co")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Applied" })).getByText("Creator 2")).toBeTruthy();
+    expect(screen.queryByLabelText("Brand")).toBeNull();
+    expect(screen.queryByLabelText("Client")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove from client" })).toBeNull();
+  });
+
+  it("saves stage, owner and follow-up changes", async () => {
+    api.loadAssignments.mockResolvedValue([row("1", "sourced"), row("2", "shortlisted", "glow", { owner_id: "u2" })]);
+    renderAt("glow");
+    const applied = await screen.findByRole("region", { name: "Applied" });
+    expect(within(applied).getByText("Creator 1")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Stage for Creator 1"), { target: { value: "shortlisted" } });
+    await waitFor(() => expect(api.updateAssignment).toHaveBeenCalledWith("1", { stage: "shortlisted" }));
     fireEvent.change(screen.getByLabelText("Owner for Creator 1"), { target: { value: "u1" } });
     await waitFor(() => expect(api.updateAssignment).toHaveBeenCalledWith("1", { owner_id: "u1" }));
     fireEvent.change(screen.getByLabelText("Follow-up for Creator 1"), { target: { value: "2026-11-20" } });
@@ -93,26 +186,7 @@ describe("Creator pipeline page", () => {
     expect(within(screen.getByLabelText("Owner for Creator 1")).queryByRole("option", { name: /Gone/ })).toBeNull();
   });
 
-  it("records delivery on shipping stages", async () => {
-    api.loadAssignments.mockResolvedValue([row("2", "product_shipped")]);
-    api.saveDelivery.mockResolvedValue({});
-    renderAt("glow");
-    fireEvent.change(await screen.findByLabelText("Tracking number for Creator 2"), { target: { value: " 1Z99 " } });
-    fireEvent.change(screen.getByLabelText("Delivered on for Creator 2"), { target: { value: "2026-11-09" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save delivery" }));
-    await waitFor(() => expect(api.saveDelivery).toHaveBeenCalledWith("2", "1Z99", "2026-11-09", null));
-  });
-
-  it("keeps the delivery notes when tracking is saved (they were wiped before step 5c)", async () => {
-    api.loadAssignments.mockResolvedValue([{ ...row("2", "product_shipped"), delivery_notes: "Left with the doorman" }]);
-    api.saveDelivery.mockResolvedValue({});
-    renderAt("glow");
-    fireEvent.change(await screen.findByLabelText("Tracking number for Creator 2"), { target: { value: "1Z77" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save delivery" }));
-    await waitFor(() => expect(api.saveDelivery).toHaveBeenCalledWith("2", "1Z77", null, "Left with the doorman"));
-  });
-
-  it("adds creators from the roster and removes one after confirming", async () => {
+  it("adds creators from the roster as Applied and removes one after confirming", async () => {
     api.loadAssignments.mockResolvedValue([row("1", "sourced")]);
     api.loadCreatorOptions.mockResolvedValue([
       { id: "c-1", name: "Creator 1", scale: 3, do_not_use_again: false },
@@ -129,76 +203,66 @@ describe("Creator pipeline page", () => {
     fireEvent.click(within(picker).getByRole("checkbox"));
     fireEvent.click(within(picker).getByRole("button", { name: "Add 1 creator" }));
     await waitFor(() => expect(api.addCreatorsToBrand).toHaveBeenCalledWith("glow", ["c-9"]));
+    expect(await screen.findByText("1 added as Applied.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove from client" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(api.removeAssignment).toHaveBeenCalledWith("1"));
   });
 
-  it("opens All clients on the production stages, with client names and no remove button", async () => {
-    api.loadAssignments.mockResolvedValue([row("1", "sourced", "north"), row("2", "shooting", "north")]);
-    renderAt("");
-    const shooting = await screen.findByRole("region", { name: "Shooting" });
-    expect(within(shooting).getByText("North Co")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "Sourced" })).toBeNull();
-    expect(screen.getByText(/1 creators are in stages not shown/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Remove from client" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("Stages shown"), { target: { value: "all" } });
-    expect(await screen.findByRole("region", { name: "Sourced" })).toBeTruthy();
-  });
-
   it("shows a list view and the link to the brand's approval board", async () => {
     api.loadAssignments.mockResolvedValue([row("1", "brief_sent", "glow", { brief_name: "Brief A", owner_id: "u1", next_follow_up_at: "2026-11-12" })]);
     renderAt("glow");
-    await screen.findByRole("region", { name: "Brief Sent" });
+    await screen.findByRole("region", { name: "Client approved" });
     fireEvent.click(screen.getByRole("button", { name: "List" }));
     const table = screen.getByRole("table", { name: "Creator list" });
-    expect(table).toHaveTextContent("Creator 1Brief SentEllieNov 12, 2026Brief A");
+    expect(table).toHaveTextContent("Creator 1Client approvedEllieNov 12, 2026Brief ASee tracking");
     expect(screen.getByRole("link", { name: "Approval boards" }).getAttribute("href")).toBe("/builder/approval-boards?brand=glow");
     expect(screen.getByRole("link", { name: "Client page" }).getAttribute("href")).toBe("/builder/clients/glow");
   });
 });
 
 describe("creator pipeline model", () => {
-  it("picks columns by brand and scope", () => {
-    // 18 stages less the two retired ones (outreach_sent, interested).
-    expect(boardColumns("glow", "production")).toHaveLength(16);
-    expect(boardColumns("glow", "production")).toEqual(PIPELINE_STAGES.map((s) => s.value));
-    expect(boardColumns("glow", "production").slice(0, 3)).toEqual(["sourced", "shortlisted", "client_approved"]);
-    expect(boardColumns("all", "production")).toEqual(PRODUCTION_STAGES);
-    expect(boardColumns("all", "all")).toEqual(ACTIVE_STAGES);
-    expect(ACTIVE_STAGES).not.toContain("declined");
+  it("has four board columns", () => {
+    expect(boardColumns()).toEqual(["sourced", "shortlisted", "strategist_approved", "client_approved"]);
+    expect(PIPELINE_STAGES.map((s) => s.label)).toEqual(["Applied", "Shortlisted", "Strategist approved", "Client approved"]);
   });
-  it("drops the retired stages from every board and from the stage picker list", () => {
+  it("maps every old stage onto the four, without changing the stored value", () => {
     expect(RETIRED_STAGES).toEqual(["outreach_sent", "interested"]);
-    for (const c of [boardColumns("glow", "production"), boardColumns("glow", "all"), boardColumns("all", "production"), boardColumns("all", "all")]) {
-      expect(c).not.toContain("outreach_sent");
-      expect(c).not.toContain("interested");
-    }
-    expect(ACTIVE_STAGES).not.toContain("outreach_sent");
-    expect(ACTIVE_STAGES).not.toContain("interested");
-    expect(PIPELINE_STAGES.map((s) => s.value)).not.toContain("outreach_sent");
-    expect(PIPELINE_STAGES.map((s) => s.value)).not.toContain("interested");
-    expect(boardColumns("glow", "all")).toContain("declined");
-  });
-  it("puts creators in a retired stage in the Sourced column", () => {
-    for (const columns of [boardColumns("glow", "production"), boardColumns("all", "all")]) {
-      const g = groupByStage(
-        [row("c", "outreach_sent"), row("a", "interested"), row("b", "sourced"), row("d", "shortlisted")],
-        columns,
-      );
-      expect(g.get("sourced")?.map((r) => r.id)).toEqual(["a", "b", "c"]);
-      expect(g.get("shortlisted")?.map((r) => r.id)).toEqual(["d"]);
-      expect(g.has("outreach_sent")).toBe(false);
-      expect(g.has("interested")).toBe(false);
-    }
     expect(boardStage("outreach_sent")).toBe("sourced");
     expect(boardStage("interested")).toBe("sourced");
-    expect(boardStage("shooting")).toBe("shooting");
+    for (const s of ["details_collected", "contract_sent", "contract_signed", "product_shipped", "brief_sent", "product_delivered", "shooting", "footage_delivered", "invoice_received", "payment_logged", "completed"]) {
+      expect(boardStage(s)).toBe("client_approved");
+      expect(isClientApproved(s)).toBe(true);
+      expect(stageLabel(s)).toBe("Client approved");
+      expect(oldStageLabel(s)).toBeTruthy();
+    }
+    expect(isClientApproved("strategist_approved")).toBe(false);
+    expect(stageLabel("sourced")).toBe("Applied");
+    expect(oldStageLabel("client_approved")).toBeNull();
+    expect(boardStage("declined")).toBe("declined");
   });
-  it("groups by stage and leaves out unknown stages", () => {
-    const g = groupByStage([row("b", "sourced"), row("a", "sourced"), row("x", "weird")], ["sourced"]);
-    expect(g.get("sourced")?.map((r) => r.id)).toEqual(["a", "b"]);
-    expect(g.has("weird")).toBe(false);
+  it("groups old stages into their columns", () => {
+    const g = groupByStage([row("c", "outreach_sent"), row("a", "interested"), row("b", "sourced"), row("d", "shooting"), row("e", "client_approved"), row("x", "passed")], boardColumns());
+    expect(g.get("sourced")?.map((r) => r.id)).toEqual(["a", "b", "c"]);
+    expect(g.get("client_approved")?.map((r) => r.id)).toEqual(["d", "e"]);
+    expect([...g.values()].flat().map((r) => r.id)).not.toContain("x");
+  });
+  it("counts per pipeline stage", () => {
+    expect(stageCounts([{ stage: "sourced" }, { stage: "interested" }, { stage: "contract_sent" }, { stage: "client_approved" }, { stage: "declined" }])).toEqual([
+      { stage: "sourced", label: "Applied", count: 2 },
+      { stage: "client_approved", label: "Client approved", count: 2 },
+      { stage: "declined", label: "Declined", count: 1 },
+    ]);
+  });
+  it("finds a creator's tracking rows and builds the See tracking link", () => {
+    const a = row("1", "client_approved");
+    const rows = [link("t1", { creator_assignment_id: "1", month: "2026-10" }), link("t2", { creator_id: "c-1", month: "2026-12" }), link("t3", { creator_id: "c-1", client_slug: "north" })];
+    expect(trackingFor(rows, a).map((r) => r.id)).toEqual(["t1", "t2"]);
+    expect(trackingHref("/employee", a, trackingFor(rows, a))).toBe("/employee/talent/tracking?client=glow&creator=c-1&month=2026-12");
+  });
+  it("leaves client-approved creators out of the follow-up queue (Tracking does the chasing)", () => {
+    for (const s of ["client_approved", "contract_sent", "footage_delivered", "declined", "passed"]) expect(FOLLOW_UP_TERMINAL_STAGES).toContain(s);
+    for (const s of ["sourced", "shortlisted", "strategist_approved"]) expect(FOLLOW_UP_TERMINAL_STAGES).not.toContain(s);
   });
   it("filters the roster and the owners, and finds the signed-in staff row by email", () => {
     expect(addableCreators([{ id: "c-1", name: "A", scale: null, do_not_use_again: false }, { id: "c-2", name: "B", scale: null, do_not_use_again: false }], [row("1", "sourced")], "").map((c) => c.id)).toEqual(["c-2"]);

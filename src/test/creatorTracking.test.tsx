@@ -145,6 +145,17 @@ describe("Creator tracking page", () => {
     expect(screen.getByTestId("tracking-row-green").getAttribute("data-focused")).toBeNull();
   });
 
+  it("shows one creator's rows from the pipeline's See tracking link, with a way back to everyone (US-018)", async () => {
+    api.loadTracking.mockResolvedValue([{ ...LATE, creator_id: "c-late" }, { ...GREEN, creator_id: "c-green" }]);
+    renderAt("?creator=c-late&month=2026-11");
+    await screen.findByTestId("tracking-row-late");
+    expect(api.loadTracking).toHaveBeenCalledWith("2026-11", "bearaby");
+    expect(screen.queryByTestId("tracking-row-green")).toBeNull();
+    expect(screen.getByTestId("tracking-creator-filter")).toHaveTextContent("Showing Late Creator");
+    fireEvent.click(screen.getByRole("button", { name: "Show every creator" }));
+    expect(await screen.findByTestId("tracking-row-green")).toBeTruthy();
+  });
+
   it("filters by status", async () => {
     api.loadTracking.mockResolvedValue([LATE, GREEN]);
     renderAt();

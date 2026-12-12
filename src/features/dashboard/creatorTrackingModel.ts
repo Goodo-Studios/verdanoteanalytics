@@ -180,10 +180,12 @@ export const TONE_CLASS: Record<Tone, string> = {
 export interface TrackingFilters {
   status: string;
   notGreen: boolean;
+  /** One creator's rows (dashboard_creators id), from the pipeline's "See tracking" link. */
+  creator?: string;
 }
 
 export function filterRows(rows: TrackingRow[], f: TrackingFilters, today: string): TrackingRow[] {
-  return rows.filter((r) => (!f.status || (f.status === "__none" ? !r.status : r.status === f.status)) && (!f.notGreen || isNotGreen(r, today)));
+  return rows.filter((r) => (!f.status || (f.status === "__none" ? !r.status : r.status === f.status)) && (!f.notGreen || isNotGreen(r, today)) && (!f.creator || r.creator_id === f.creator));
 }
 
 /** Rows in the sheet's order: client, then asset, then creator, then when they were added. */

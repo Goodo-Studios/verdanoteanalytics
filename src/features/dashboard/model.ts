@@ -222,48 +222,79 @@ export function errorText(code: string | undefined, fallback: string): string {
 
 // --------------------------------------------------------------- creator stages
 //
-// creator_assignments.stage, in board order (old dashboard src/lib/pipeline.ts
-// after migration 065). declined and passed are the terminal stages.
+// creator_assignments.stage. The pipeline has four stages (US-018): Applied (stored as
+// 'sourced'), Shortlisted, Strategist approved and Client approved. Once a creator is client
+// approved, their progress is tracked in Creators > Tracking (creator_productions), the way
+// Ellie runs her sheet, not in pipeline stages. Declined and Passed close a creator out.
+//
+// The old stages stay valid in the database so history is not rewritten: outreach_sent and
+// interested count as Applied, and every stage after client approval (contract_sent, shooting,
+// completed and so on) counts as Client approved.
 
-export const STAGES = [
-  { value: "sourced", label: "Sourced" },
-  { value: "outreach_sent", label: "Outreach Sent" },
-  { value: "interested", label: "Interested" },
+export const PIPELINE_STAGES = [
+  { value: "sourced", label: "Applied" },
   { value: "shortlisted", label: "Shortlisted" },
-  { value: "client_approved", label: "Client Approved" },
-  { value: "details_collected", label: "Details Collected" },
-  { value: "contract_sent", label: "Contract Sent" },
-  { value: "contract_signed", label: "Contract Signed" },
-  { value: "product_shipped", label: "Product Shipped" },
-  { value: "brief_sent", label: "Brief Sent" },
-  { value: "product_delivered", label: "Product Delivered" },
-  { value: "shooting", label: "Shooting" },
-  { value: "footage_delivered", label: "Footage Delivered" },
-  { value: "invoice_received", label: "Invoice Received" },
-  { value: "payment_logged", label: "Payment Logged" },
-  { value: "completed", label: "Completed" },
+  { value: "strategist_approved", label: "Strategist approved" },
+  { value: "client_approved", label: "Client approved" },
+] as const;
+
+export const CLOSED_STAGES = [
   { value: "declined", label: "Declined" },
   { value: "passed", label: "Passed" },
 ] as const;
 
+/** What the stage picker offers: the four pipeline stages, then Declined and Passed. */
+export const STAGES = [...PIPELINE_STAGES, ...CLOSED_STAGES];
+
 export type Stage = (typeof STAGES)[number]["value"];
 
-/**
- * Stages the team no longer uses (product review 2026-11-16: the pipeline runs Sourced, Shortlisted,
- * Client Approved and on). They stay valid in the database. A creator still sitting in one shows in
- * Sourced on the board, and the stage picker does not offer them.
- */
+/** Old stages before shortlisting. They show under Applied. */
 export const RETIRED_STAGES: readonly string[] = ["outreach_sent", "interested"];
-export const PIPELINE_STAGES = STAGES.filter((s) => !RETIRED_STAGES.includes(s.value));
-export const boardStage = (stage: string): string => (RETIRED_STAGES.includes(stage) ? "sourced" : stage);
+/** Old stages after client approval. They show under Client approved; their progress is in Tracking. */
+export const PAST_APPROVAL_STAGES: readonly string[] = [
+  "details_collected", "contract_sent", "contract_signed", "product_shipped", "brief_sent", "product_delivered",
+  "shooting", "footage_delivered", "invoice_received", "payment_logged", "completed",
+];
 export const TERMINAL_STAGES: readonly string[] = ["declined", "passed"];
 
+/** The old labels, shown next to a creator still stored in an old stage. */
+const OLD_STAGE_LABELS: Record<string, string> = {
+  outreach_sent: "Outreach Sent",
+  interested: "Interested",
+  details_collected: "Details Collected",
+  contract_sent: "Contract Sent",
+  contract_signed: "Contract Signed",
+  product_shipped: "Product Shipped",
+  brief_sent: "Brief Sent",
+  product_delivered: "Product Delivered",
+  shooting: "Shooting",
+  footage_delivered: "Footage Delivered",
+  invoice_received: "Invoice Received",
+  payment_logged: "Payment Logged",
+  completed: "Completed",
+};
+
+/** The pipeline stage a stored stage counts as. */
+export const boardStage = (stage: string): string => {
+  if (RETIRED_STAGES.includes(stage)) return "sourced";
+  if (PAST_APPROVAL_STAGES.includes(stage)) return "client_approved";
+  return stage;
+};
+
+/** Client approved, or an old stage after it: the creator belongs on Tracking. */
+export const isClientApproved = (stage: string): boolean => boardStage(stage) === "client_approved";
+
+/** The old stage name, or null when the stage is one of the current ones. */
+export function oldStageLabel(stage: string): string | null {
+  return OLD_STAGE_LABELS[stage] ?? null;
+}
+
 export function stageLabel(stage: string): string {
-  return STAGES.find((s) => s.value === stage)?.label ?? stage;
+  return STAGES.find((s) => s.value === boardStage(stage))?.label ?? stage;
 }
 
 export function stageIndex(stage: string): number {
-  const i = STAGES.findIndex((s) => s.value === stage);
+  const i = STAGES.findIndex((s) => s.value === boardStage(stage));
   return i === -1 ? STAGES.length : i;
 }
 
@@ -316,10 +347,10 @@ export function deliverablesFor(deliverables: Deliverable[], month: string): Del
 
 export const CLIENT_STATUSES = ["active", "draft", "ending / transitioning", "inactive / completed"] as const;
 
-/** Count of creator assignments per stage, in board order, empty stages left out. */
+/** Count of creator assignments per pipeline stage (old stages counted where they show), in board order, empty stages left out. */
 export function stageCounts(assignments: { stage: string }[]): { stage: string; label: string; count: number }[] {
   const counts = new Map<string, number>();
-  for (const a of assignments) counts.set(a.stage, (counts.get(a.stage) ?? 0) + 1);
+  for (const a of assignments) counts.set(boardStage(a.stage), (counts.get(boardStage(a.stage)) ?? 0) + 1);
   return [...counts.entries()]
     .sort((a, b) => stageIndex(a[0]) - stageIndex(b[0]))
     .map(([stage, count]) => ({ stage, label: stageLabel(stage), count }));
@@ -367,18 +398,23 @@ export interface CreatorOption {
 }
 
 export const ALL_BRANDS = "all";
-export const ACTIVE_STAGES: readonly string[] = PIPELINE_STAGES.map((s) => s.value as string).filter((v) => !TERMINAL_STAGES.includes(v));
-/** What the all-brands board opens on: the production stretch. */
-export const PRODUCTION_STAGES: readonly string[] = ["product_shipped", "brief_sent", "product_delivered", "shooting", "footage_delivered", "invoice_received"];
-/** Stages where shipping and delivery details matter. */
-export const DELIVERY_STAGES: readonly string[] = ["product_shipped", "brief_sent", "product_delivered"];
 
-export type StageScope = "production" | "all";
+/** The board's columns: the four pipeline stages, for one client or all of them. */
+export function boardColumns(): readonly string[] {
+  return PIPELINE_STAGES.map((s) => s.value as string);
+}
 
-/** One brand: every stage, terminal ones last. All brands: production or all active stages. */
-export function boardColumns(brand: string, scope: StageScope): readonly string[] {
-  if (brand !== ALL_BRANDS) return PIPELINE_STAGES.map((s) => s.value as string);
-  return scope === "all" ? ACTIVE_STAGES : PRODUCTION_STAGES;
+/** A creator's tracking rows on this client: the row started at client approval and any added by asset. */
+export function trackingFor<T extends { creator_assignment_id: string | null; creator_id: string | null; client_slug: string }>(rows: T[], a: Pick<Assignment, "id" | "creator_id" | "client_slug">): T[] {
+  return rows.filter((r) => r.creator_assignment_id === a.id || (r.creator_id === a.creator_id && r.client_slug === a.client_slug));
+}
+
+/** "See tracking": Creators > Tracking on this client, showing only this creator, on the month of their latest row. */
+export function trackingHref(prefix: string, a: Pick<Assignment, "creator_id" | "client_slug">, rows: { month: string }[]): string {
+  const months = rows.map((r) => r.month).sort();
+  const params = new URLSearchParams({ client: a.client_slug, creator: a.creator_id });
+  if (months.length) params.set("month", months[months.length - 1]);
+  return `${prefix}/talent/tracking?${params.toString()}`;
 }
 
 export function creatorName(a: Pick<Assignment, "dashboard_creators">): string {
@@ -430,7 +466,9 @@ export function currentAppUser(users: AppUser[], email: string | null | undefine
 // today or earlier, in a stage that still needs chasing. Same terminal list as
 // the old src/lib/followUps.ts.
 
-export const FOLLOW_UP_TERMINAL_STAGES: readonly string[] = ["footage_delivered", "declined", "passed"];
+// After client approval the chasing happens on Tracking (US-018), so a client-approved creator
+// (or one in an old stage after it) leaves the queue, like Declined and Passed.
+export const FOLLOW_UP_TERMINAL_STAGES: readonly string[] = ["client_approved", ...PAST_APPROVAL_STAGES, "declined", "passed"];
 
 export function isFollowUpTerminal(stage: string): boolean {
   return FOLLOW_UP_TERMINAL_STAGES.includes(stage);
