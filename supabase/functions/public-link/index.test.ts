@@ -14,7 +14,7 @@ const UUID = "11111111-1111-4111-8111-111111111111";
 
 const LOCATIONS = {
   status: "ok", label: "Spring", client_name: "Glow Co", cost: 900, contact_email: "host@example.test",
-  locations: [{ location_id: UUID, name: "Loft", neighborhood: "Mission", rental_type: "house", rooms: ["Kitchen"], attributes: ["Bright"], listing_url: "https://leak.example",
+  locations: [{ location_id: UUID, name: "Loft", neighborhood: "Mission", rental_type: "house", rooms: ["Kitchen"], attributes: ["Bright"], listing_url: "https://www.airbnb.com/rooms/1",
     photos: [{ id: UUID, caption: "Front", path: "loc/1.jpg", storage_path: "loc/1.jpg" }] }],
 };
 const SHEET = {
@@ -253,12 +253,13 @@ Deno.test("a rate limit database error fails closed", async () => {
   assertEquals(res.status, 429);
 });
 
-Deno.test("location board: allowed keys only, photos signed, no storage path or cost", async () => {
+Deno.test("location board: allowed keys only, listing link, photos signed, no storage path or cost", async () => {
   const db = fakeDb();
   const res = await mod.handler(req({ type: "location", action: "get", token: TOKEN }), db);
   assertEquals(res.status, 200);
   const text = await res.text();
-  for (const bad of ["cost", "host@example.test", "leak.example", "storage_path", "\"path\""]) assert(!text.includes(bad), bad);
+  for (const bad of ["cost", "host@example.test", "storage_path", "\"path\""]) assert(!text.includes(bad), bad);
+  assertEquals(JSON.parse(text).locations[0].listing_url, "https://www.airbnb.com/rooms/1");
   assertEquals(JSON.parse(text).locations[0].photos[0].url, "https://signed.example/location-photos/loc/1.jpg");
   assertEquals(db.calls.find((c) => c.name === "public_location_board_get")!.args.p_token_hash, await sha256Hex(TOKEN));
 });

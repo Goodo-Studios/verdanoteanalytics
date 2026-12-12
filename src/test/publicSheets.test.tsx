@@ -12,7 +12,7 @@ import { publicLinkUrl } from "@/features/public-links/publicLinkApi";
 
 const BOARD = {
   label: "Spring options", client_name: "Glow Co",
-  locations: [{ location_id: "l1", name: "Loft", neighborhood: "Mission", rental_type: "house", rooms: ["Kitchen"], attributes: ["Bright"], photos: [{ id: "p1", caption: "Front", url: "https://signed.example/p1.jpg" }, { id: "p2", caption: null, url: null }] }],
+  locations: [{ location_id: "l1", name: "Loft", neighborhood: "Mission", rental_type: "house", listing_url: "https://www.airbnb.com/rooms/1", rooms: ["Kitchen"], attributes: ["Bright"], photos: [{ id: "p1", caption: "Front", url: "https://signed.example/p1.jpg" }, { id: "p2", caption: null, url: null }] }],
 };
 const SHEET = {
   call_time: "08:00:00", wrap_time_estimate: "5 pm", general_notes: "Bring ID", shoot_date: "2026-12-01", shoot_location: "Loft", client_name: "Glow Co",
@@ -47,6 +47,9 @@ describe("public location board page", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Spring options");
     expect(screen.getByAltText("Front").getAttribute("src")).toBe("https://signed.example/p1.jpg");
     expect(screen.queryByRole("navigation")).toBeNull();
+    const listing = screen.getByRole("link", { name: "View listing" });
+    expect(listing.getAttribute("href")).toBe("https://www.airbnb.com/rooms/1");
+    expect(listing.getAttribute("target")).toBe("_blank");
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ type: "location", action: "get", token: "tok" });
   });
   it.each([
@@ -60,6 +63,13 @@ describe("public location board page", () => {
     renderAt("/locations-board/tok");
     expect(await screen.findByRole("heading", { level: 1, name: title })).toBeTruthy();
     expect(screen.queryByText("Loft")).toBeNull();
+  });
+  it("shows no listing link when there is none or it is not a web address", async () => {
+    const board = { ...BOARD, locations: [{ ...BOARD.locations[0], listing_url: "javascript:alert(1)" }, { ...BOARD.locations[0], location_id: "l2", name: "Barn", listing_url: null }] };
+    fetchMock.mockImplementation(() => reply(200, board));
+    renderAt("/locations-board/tok");
+    expect(await screen.findByText("Barn")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "View listing" })).toBeNull();
   });
   it("retries after an error", async () => {
     fetchMock.mockImplementationOnce(() => reply(500, {})).mockImplementation(() => reply(200, BOARD));
