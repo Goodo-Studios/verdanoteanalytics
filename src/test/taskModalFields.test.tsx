@@ -153,16 +153,23 @@ beforeEach(() => {
   h.rpcError = null;
 });
 
+/** Every value shows as text first; its pencil button opens the input. */
+const open = (label: string) => fireEvent.click(screen.getByRole("button", { name: `Edit ${label.toLowerCase()}` }));
+const showEmpty = () => fireEvent.click(screen.getByRole("button", { name: /^Show \d+ empty fields?$/ }));
+
 describe("what the modal shows", () => {
-  it("shows the ClickUp description, the details and every custom field", async () => {
+  it("shows the brief laid out, the details and the custom fields as text, not inputs", async () => {
     renderPanel();
-    expect(screen.getByLabelText("Brief")).toHaveValue("**ClickUp** brief");
-    expect(screen.getByLabelText("Due date")).toHaveValue("2026-12-10");
-    expect(screen.getByLabelText("Start date")).toHaveValue("2026-12-03");
-    expect(screen.getByLabelText("Priority")).toHaveValue("normal");
-    await waitFor(() => expect(screen.getByLabelText("Strategist")).toHaveValue("u-sam"));
-    expect(screen.getByLabelText("Producer")).toHaveValue("");
-    expect(screen.getByLabelText("Editor")).toHaveValue("u-gone");
+    const brief = row("task-panel-brief");
+    expect(within(brief).getByText("ClickUp").tagName).toBe("STRONG");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+
+    expect(within(row("task-field-due")).getByText("Dec 10, 2026")).toBeInTheDocument();
+    expect(within(row("task-field-start")).getByText("Dec 3, 2026")).toBeInTheDocument();
+    expect(within(row("task-field-priority")).getByText("Normal")).toBeInTheDocument();
+    await waitFor(() => expect(within(row("task-field-strategist")).getByText("Sam Strategist")).toBeInTheDocument());
+    expect(within(row("task-field-producer")).getByText("Not set")).toBeInTheDocument();
     expect(within(row("task-field-assignees")).getByText("Pat Editor")).toBeInTheDocument();
     expect(within(row("task-field-tags")).getByText("gifting, q4")).toBeInTheDocument();
     expect(within(row("task-field-list")).getByText("Bearaby Project View")).toBeInTheDocument();
@@ -170,15 +177,32 @@ describe("what the modal shows", () => {
     expect(within(row("task-field-creator")).getByText("Pat Strategist")).toBeInTheDocument();
     expect(within(row("task-field-estimate")).getByText("1h 30m")).toBeInTheDocument();
 
-    expect(screen.getByLabelText("Type of Content")).toHaveValue("Hook");
-    expect(screen.getByLabelText("Link to Asset")).toHaveValue("https://files.example.test/a");
-    expect(screen.getByLabelText("Goodo Ad Name Hook 1")).toHaveValue("First hook");
-    expect(screen.getByLabelText("Brief due")).toHaveValue("2026-12-05");
-    expect(screen.getByLabelText("Rush")).not.toBeChecked();
-    expect(screen.getByLabelText("Budget")).toHaveValue(5);
-    // A people field is shown as text, not as an input.
-    expect(within(row("task-cf-rev")).getByText("sam@example.test")).toBeInTheDocument();
-    expect(screen.queryByLabelText("Reviewed By")).toBeNull();
+    expect(within(row(`task-cf-${TYPE_ID}`)).getByText("Hook")).toBeInTheDocument();
+    const link = within(row(`task-cf-${LINK_ID}`)).getByRole("link");
+    expect(link).toHaveAttribute("href", "https://files.example.test/a");
+    expect(link).toHaveTextContent("files.example.test");
+    expect(within(row("task-cf-hook1")).getByText("First hook")).toBeInTheDocument();
+    expect(within(row("task-cf-hook1")).getByRole("button", { name: "Copy goodo ad name hook 1" })).toBeInTheDocument();
+    expect(within(row("task-cf-due")).getByText("Dec 5, 2026")).toBeInTheDocument();
+    expect(within(row("task-cf-budget")).getByText("5")).toBeInTheDocument();
+    // A people field is shown by the staff member's name, not as an input.
+    await waitFor(() => expect(within(row("task-cf-rev")).getByText("Sam Strategist")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "Edit reviewed by" })).toBeNull();
+  });
+
+  it("groups the ClickUp fields and folds the empty ones away", () => {
+    renderPanel();
+    const groupOf = (id: string) => row(id).closest("[data-testid^='task-cf-group-']")?.getAttribute("data-testid");
+    expect(groupOf(`task-cf-${LINK_ID}`)).toBe("task-cf-group-ad-names-and-links");
+    expect(groupOf("task-cf-hook1")).toBe("task-cf-group-ad-names-and-links");
+    expect(groupOf(`task-cf-${TYPE_ID}`)).toBe("task-cf-group-production");
+    expect(groupOf("task-cf-due")).toBe("task-cf-group-dates");
+    expect(groupOf("task-cf-rev")).toBe("task-cf-group-people");
+    // The unticked checkbox is the one empty field.
+    expect(screen.queryByTestId("task-cf-rush")).toBeNull();
+    showEmpty();
+    expect(within(row("task-cf-rush")).getByText("No")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hide 1 empty field" })).toHaveAttribute("aria-expanded", "true");
   });
 
   it("keeps the sections that were there before", () => {
@@ -197,29 +221,42 @@ describe("what the modal shows", () => {
     expect(within(row("task-panel-brief")).getByText("First hook")).toBeInTheDocument();
   });
 
-  it("shows no Save button until a value changes", () => {
+  it("opens a field for editing, shows Save only once the value changes, and Cancel puts it back", () => {
     renderPanel();
+    open("Budget");
+    expect(screen.getByLabelText("Budget")).toHaveValue(5);
     expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
     fireEvent.change(screen.getByLabelText("Budget"), { target: { value: "6" } });
     expect(saveIn("task-cf-budget")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Budget"), { target: { value: "5" } });
     expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Budget"), { target: { value: "9" } });
+    fireEvent.click(within(row("task-cf-budget")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Budget")).toBeNull();
+    expect(within(row("task-cf-budget")).getByText("5")).toBeInTheDocument();
+    expect(h.rpcs.filter((r) => r.fn === "os_set_task_field")).toEqual([]);
   });
 });
 
 describe("editing the brief and the details", () => {
-  it("saves the brief to both forms of the ClickUp description and says Saved", async () => {
+  it("opens the brief as markdown text and saves it to both forms of the ClickUp description", async () => {
     renderPanel();
+    open("Brief");
+    expect(screen.getByLabelText("Brief")).toHaveValue("**ClickUp** brief");
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "A new brief" } });
     fireEvent.click(saveIn("task-panel-brief-editor"));
     expect(await within(row("task-panel-brief-editor")).findByText("Saved")).toBeInTheDocument();
     expect(h.writes).toEqual([{ table: "os_tasks", values: { description_markdown: "A new brief", description: "A new brief" }, filter: "id=t1" }]);
     expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
+    // Back to the laid-out brief.
+    expect(screen.queryByLabelText("Brief")).toBeNull();
   });
 
   it("saves the brief of a task made in the app to its own brief column", async () => {
     h.detail = { ...DETAIL, clickup_task_id: null, brief: "App brief", description_markdown: null, description: null, clickup_fields: [] };
     renderPanel();
+    expect(within(row("task-panel-brief")).getByText("App brief")).toBeInTheDocument();
+    open("Brief");
     expect(screen.getByLabelText("Brief")).toHaveValue("App brief");
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "Changed" } });
     fireEvent.click(saveIn("task-panel-brief-editor"));
@@ -229,6 +266,7 @@ describe("editing the brief and the details", () => {
 
   it("clearing the brief writes nulls", async () => {
     renderPanel();
+    open("Brief");
     fireEvent.change(screen.getByLabelText("Brief"), { target: { value: "" } });
     fireEvent.click(saveIn("task-panel-brief-editor"));
     await within(row("task-panel-brief-editor")).findByText("Saved");
@@ -237,12 +275,16 @@ describe("editing the brief and the details", () => {
 
   it("saves the due date, start date and priority; clearing a date writes null", async () => {
     renderPanel();
+    open("Due date");
     fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2026-12-20" } });
     fireEvent.click(saveIn("task-field-due"));
     await within(row("task-field-due")).findByText("Saved");
+    expect(within(row("task-field-due")).getByText("Dec 20, 2026")).toBeInTheDocument();
+    open("Start date");
     fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "" } });
     fireEvent.click(saveIn("task-field-start"));
     await within(row("task-field-start")).findByText("Saved");
+    open("Priority");
     fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "urgent" } });
     fireEvent.click(saveIn("task-field-priority"));
     await within(row("task-field-priority")).findByText("Saved");
@@ -252,35 +294,43 @@ describe("editing the brief and the details", () => {
 
   it("offers the active staff for the three roles and saves the login id", async () => {
     renderPanel();
-    await waitFor(() => expect(within(screen.getByLabelText("Producer")).getByText("Ava Producer")).toBeInTheDocument());
+    await waitFor(() => expect(within(row("task-field-strategist")).getByText("Sam Strategist")).toBeInTheDocument());
+    open("Producer");
+    expect(within(screen.getByLabelText("Producer")).getByText("Ava Producer")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Producer"), { target: { value: "u-ava" } });
     fireEvent.click(saveIn("task-field-producer"));
     await within(row("task-field-producer")).findByText("Saved");
+    expect(within(row("task-field-producer")).getByText("Ava Producer")).toBeInTheDocument();
+    open("Strategist");
     fireEvent.change(screen.getByLabelText("Strategist"), { target: { value: "" } });
     fireEvent.click(saveIn("task-field-strategist"));
     await within(row("task-field-strategist")).findByText("Saved");
     expect(h.writes.map((w) => w.values)).toEqual([{ producer_id: "u-ava" }, { strategist_id: null }]);
   });
 
-  it("shows the error and no Saved message when the save is refused", async () => {
+  it("shows the error, keeps the field open and shows no Saved message when the save is refused", async () => {
     h.updateError = { message: "new row violates row-level security policy" };
     renderPanel();
+    open("Due date");
     fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2026-12-20" } });
     fireEvent.click(saveIn("task-field-due"));
     const alert = await within(row("task-field-due")).findByRole("alert");
     expect(alert).toHaveTextContent("Could not save due date: new row violates row-level security policy");
     expect(within(row("task-field-due")).queryByText("Saved")).toBeNull();
     expect(saveIn("task-field-due")).toBeEnabled();
+    expect(screen.getByLabelText("Due date")).toHaveValue("2026-12-20");
   });
 });
 
 describe("editing ClickUp fields", () => {
   it("saves a drop-down choice by its name through os_set_task_field", async () => {
     renderPanel();
+    open("Type of Content");
     expect(within(screen.getByLabelText("Type of Content")).getAllByRole("option").map((o) => o.textContent)).toEqual(["None", "Hook", "UGC"]);
     fireEvent.change(screen.getByLabelText("Type of Content"), { target: { value: "UGC" } });
     fireEvent.click(saveIn(`task-cf-${TYPE_ID}`));
     await within(row(`task-cf-${TYPE_ID}`)).findByText("Saved");
+    expect(within(row(`task-cf-${TYPE_ID}`)).getByText("UGC")).toBeInTheDocument();
     expect(h.rpcs.filter((r) => r.fn === "os_set_task_field")).toEqual([
       { fn: "os_set_task_field", args: { p_task_id: "t1", p_field_id: TYPE_ID, p_value: "UGC" } },
     ]);
@@ -289,18 +339,24 @@ describe("editing ClickUp fields", () => {
 
   it("saves a link, a hook text, a date, a number and a checkbox", async () => {
     renderPanel();
+    open("Link to Asset");
     fireEvent.change(screen.getByLabelText("Link to Asset"), { target: { value: "https://files.example.test/b" } });
     fireEvent.click(saveIn(`task-cf-${LINK_ID}`));
     await within(row(`task-cf-${LINK_ID}`)).findByText("Saved");
+    open("Goodo Ad Name Hook 1");
     fireEvent.change(screen.getByLabelText("Goodo Ad Name Hook 1"), { target: { value: "Second hook" } });
     fireEvent.click(saveIn("task-cf-hook1"));
     await within(row("task-cf-hook1")).findByText("Saved");
+    open("Brief due");
     fireEvent.change(screen.getByLabelText("Brief due"), { target: { value: "2026-12-12" } });
     fireEvent.click(saveIn("task-cf-due"));
     await within(row("task-cf-due")).findByText("Saved");
+    open("Budget");
     fireEvent.change(screen.getByLabelText("Budget"), { target: { value: "7.5" } });
     fireEvent.click(saveIn("task-cf-budget"));
     await within(row("task-cf-budget")).findByText("Saved");
+    showEmpty();
+    open("Rush");
     fireEvent.click(screen.getByLabelText("Rush"));
     fireEvent.click(saveIn("task-cf-rush"));
     await within(row("task-cf-rush")).findByText("Saved");
@@ -315,6 +371,7 @@ describe("editing ClickUp fields", () => {
 
   it("clearing a field sends an empty value", async () => {
     renderPanel();
+    open("Goodo Ad Name Hook 1");
     fireEvent.change(screen.getByLabelText("Goodo Ad Name Hook 1"), { target: { value: "" } });
     fireEvent.click(saveIn("task-cf-hook1"));
     await within(row("task-cf-hook1")).findByText("Saved");
@@ -324,6 +381,7 @@ describe("editing ClickUp fields", () => {
   it("shows the database's refusal on that field only", async () => {
     h.rpcError = { message: "Podcast is not a choice of this field" };
     renderPanel();
+    open("Type of Content");
     fireEvent.change(screen.getByLabelText("Type of Content"), { target: { value: "UGC" } });
     fireEvent.click(saveIn(`task-cf-${TYPE_ID}`));
     const alert = await within(row(`task-cf-${TYPE_ID}`)).findByRole("alert");
@@ -333,19 +391,21 @@ describe("editing ClickUp fields", () => {
 });
 
 describe("a read-only task (an ended client)", () => {
-  it("shows every value as text with no inputs and no Save buttons", () => {
+  it("shows every value as text with no inputs and no edit or Save buttons", () => {
     renderPanel({ ...baseTask, read_only: true } as MyTaskRow);
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("spinbutton")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
-    expect(within(row("task-panel-brief")).getByText("**ClickUp** brief")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
+    expect(within(row("task-panel-brief")).getByText("ClickUp").tagName).toBe("STRONG");
     expect(within(row("task-field-priority")).getByText("Normal")).toBeInTheDocument();
-    expect(within(row("task-field-due")).getByText("2026-12-10")).toBeInTheDocument();
+    expect(within(row("task-field-due")).getByText("Dec 10, 2026")).toBeInTheDocument();
     expect(within(row(`task-cf-${TYPE_ID}`)).getByText("Hook")).toBeInTheDocument();
-    expect(within(row("task-cf-rush")).getByText("No")).toBeInTheDocument();
     expect(within(row(`task-cf-${LINK_ID}`)).getByRole("link")).toHaveAttribute("href", "https://files.example.test/a");
+    showEmpty();
+    expect(within(row("task-cf-rush")).getByText("No")).toBeInTheDocument();
     expect(h.writes).toEqual([]);
     expect(h.rpcs.filter((r) => r.fn === "os_set_task_field")).toEqual([]);
   });
@@ -354,5 +414,36 @@ describe("a read-only task (an ended client)", () => {
     h.detail = { ...DETAIL, description: null, description_markdown: null };
     renderPanel({ ...baseTask, read_only: true } as MyTaskRow);
     expect(screen.getByText("No brief yet.")).toBeInTheDocument();
+  });
+});
+
+describe("a brief made from the ClickUp template", () => {
+  it("shows the script as a table, without <br> tags or the empty template rows", () => {
+    h.detail = {
+      ...DETAIL,
+      description_markdown: [
+        "### Goal / Angle",
+        "Enemy: the abandoned tub.",
+        "",
+        "### Examples",
+        "",
+        "### Brief",
+        "",
+        "| | Script | Visual |",
+        "| --- | --- | --- |",
+        "| Hook | Half-used tub?<br><br> | Cabinet opens.<br> |",
+        "| Body | | |",
+      ].join("\n"),
+    };
+    renderPanel();
+    const view = screen.getByTestId("task-panel-brief-view");
+    expect(within(view).getByRole("heading", { name: "Goal / Angle" })).toBeInTheDocument();
+    expect(within(view).queryByRole("heading", { name: "Examples" })).toBeNull();
+    expect(within(view).getByRole("heading", { name: "Brief" })).toBeInTheDocument();
+    const table = within(view).getByRole("table");
+    expect(within(table).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["", "Script", "Visual"]);
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByText("Half-used tub?")).toBeInTheDocument();
+    expect(view.textContent).not.toMatch(/<br>|\||---|###/);
   });
 });
