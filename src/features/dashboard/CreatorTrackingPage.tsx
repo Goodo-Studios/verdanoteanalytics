@@ -5,7 +5,9 @@
 // colored green (done), amber (in progress) or red (late) so anything not green stands out.
 // The client picker at the top of the section filters by client; the month, status and
 // "Not green" filters are on the page. Clicking a linked asset opens its task panel, and a linked
-// asset has "Copy brief link" (US-007) for the creator's no-login brief. A second view,
+// asset has "Copy brief link" (US-007) for the creator's no-login brief. US-017: each row holds the
+// creator's Rolka upload link; "Copy brief link" on a row copies that row's own link, which shows
+// the upload link, ticks "Upload Link" with the date, and records when the creator opened it. A second view,
 // Whitelisting (US-003), holds Ellie's "Whitelisted Creators" tab (CreatorWhitelistingView).
 // A link with ?row= (from Creators > Calendar, US-030) scrolls to that row and outlines it.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -17,6 +19,7 @@ import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import { AssetStatusChip } from "@/features/home/AssetStatusChip";
 import { type AssetStatus, useAssetStatuses } from "@/hooks/useTaskStatuses";
 import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
+import type { RowBriefLink } from "@/features/public-links/briefLinkApi";
 import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
 import { CreatorWhitelistingView } from "./CreatorWhitelistingView";
@@ -79,13 +82,16 @@ function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSa
       <input aria-label={`${col.label} for ${rowLabel(row)}`} className={INPUT} value={draft} title={draft} onChange={(e) => setDraft(e.target.value)}
         onBlur={() => { if (draft.trim() !== value.trim()) onSave(draft); }}
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-      {col.field === "contract_link" && isLink(value) ? <a href={value.trim()} target="_blank" rel="noopener noreferrer" className="shrink-0 text-xs underline">open</a> : null}
+      {(col.field === "contract_link" || col.kind === "link") && isLink(value) ? <a href={value.trim()} target="_blank" rel="noopener noreferrer" className="shrink-0 text-xs underline">open</a> : null}
       {TRACKING_FIELDS.has(col.field) ? <TrackingLinks text={value} rowId={row.id} field={col.field} /> : null}
     </div>
   );
 }
 
-function AssetCell({ row, status, onOpen, onLink }: { row: TrackingRow; status: AssetStatus | undefined; onOpen: (id: string) => void; onLink: (a: AssetChoice) => void }) {
+const shortDay = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const shortTime = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+function AssetCell({ row, status, onOpen, onLink, onCopied }: { row: TrackingRow; status: AssetStatus | undefined; onOpen: (id: string) => void; onLink: (a: AssetChoice) => void; onCopied: (r: RowBriefLink) => void }) {
   const [choices, setChoices] = useState<AssetChoice[] | null>(null);
   const [picking, setPicking] = useState(false);
   const name = (row.asset_name ?? "").trim();
@@ -94,7 +100,8 @@ function AssetCell({ row, status, onOpen, onLink }: { row: TrackingRow; status: 
       <div className="text-xs">
         <button type="button" className="w-full truncate text-left font-medium underline" title={name} onClick={() => onOpen(row.clickup_task_id!)}>{name || "Untitled asset"}</button>
         <AssetStatusChip status={status} clickupTaskId={row.clickup_task_id} />
-        <BriefLinkControls compact clickupTaskId={row.clickup_task_id} clientSlug={row.client_slug} />
+        <BriefLinkControls compact clickupTaskId={row.clickup_task_id} clientSlug={row.client_slug} trackingRowId={row.id} onRowCopied={onCopied} />
+        {row.brief_opened_at && <div className="text-[11px] text-muted-foreground" data-testid={`brief-opened-${row.id}`} title={new Date(row.brief_opened_at).toLocaleString()}>Opened {shortTime(row.brief_opened_at)}</div>}
       </div>
     );
   }
@@ -244,9 +251,11 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
       case "client":
         return <span className="text-xs font-medium">{clientName(row.client_slug)}</span>;
       case "asset":
-        return <AssetCell row={row} status={row.clickup_task_id ? assetStatuses?.get(row.clickup_task_id) : undefined} onOpen={setOpenAsset} onLink={(a) => void save(row, "clickup_task_id", a.clickup_task_id, "text", { asset_name: row.asset_name?.trim() ? row.asset_name : a.task_name })} />;
+        return <AssetCell row={row} status={row.clickup_task_id ? assetStatuses?.get(row.clickup_task_id) : undefined} onOpen={setOpenAsset} onLink={(a) => void save(row, "clickup_task_id", a.clickup_task_id, "text", { asset_name: row.asset_name?.trim() ? row.asset_name : a.task_name })}
+          onCopied={(r) => { if (r.upload_link) setRows((rs) => (rs ?? []).map((x) => (x.id === row.id ? { ...x, upload_link_sent: true, upload_link_sent_at: r.upload_link_sent_at } : x))); }} />;
       case "text":
-        return <TextCell row={row} col={col} onSave={(v) => void save(row, col.field, v, "text")} />;
+      case "link":
+        return <TextCell row={row} col={col} onSave={(v) => void save(row, col.field, v, col.kind)} />;
       case "date":
         return <input type="date" aria-label={`${col.label} for ${rowLabel(row)}`} className={INPUT} value={(row[col.field] as string | null) ?? ""} onChange={(e) => void save(row, col.field, e.target.value, "date")} />;
       case "select":
@@ -257,6 +266,16 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
           </select>
         );
       case "check":
+        if (col.field === "upload_link_sent") {
+          // Ticked by itself when a brief link with an upload link is copied; a hand tick dates today, an untick clears the date.
+          return (
+            <span className="inline-flex items-center gap-1">
+              <input type="checkbox" aria-label={`${col.label} for ${rowLabel(row)}`} checked={row.upload_link_sent}
+                onChange={(e) => void save(row, "upload_link_sent", e.target.checked, "check", { upload_link_sent_at: e.target.checked ? new Date().toISOString() : null })} />
+              {row.upload_link_sent && row.upload_link_sent_at && <span className="text-[11px]" data-testid={`upload-sent-${row.id}`} title={new Date(row.upload_link_sent_at).toLocaleString()}>{shortDay(row.upload_link_sent_at)}</span>}
+            </span>
+          );
+        }
         return <input type="checkbox" aria-label={`${col.label} for ${rowLabel(row)}`} checked={!!row[col.field]} onChange={(e) => void save(row, col.field, e.target.checked, "check")} />;
       case "reminder": {
         const field = col.field as "reminder_3d" | "reminder_1d" | "reminder_today";

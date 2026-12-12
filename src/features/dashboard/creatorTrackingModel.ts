@@ -32,7 +32,13 @@ export interface TrackingRow {
   prop: string | null;
   prop_tracking: string | null;
   brief_sent: boolean;
+  /** The creator's Rolka upload link (US-017), shown on this row's brief link. */
+  upload_link: string | null;
   upload_link_sent: boolean;
+  /** When a brief link with an upload link was first copied from this row (US-017). */
+  upload_link_sent_at: string | null;
+  /** When the creator first opened this row's brief link (US-017). */
+  brief_opened_at: string | null;
   footage_due: string | null;
   footage_received: string | null;
   reminder_3d: boolean | null;
@@ -48,10 +54,10 @@ export interface TrackingRow {
 }
 
 export const TRACKING_COLUMNS =
-  "id, month, client_slug, clickup_task_id, asset_name, creator_id, creator_name, creator_email, shipping_address, contract_link, contract_start, contract_stage, gusto_status, theme, product, product_tracking, product_eta, product_stage, prop, prop_tracking, brief_sent, upload_link_sent, footage_due, footage_received, reminder_3d, reminder_1d, reminder_today, status, payment, completed, position, created_at, shipment_tracking(item)";
+  "id, month, client_slug, clickup_task_id, asset_name, creator_id, creator_name, creator_email, shipping_address, contract_link, contract_start, contract_stage, gusto_status, theme, product, product_tracking, product_eta, product_stage, prop, prop_tracking, brief_sent, upload_link, upload_link_sent, upload_link_sent_at, brief_opened_at, footage_due, footage_received, reminder_3d, reminder_1d, reminder_today, status, payment, completed, position, created_at, shipment_tracking(item)";
 
-export type Field = Exclude<keyof TrackingRow, "id" | "month" | "position" | "created_at" | "creator_id" | "clickup_task_id">;
-export type Kind = "text" | "date" | "select" | "check" | "reminder" | "client" | "asset";
+export type Field = Exclude<keyof TrackingRow, "id" | "month" | "position" | "created_at" | "creator_id" | "clickup_task_id" | "brief_opened_at">;
+export type Kind = "text" | "link" | "date" | "select" | "check" | "reminder" | "client" | "asset";
 
 export interface ColumnDef {
   field: Field;
@@ -86,7 +92,9 @@ export const COLUMNS: ColumnDef[] = [
   { field: "prop", label: "Prop", kind: "text", width: 160 },
   { field: "prop_tracking", label: "Prop Tracking", kind: "text", width: 160 },
   { field: "brief_sent", label: "Brief Sent", kind: "check", status: true, width: 90 },
-  { field: "upload_link_sent", label: "Upload Link", kind: "check", status: true, width: 90 },
+  // US-017: pasted from Rolka's "create link"; the row's brief link shows it.
+  { field: "upload_link", label: "Rolka upload link", kind: "link", width: 180 },
+  { field: "upload_link_sent", label: "Upload Link", kind: "check", status: true, width: 110 },
   { field: "footage_due", label: "Footage Due", kind: "date", status: true, width: 140 },
   { field: "footage_received", label: "Footage received", kind: "date", width: 140 },
   { field: "reminder_3d", label: "3 day", kind: "reminder", days: 3, width: 70 },
@@ -206,6 +214,7 @@ export function cellValue(kind: Kind, raw: string | boolean | null): string | bo
   const t = raw.trim();
   if (!t) return null;
   if (kind === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new Error("Pick a date.");
+  if (kind === "link" && (!/^https?:\/\/\S+$/i.test(t) || t.length > 2000)) throw new Error("Paste the whole Rolka link, starting with https://");
   return t;
 }
 

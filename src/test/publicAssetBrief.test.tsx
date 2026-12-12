@@ -5,14 +5,20 @@
  * - A revoked or unknown link shows the plain not-available page.
  * - Staff "Copy brief link" makes or reuses the asset's one link, copies it, shows its opens and
  *   can revoke it (BriefLinkControls).
+ * - US-017: a brief link with a Rolka upload link shows "Upload your footage here" with that link;
+ *   without one there is no upload section. Staff paste the asset's upload link in the task panel,
+ *   and a Tracking row copies its own link (ensureRowBriefLink).
  * Database rules are in supabase/tests/asset_brief_links_test.sql; the function's key list is in
  * supabase/functions/public-link/index.test.ts.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ loadBriefLink: vi.fn(), ensureBriefLink: vi.fn(), revokeBriefLink: vi.fn() }));
+const api = vi.hoisted(() => ({
+  loadBriefLink: vi.fn(), ensureBriefLink: vi.fn(), revokeBriefLink: vi.fn(), ensureRowBriefLink: vi.fn(),
+  loadAssetUploadLink: vi.fn(), saveAssetUploadLink: vi.fn(), cleanUploadLink: vi.fn(),
+}));
 vi.mock("@/features/public-links/briefLinkApi", () => api);
 
 import PublicAssetBriefPage from "@/features/public-links/PublicAssetBriefPage";
@@ -61,6 +67,25 @@ describe("public asset brief page", () => {
     for (const bad of ["private stuck", "private hook", "2026-12-20"]) expect(text).not.toContain(bad);
   });
 
+  it("shows an Upload your footage here section with the Rolka link when there is one (US-017)", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...BRIEF, upload_link: "https://rolka.example/u/abc123" }));
+    renderPage();
+    const section = await screen.findByTestId("brief-upload");
+    expect(within(section).getByRole("heading", { name: "Upload your footage here" })).toBeTruthy();
+    const a = within(section).getByRole("link", { name: "Upload your footage" });
+    expect(a.getAttribute("href")).toBe("https://rolka.example/u/abc123");
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.getByTestId("public-brief")).toBeTruthy();
+  });
+
+  it.each([[null], [undefined], [""], ["javascript:alert(1)"]])("shows no upload section without a usable upload link (%s)", async (upload_link) => {
+    fetchMock.mockImplementation(() => reply(200, { ...BRIEF, upload_link }));
+    renderPage();
+    await screen.findByText("I slept 9 hours");
+    expect(screen.queryByTestId("brief-upload")).toBeNull();
+    expect(screen.queryByText(/Upload your footage/)).toBeNull();
+  });
+
   it("says plainly when the brief is not written yet", async () => {
     fetchMock.mockImplementation(() => reply(200, { ...BRIEF, brief: null }));
     renderPage();
@@ -98,6 +123,13 @@ describe("Copy brief link (staff)", () => {
 
   beforeEach(() => {
     for (const f of Object.values(api)) f.mockReset();
+    api.loadAssetUploadLink.mockResolvedValue(null);
+    api.saveAssetUploadLink.mockResolvedValue(undefined);
+    api.cleanUploadLink.mockImplementation((v: string) => {
+      const t = v.trim();
+      if (t && !/^https?:\/\//.test(t)) throw new Error("Paste the whole Rolka link, starting with https://");
+      return t || null;
+    });
     writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   });
@@ -150,5 +182,44 @@ describe("Copy brief link (staff)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Copy brief link" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/brief/tokABC`));
     expect(screen.getByRole("status").textContent).toBe("Copied");
+  });
+
+  it("on a Tracking row copies the row's own link and reports the upload link (US-017)", async () => {
+    const onRowCopied = vi.fn();
+    const ROW = { ...LINK, upload_link: "https://rolka.example/u/abc", upload_link_sent_at: "2026-12-12T18:00:00Z" };
+    api.ensureRowBriefLink.mockResolvedValue(ROW);
+    render(<BriefLinkControls compact clickupTaskId="cu1" trackingRowId="row-1" onRowCopied={onRowCopied} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy brief link" }));
+    await waitFor(() => expect(api.ensureRowBriefLink).toHaveBeenCalledWith("row-1"));
+    expect(api.ensureBriefLink).not.toHaveBeenCalled();
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/brief/${LINK.token}`));
+    expect(onRowCopied).toHaveBeenCalledWith(ROW);
+    expect(screen.getByRole("status").textContent).toBe("Copied");
+  });
+
+  it("the task panel saves the asset's Rolka upload link, and refuses a non-link (US-017)", async () => {
+    api.loadBriefLink.mockResolvedValue({ link: null, stat: null });
+    render(<BriefLinkControls clickupTaskId="cu1" />);
+    await waitFor(() => expect(api.loadAssetUploadLink).toHaveBeenCalledWith("cu1"));
+    const input = screen.getByLabelText("Rolka upload link");
+    fireEvent.change(input, { target: { value: "rolka folder" } });
+    fireEvent.click(within(screen.getByTestId("asset-upload-link")).getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Rolka link/);
+    expect(api.saveAssetUploadLink).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: " https://rolka.example/u/abc " } });
+    fireEvent.click(within(screen.getByTestId("asset-upload-link")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saveAssetUploadLink).toHaveBeenCalledWith("cu1", "https://rolka.example/u/abc"));
+    expect((await screen.findByRole("status")).textContent).toMatch(/Upload link saved/);
+  });
+
+  it("the task panel shows a saved upload link and removes it when cleared (US-017)", async () => {
+    api.loadBriefLink.mockResolvedValue({ link: null, stat: null });
+    api.loadAssetUploadLink.mockResolvedValue("https://rolka.example/u/old");
+    render(<BriefLinkControls clickupTaskId="cu1" />);
+    const input = await screen.findByDisplayValue("https://rolka.example/u/old");
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(within(screen.getByTestId("asset-upload-link")).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.saveAssetUploadLink).toHaveBeenCalledWith("cu1", null));
+    expect((await screen.findByRole("status")).textContent).toBe("Upload link removed.");
   });
 });
