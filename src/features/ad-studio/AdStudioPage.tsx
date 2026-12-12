@@ -5,7 +5,8 @@
  * layers, edit and export 1:1, 4:5 or 9:16 PNGs. Generation runs on the server through
  * ad-studio-generate (the Gemini key never reaches the browser). Picking a client loads its brand
  * kit: its fonts are registered from private storage, listed first in the font menu and used for
- * new and recognized text; its colors become swatches and go into the brief.
+ * new and recognized text; its colors become swatches and go into the brief. Its saved reference
+ * library (US-010) shows as a strip under the reference images; a click adds one as a reference.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
@@ -28,6 +29,7 @@ import {
 import { createTextLayer } from "./engine/text";
 import { ASPECTS, DEFAULT_FONT_STACK, type Aspect, type Composition, type Layer, type NativeSvgLayer, type ReferenceImage, type TextLayer } from "./engine/types";
 import { makeGeminiCall } from "./geminiClient";
+import { ReferenceLibraryStrip } from "./ReferenceLibraryStrip";
 import { sanitizeSvgFragment } from "./sanitizeSvg";
 import { useBrandKit, useBrandKitAccounts } from "./useBrandKit";
 
@@ -405,7 +407,7 @@ export default function AdStudioPage({
             <input ref={refInput} type="file" accept="image/*" multiple className="hidden" onChange={onAddRefs} data-testid="ad-studio-ref-input" />
             <div className="flex flex-wrap gap-2">
               {refs.map((r) => (
-                <div key={r.id} className="relative">
+                <div key={r.id} className="relative" data-testid="ad-studio-ref" data-id={r.id}>
                   <img src={r.dataUrl} alt={r.name} className="h-16 w-16 rounded object-cover" />
                   <button
                     type="button"
@@ -421,6 +423,14 @@ export default function AdStudioPage({
             <Button variant="outline" size="sm" onClick={() => refInput.current?.click()} disabled={refs.length >= 6}>
               Add images
             </Button>
+            {account && (
+              <ReferenceLibraryStrip
+                accountId={account.account_id}
+                refs={refs}
+                max={6}
+                onAdd={(ref) => setRefs((r) => (r.some((x) => x.id === ref.id) || r.length >= 6 ? r : [...r, ref]))}
+              />
+            )}
           </section>
           <section className="space-y-2 rounded-md border p-3">
             <h2 className="text-sm font-semibold">Brief</h2>

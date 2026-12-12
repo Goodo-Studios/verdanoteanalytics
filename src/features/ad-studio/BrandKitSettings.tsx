@@ -5,7 +5,8 @@
  * Shows and edits the client's brand kit: colors, logo, button styles and fonts (each with a live
  * preview line in its own font). Staff upload font files (woff2, woff, otf, ttf) and a logo into
  * the private brand-assets bucket, and can upload the HQ extractor's brand-kit.json to fill or
- * refresh colors, buttons, logo and font roles.
+ * refresh colors, buttons, logo and font roles. The References section (US-010) holds the
+ * client's saved reference images for Ad Studio.
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ChangeEvent } from "react";
 import { toast } from "sonner";
@@ -26,6 +27,7 @@ import {
   safeFileName,
   weightFromFileName,
 } from "@/lib/brandKitParse";
+import { ReferenceLibrarySettings } from "./ReferenceLibrarySettings";
 
 const BUTTON_PROPS: (keyof CSSProperties)[] = ["backgroundColor", "color", "borderRadius", "padding", "fontSize", "fontWeight", "border", "textTransform", "letterSpacing"];
 
@@ -383,6 +385,9 @@ export function BrandKitSettings({ accountId, accountName }: { accountId: string
           Upload font files
         </Button>
       </section>
+
+      {/* References (US-010) */}
+      <ReferenceLibrarySettings accountId={accountId} />
     </div>
   );
 }
