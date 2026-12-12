@@ -125,6 +125,9 @@ verify_jwt = false
 [functions.clickup-writeback]
 verify_jwt = false
 
+[functions.clickup-connection]
+verify_jwt = false
+
 # US-005: one-time backfill re-tag of historical creatives. Invoked manually
 # (or by an internal caller) with the service-role bearer — no end-user JWT.
 [functions.backfill-retag]

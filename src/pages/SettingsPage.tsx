@@ -10,6 +10,7 @@ import { useClientSelection } from "@/contexts/ClientSelectionContext";
 
 // Profile / User sections
 import { ProfileInfoSection } from "@/components/user-settings/ProfileInfoSection";
+import { ClickUpConnectionSection } from "@/components/user-settings/ClickUpConnectionSection";
 import { ChangePasswordSection } from "@/components/user-settings/ChangePasswordSection";
 import { MetaConnectionSection } from "@/components/user-settings/MetaConnectionSection";
 import { AdAccountsSection } from "@/components/user-settings/AdAccountsSection";
@@ -47,7 +48,7 @@ const SettingsPage = () => {
   const userState = useUserSettingsPageState();
   const accountState = useSettingsPageState();
   const isSyncing = useIsSyncing();
-  const { isBuilder: realBuilder, isEmployee: realEmployee, isClient: realClient } = useAuth();
+  const { user, isBuilder: realBuilder, isEmployee: realEmployee, isClient: realClient } = useAuth();
   const { isClientPreview, isEmployeePreview } = useClientPreview();
   const prefix = useRolePrefix();
   const { clients, selectedSlug, selectedClient, setSelectedSlug, linkedAccounts } = useClientSelection();
@@ -150,6 +151,9 @@ const SettingsPage = () => {
             savingPassword={userState.savingPassword}
             onChangePassword={userState.handleChangePassword}
           />
+          {user && !user.is_anonymous && !isClientPreview && !isEmployeePreview && (
+            <ClickUpConnectionSection key={user.id} userId={user.id} />
+          )}
           {effectiveIsBuilder && <AgencyHomeToggle />}
         </div>
       )}
