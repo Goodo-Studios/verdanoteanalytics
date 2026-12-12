@@ -29,6 +29,8 @@ vi.mock("@/features/dashboard/rosterApi", () => ({
   saveCreator: (...a: unknown[]) => saveCreator(...a),
   createCreator: (...a: unknown[]) => createCreator(...a),
 }));
+const loadCreatorShipments = vi.fn();
+vi.mock("@/features/dashboard/creatorShipmentLogApi", () => ({ loadCreatorShipments: (...a: unknown[]) => loadCreatorShipments(...a) }));
 vi.mock("@/features/dashboard/api", () => ({
   DashboardError: class extends Error { code?: string },
   loadBrandsAndTeam: () => loadBrandsAndTeam(),
@@ -73,7 +75,8 @@ const record = (extra: Partial<CreatorRecord> = {}): CreatorRecord => ({
 });
 
 beforeEach(() => {
-  for (const f of [loadCreatorRoster, loadCreatorDetail, saveCreator, createCreator, loadBrandsAndTeam, addCreatorsToBrand]) f.mockReset();
+  for (const f of [loadCreatorRoster, loadCreatorDetail, saveCreator, createCreator, loadBrandsAndTeam, addCreatorsToBrand, loadCreatorShipments]) f.mockReset();
+  loadCreatorShipments.mockResolvedValue([]);
   loadCreatorRoster.mockResolvedValue({ creators: ROSTER, assignments: [{ id: "a1", creator_id: "c1", client_slug: "glow", stage: "contract_sent" }] });
   loadBrandsAndTeam.mockResolvedValue({ brands: BRANDS, users: [] });
   loadCreatorDetail.mockResolvedValue({
@@ -211,6 +214,19 @@ describe("Creator page", () => {
     fireEvent.change(select, { target: { value: "north" } });
     fireEvent.click(screen.getByRole("button", { name: "Add to client" }));
     await waitFor(() => expect(addCreatorsToBrand).toHaveBeenCalledWith("north", ["c1"]));
+  });
+
+  it("shows the creator's shipment log (US-038)", async () => {
+    loadCreatorShipments.mockResolvedValue([{
+      key: "shipment:t1", clientSlug: "glow", clientName: "Glow Co", what: "Product: Lip oil", month: "2026-12", status: "In transit", delivered: false,
+      added: "2026-12-10", eta: "2026-12-15", deliveredAt: null, links: [], trackingNote: null, notes: null, source: "Shipments",
+    }]);
+    renderDetail();
+    const log = await screen.findByRole("region", { name: "Shipments" });
+    await waitFor(() => expect(within(log).getByText("Shipments (1)")).toBeTruthy());
+    expect(loadCreatorShipments).toHaveBeenCalledWith("c1");
+    expect(within(log).getByText("In transit")).toBeTruthy();
+    expect(within(log).getByText("Product: Lip oil")).toBeTruthy();
   });
 
   it("says so when the id matches no creator", async () => {

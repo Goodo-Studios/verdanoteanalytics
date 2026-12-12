@@ -77,6 +77,7 @@ export interface CreatorPhoto {
   category?: string;
   caption?: string | null;
   label?: string | null;
+  sort_order?: number;
 }
 export interface CreatorDetail {
   creator: CreatorRecord | null;
@@ -93,8 +94,8 @@ export async function loadCreatorDetail(id: string): Promise<CreatorDetail> {
     unwrapOne(db.from("dashboard_creators").select<CreatorRecord[]>(CREATOR_RECORD_COLUMNS).eq("id", id).maybeSingle()),
     unwrap(db.from("creator_assignments").select<CreatorBrandRow[]>("id, client_slug, stage, next_follow_up_at, clients(name)").eq("creator_id", id).order("client_slug")),
     unwrap(db.from("creator_videos").select<CreatorVideo[]>("id, storage_path, thumbnail_path, title, format, sort_order").eq("creator_id", id).order("sort_order")),
-    unwrap(db.from("creator_photos").select<CreatorPhoto[]>("id, storage_path, category, caption").eq("creator_id", id).order("sort_order")),
-    unwrap(db.from("creator_filming_locations").select<CreatorPhoto[]>("id, storage_path, label").eq("creator_id", id).order("sort_order")),
+    unwrap(db.from("creator_photos").select<CreatorPhoto[]>("id, storage_path, category, caption, sort_order").eq("creator_id", id).order("sort_order").order("created_at")),
+    unwrap(db.from("creator_filming_locations").select<CreatorPhoto[]>("id, storage_path, label, sort_order").eq("creator_id", id).order("sort_order").order("created_at")),
   ]);
   const [heads, vids, pics, locs] = await Promise.all([
     signedUrls("creator-headshots", [creator?.headshot_path, ...videos.map((v) => v.thumbnail_path)]),
@@ -169,7 +170,7 @@ export async function loadActorDetail(id: string): Promise<ActorDetail> {
     unwrapOne(db.from("actors").select<ActorRecord[]>(ACTOR_RECORD_COLUMNS).eq("id", id).maybeSingle()),
     unwrap(db.from("actor_assignments").select<ActorCastingRow[]>("id, client_slug, stage, scheduled_shoot_date, shoot_location, clients(name)").eq("actor_id", id).order("client_slug")),
     unwrap(db.from("actor_videos").select<ActorVideo[]>("id, storage_path, thumbnail_path, title, sort_order").eq("actor_id", id).order("sort_order")),
-    unwrap(db.from("actor_photos").select<CreatorPhoto[]>("id, storage_path, caption").eq("actor_id", id).order("sort_order")),
+    unwrap(db.from("actor_photos").select<CreatorPhoto[]>("id, storage_path, caption, sort_order").eq("actor_id", id).order("sort_order").order("created_at")),
   ]);
   const [heads, vids, pics] = await Promise.all([
     signedUrls("actor-headshots", [actor?.headshot_path]),
