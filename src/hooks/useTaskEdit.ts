@@ -85,6 +85,26 @@ export function toStaffPeople(data: unknown): StaffPerson[] {
   return out;
 }
 
+/**
+ * Posts a comment on a task through post_task_comment, which decides who may post where (staff:
+ * either thread; ended clients: refused). An internal comment on a ClickUp task is queued for
+ * write-back like any other edit, so it reaches ClickUp only once write-back is switched on.
+ */
+export function usePostTaskComment(taskId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ thread, body }: { thread: "internal" | "client"; body: string }) => {
+      const text = body.trim();
+      if (!text) throw new Error("Write a comment first.");
+      const { error } = await db().rpc("post_task_comment", { p_task_id: taskId, p_thread: thread, p_body: text, p_mentions: [] });
+      if (error) throw new Error(error.message);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["my-task-detail", taskId] });
+    },
+  });
+}
+
 export function useStaffPeople(enabled: boolean) {
   return useQuery<StaffPerson[]>({
     queryKey: ["staff-people"],
