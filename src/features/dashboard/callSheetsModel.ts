@@ -45,6 +45,8 @@ export interface CallSheet {
   call_sheet_notes?: SheetNote[];
   call_sheet_role_notes?: SheetRoleNote[];
   call_sheet_talent_assets?: TalentAsset[];
+  /** US-015 prop checklist. */
+  call_sheet_props?: SheetProp[];
 }
 
 export interface SheetShoot {
@@ -268,7 +270,7 @@ export type RoleKey = "director" | "production" | "camera";
 /** The role sections on the public sheet (US-014), in the order they print. */
 export const ROLE_SECTIONS: { key: RoleKey; label: string; checklist: string | null }[] = [
   { key: "director", label: "Director", checklist: null },
-  { key: "production", label: "Production/props", checklist: "Prop checklist" },
+  { key: "production", label: "Production/props", checklist: null },
   { key: "camera", label: "Camera/gear", checklist: "Gear checklist" },
 ];
 
@@ -368,4 +370,47 @@ export function parsePersonNumber(v: string): number | null {
   if (!Number.isInteger(n) || n < 1 || n > 99) throw new Error("The person number must be a whole number from 1 to 99.");
   return n;
 }
+
+// ------------------------------------------------------------------ prop checklist (US-015)
+
+export type PropSourcing = "shipped_to_studio" | "buy_in_person";
+
+export const SOURCING_OPTIONS: { value: PropSourcing; label: string }[] = [
+  { value: "shipped_to_studio", label: "Shipped to studio" },
+  { value: "buy_in_person", label: "Buy in person" },
+];
+
+export interface SheetProp {
+  id: string;
+  shoot_asset_id: string | null;
+  item: string;
+  quantity: number;
+  sourcing: PropSourcing | null;
+  have_it: boolean;
+  prop_id: string | null;
+  origin: "ai" | "staff";
+  edited: boolean;
+  position: number;
+}
+
+export function sortProps(props: SheetProp[]): SheetProp[] {
+  return [...props].sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+}
+
+/** "Do we have everything?": green only when every prop is checked; otherwise what is missing. */
+export function propsStatus(props: SheetProp[]): { ready: boolean; missing: string[] } {
+  const missing = sortProps(props).filter((p) => !p.have_it).map((p) => (p.quantity > 1 ? `${p.quantity} x ${p.item}` : p.item));
+  return { ready: props.length > 0 && missing.length === 0, missing };
+}
+
+/** Checks a prop line the way the table will. */
+export function formToProp(item: string, quantity: string): { item: string; quantity: number } {
+  const name = item.replace(/\s+/g, " ").trim();
+  if (!name) throw new Error("Name the prop.");
+  if (name.length > 300) throw new Error("A prop name must be 300 characters or fewer.");
+  const q = quantity.trim() ? Number(quantity) : 1;
+  if (!Number.isInteger(q) || q < 1 || q > 999) throw new Error("The quantity must be a whole number from 1 to 999.");
+  return { item: name, quantity: q };
+}
+
 

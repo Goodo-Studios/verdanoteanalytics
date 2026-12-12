@@ -91,6 +91,12 @@ function fakeDb(opts: FakeOpts = {}) {
         const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
         return Promise.resolve({ data: answer, error: null });
       }
+      if (name === "public_call_sheet_props") {
+        return Promise.resolve({ data: { status: "ok", props: [
+          { id: UUID, item: "Notepad", quantity: 2, asset_id: UUID, sourcing: "buy_in_person", have_it: true, prop_id: "private-prop", updated_by: "private-person" },
+          { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: "teleport", have_it: false },
+        ] }, error: null });
+      }
       if (name === "public_call_sheet_shot_tick") {
         return Promise.resolve({ data: opts.tick ?? (args.p_shot_id === null ? "invalid" : "ok"), error: null });
       }
@@ -324,6 +330,33 @@ Deno.test("call sheet live keys: shots, scripts, notes, roles, assets and update
   assertEquals(body.assets, [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48) }, { id: UUID, name: "Asset", brief_token: null }]);
   assertEquals(body.updated_at, "2026-12-01T10:42:00Z");
   assert(!JSON.stringify(body).includes("got_it_by"));
+});
+
+Deno.test("call sheet prop checklist (US-015): read only, its own keys, unknown sourcing dropped", async () => {
+  const db = fakeDb();
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db)).json();
+  assertEquals(body.props, {
+    generated: true,
+    items: [
+      { id: UUID, item: "Notepad", quantity: 2, asset_id: UUID, sourcing: "buy_in_person", have_it: true },
+      { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: null, have_it: false },
+    ],
+  });
+  assertEquals(db.calls.find((c) => c.name === "public_call_sheet_props")!.args, { p_token_hash: await sha256Hex(TOKEN) });
+  assert(!JSON.stringify(body).includes("private"));
+});
+
+Deno.test("call sheet without a prop list says not generated, and a failed prop read still shows the sheet", async () => {
+  const db = fakeDb();
+  const orig = db.rpc.bind(db);
+  db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_props" ? Promise.resolve({ data: { status: "ok", props: [] }, error: null }) : orig(name, args));
+  assertEquals((await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db)).json()).props, { generated: false, items: [] });
+  const broken = fakeDb();
+  const o2 = broken.rpc.bind(broken);
+  broken.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_props" ? Promise.resolve({ data: null, error: { message: "secret" } }) : o2(name, args));
+  const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), broken);
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).props, { generated: false, items: [] });
 });
 
 Deno.test("call sheet tick: records through the token-checked function as a write", async () => {

@@ -56,6 +56,10 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
   if (data.status !== "ok") return statusResponse(String(data.status));
   const loc = data.location && typeof data.location === "object" ? (data.location as Record<string, unknown>) : null;
   const roles = data.roles && typeof data.roles === "object" ? (data.roles as Record<string, unknown>) : {};
+  // The prop checklist (US-015), read only. A failed read shows the sheet without it.
+  const propsRes = await db.rpc("public_call_sheet_props", { p_token_hash: tokenHash });
+  const propData = !propsRes.error && propsRes.data && typeof propsRes.data === "object" && propsRes.data.status === "ok" ? propsRes.data : null;
+  const propItems = propData ? arr(propData.props) : [];
   // Every key is listed here on purpose: rate notes and internal notes never leave (US-013).
   return jsonResponse({
     call_time: str(data.call_time),
@@ -87,6 +91,17 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
     scripts: arr(data.scripts).map((x) => ({ asset_id: str(x.asset_id), body: str(x.body) ?? "" })),
     notes: arr(data.notes).map((x) => ({ id: str(x.id), kind: x.kind === "change" ? "change" : "note", body: str(x.body) ?? "", created_at: str(x.created_at) })),
     roles: { director: str(roles.director), production: str(roles.production), camera: str(roles.camera) },
+    props: {
+      generated: propItems.length > 0,
+      items: propItems.map((p) => ({
+        id: str(p.id),
+        item: str(p.item) ?? "",
+        quantity: num(p.quantity) ?? 1,
+        asset_id: str(p.asset_id),
+        sourcing: p.sourcing === "shipped_to_studio" || p.sourcing === "buy_in_person" ? p.sourcing : null,
+        have_it: p.have_it === true,
+      })),
+    },
     // Typed on the call sheet (migration 20261218060001), not read from Locations.
     location: loc
       ? {

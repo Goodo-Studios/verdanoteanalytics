@@ -276,6 +276,31 @@ describe("live public call sheet", () => {
   });
 });
 
+describe("prop checklist on the shared sheet (US-015)", () => {
+  beforeEach(() => window.localStorage.clear());
+  it("says not generated until there is a list", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, props: { generated: false, items: [] } }));
+    renderAt("/call-sheet/tok");
+    expect((await screen.findByRole("region", { name: "Production/props" })).textContent).toContain("Prop checklist: Not generated yet");
+  });
+  it("shows the list read only with sourcing and what is still missing", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, props: { generated: true, items: [
+      { id: "p1", item: "Notepad", quantity: 2, asset_id: UUID(1), sourcing: "buy_in_person", have_it: true },
+      { id: "p2", item: "Glass of water", quantity: 1, asset_id: null, sourcing: null, have_it: false },
+    ] } }));
+    renderAt("/call-sheet/tok");
+    const section = await screen.findByRole("region", { name: "Production/props" });
+    expect(within(section).getByTestId("props-status").textContent).toBe("Do we have everything? Not yet. Missing: Glass of water");
+    expect(section.textContent).toMatch(/2 x Notepad.*December Asset 1 · Buy in person/);
+    expect(within(section).queryByRole("checkbox")).toBeNull();
+  });
+  it("is green when every prop is checked", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, props: { generated: true, items: [{ id: "p1", item: "Notepad", quantity: 1, asset_id: null, sourcing: "shipped_to_studio", have_it: true }] } }));
+    renderAt("/call-sheet/tok");
+    expect((await screen.findByTestId("props-status")).textContent).toBe("Do we have everything? Yes, every prop is checked.");
+  });
+});
+
 describe("live call sheet helpers", () => {
   it("plans the running order from the first block and places shots in blocks", () => {
     const blocks = [{ id: "b1", label: "A", start_time: "09:00:00", end_time: "09:20:00", location: null, notes: null, talent: [], crew: [] }, { id: "b2", label: "B", start_time: "09:20:00", end_time: "10:00:00", location: null, notes: null, talent: [], crew: [] }];
