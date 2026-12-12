@@ -50,7 +50,8 @@ export const CREATOR_RECORD_COLUMNS = `${ROSTER_CREATOR_COLUMNS}, website, portf
 
 // --------------------------------------------------------------- list filters
 
-export type CreatorSort = "name" | "scale" | "newest";
+export type CreatorSort = "name" | "scale" | "gender" | "age" | "location" | "newest";
+const CREATOR_SORTS: CreatorSort[] = ["name", "scale", "gender", "age", "location", "newest"];
 
 export interface CreatorFilters {
   search: string;
@@ -60,12 +61,18 @@ export interface CreatorFilters {
   showDoNotUse: boolean;
   trialedOnly: boolean;
   needsReviewOnly: boolean;
+  /** Plays any of these age bands. Empty is any age. */
+  ageBands: string[];
+  /** Missing-profile worklist: every ticked gap must be missing. */
+  gaps: RosterGap[];
   sort: CreatorSort;
+  dir: SortDir;
   page: number;
 }
 
 export const DEFAULT_CREATOR_FILTERS: CreatorFilters = {
-  search: "", category: "", minScale: null, gender: "", showDoNotUse: false, trialedOnly: false, needsReviewOnly: false, sort: "name", page: 1,
+  search: "", category: "", minScale: null, gender: "", showDoNotUse: false, trialedOnly: false, needsReviewOnly: false, ageBands: [], gaps: [],
+  sort: "name", dir: "asc", page: 1,
 };
 
 const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
@@ -74,7 +81,6 @@ const norm = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
 export function creatorFiltersFromParams(p: URLSearchParams): CreatorFilters {
   const scale = Number(p.get("scale"));
   const page = Number(p.get("page"));
-  const sort = p.get("sort");
   return {
     search: p.get("q") ?? "",
     category: p.get("category") ?? "",
@@ -83,7 +89,9 @@ export function creatorFiltersFromParams(p: URLSearchParams): CreatorFilters {
     showDoNotUse: p.get("dnu") === "1",
     trialedOnly: p.get("trialed") === "1",
     needsReviewOnly: p.get("review") === "1",
-    sort: sort === "scale" || sort === "newest" ? sort : "name",
+    ageBands: ageBandsFromParam(p.get("age")),
+    gaps: gapsFromParam(p.get("gap")),
+    ...sortFromParams(p, CREATOR_SORTS, CREATOR_SORT_DIRS),
     page: Number.isInteger(page) && page > 1 ? page : 1,
   };
 }
@@ -97,13 +105,13 @@ export function creatorFiltersToParams(f: CreatorFilters): URLSearchParams {
   if (f.showDoNotUse) p.set("dnu", "1");
   if (f.trialedOnly) p.set("trialed", "1");
   if (f.needsReviewOnly) p.set("review", "1");
-  if (f.sort !== "name") p.set("sort", f.sort);
+  writeShared(p, f, CREATOR_SORT_DIRS);
   if (f.page > 1) p.set("page", String(f.page));
   return p;
 }
 
 /** Every filter must pass. Search matches name, email, location and categories. */
-export function filterCreators<T extends RosterCreator>(rows: T[], f: CreatorFilters): T[] {
+export function filterCreators<T extends RosterCreator>(rows: T[], f: CreatorFilters, ctx: GapContext = {}): T[] {
   const q = norm(f.search);
   const category = norm(f.category);
   const gender = norm(f.gender);
@@ -114,6 +122,8 @@ export function filterCreators<T extends RosterCreator>(rows: T[], f: CreatorFil
     if (f.needsReviewOnly && !c.categories_needs_review) return false;
     if (gender && norm(c.gender) !== gender) return false;
     if (category && !c.categories.some((x) => norm(x) === category)) return false;
+    if (!matchesAgeBands(c.age_range, f.ageBands ?? [])) return false;
+    if (!passesGaps(c, f.gaps ?? [], ctx)) return false;
     if (q) {
       const hay = [c.name, c.email, c.location, ...c.categories].map(norm).join(" ");
       if (!hay.includes(q)) return false;
@@ -122,13 +132,18 @@ export function filterCreators<T extends RosterCreator>(rows: T[], f: CreatorFil
   });
 }
 
-export function sortCreators<T extends RosterCreator>(rows: T[], sort: CreatorSort): T[] {
-  const byName = (a: T, b: T) => a.name.localeCompare(b.name);
-  const out = [...rows];
-  if (sort === "scale") out.sort((a, b) => (b.scale ?? 0) - (a.scale ?? 0) || byName(a, b));
-  else if (sort === "newest") out.sort((a, b) => b.created_at.localeCompare(a.created_at) || byName(a, b));
-  else out.sort(byName);
-  return out;
+export function sortCreators<T extends RosterCreator>(rows: T[], sort: CreatorSort, dir: SortDir = CREATOR_SORT_DIRS[sort]): T[] {
+  const value = (c: T): string | number | null => {
+    switch (sort) {
+      case "scale": return c.scale;
+      case "gender": return blankNull(c.gender);
+      case "age": return blankNull(c.age_range[0]);
+      case "location": return blankNull(c.location);
+      case "newest": return c.created_at;
+      default: return c.name;
+    }
+  };
+  return sortBy(rows, value, dir);
 }
 
 export interface Paged<T> {
@@ -297,7 +312,8 @@ export function actorStageLabel(stage: string): string {
   return ACTOR_STAGES.find((s) => s.value === stage)?.label ?? stage;
 }
 
-export type ActorSort = "name" | "newest";
+export type ActorSort = "name" | "gender" | "age" | "newest";
+const ACTOR_SORTS: ActorSort[] = ["name", "gender", "age", "newest"];
 export type DogFilter = "" | "yes" | "no";
 
 export interface ActorFilters {
@@ -306,11 +322,18 @@ export interface ActorFilters {
   skill: string;
   dog: DogFilter;
   showDoNotUse: boolean;
+  /** Plays any of these age bands. Empty is any age. */
+  ageBands: string[];
+  /** Missing-profile worklist: every ticked gap must be missing. */
+  gaps: RosterGap[];
   sort: ActorSort;
+  dir: SortDir;
   page: number;
 }
 
-export const DEFAULT_ACTOR_FILTERS: ActorFilters = { search: "", gender: "", skill: "", dog: "", showDoNotUse: false, sort: "name", page: 1 };
+export const DEFAULT_ACTOR_FILTERS: ActorFilters = {
+  search: "", gender: "", skill: "", dog: "", showDoNotUse: false, ageBands: [], gaps: [], sort: "name", dir: "asc", page: 1,
+};
 
 export function actorFiltersFromParams(p: URLSearchParams): ActorFilters {
   const page = Number(p.get("page"));
@@ -321,7 +344,9 @@ export function actorFiltersFromParams(p: URLSearchParams): ActorFilters {
     skill: p.get("skill") ?? "",
     dog: dog === "yes" || dog === "no" ? dog : "",
     showDoNotUse: p.get("dnu") === "1",
-    sort: p.get("sort") === "newest" ? "newest" : "name",
+    ageBands: ageBandsFromParam(p.get("age")),
+    gaps: gapsFromParam(p.get("gap")),
+    ...sortFromParams(p, ACTOR_SORTS, ACTOR_SORT_DIRS),
     page: Number.isInteger(page) && page > 1 ? page : 1,
   };
 }
@@ -333,13 +358,13 @@ export function actorFiltersToParams(f: ActorFilters): URLSearchParams {
   if (f.skill) p.set("skill", f.skill);
   if (f.dog) p.set("dog", f.dog);
   if (f.showDoNotUse) p.set("dnu", "1");
-  if (f.sort !== "name") p.set("sort", f.sort);
+  writeShared(p, f, ACTOR_SORT_DIRS);
   if (f.page > 1) p.set("page", String(f.page));
   return p;
 }
 
 /** Search matches name, email, phone and skills. An unknown dog answer fails both yes and no. */
-export function filterActors<T extends RosterActor>(rows: T[], f: ActorFilters): T[] {
+export function filterActors<T extends RosterActor>(rows: T[], f: ActorFilters, ctx: GapContext = {}): T[] {
   const q = norm(f.search);
   const gender = norm(f.gender);
   const skill = norm(f.skill);
@@ -349,6 +374,8 @@ export function filterActors<T extends RosterActor>(rows: T[], f: ActorFilters):
     if (skill && !a.skills.some((s) => norm(s) === skill)) return false;
     if (f.dog === "yes" && a.dog_owner !== true) return false;
     if (f.dog === "no" && a.dog_owner !== false) return false;
+    if (!matchesAgeBands(a.age_range, f.ageBands ?? [])) return false;
+    if (!passesGaps(a, f.gaps ?? [], ctx)) return false;
     if (q) {
       const hay = [a.name, a.email, a.phone, ...a.skills].map(norm).join(" ");
       if (!hay.includes(q)) return false;
@@ -357,11 +384,16 @@ export function filterActors<T extends RosterActor>(rows: T[], f: ActorFilters):
   });
 }
 
-export function sortActors<T extends RosterActor>(rows: T[], sort: ActorSort): T[] {
-  const out = [...rows];
-  if (sort === "newest") out.sort((a, b) => b.created_at.localeCompare(a.created_at) || a.name.localeCompare(b.name));
-  else out.sort((a, b) => a.name.localeCompare(b.name));
-  return out;
+export function sortActors<T extends RosterActor>(rows: T[], sort: ActorSort, dir: SortDir = ACTOR_SORT_DIRS[sort]): T[] {
+  const value = (a: T): string | null => {
+    switch (sort) {
+      case "gender": return blankNull(a.gender);
+      case "age": return blankNull(a.age_range[0]);
+      case "newest": return a.created_at;
+      default: return a.name;
+    }
+  };
+  return sortBy(rows, value, dir);
 }
 
 /** Distinct skills across the roster, for the filter menu. */
@@ -424,4 +456,159 @@ export function actorFormToPatch(f: ActorForm): { patch: ActorPatch } | { error:
       do_not_use_again: f.do_not_use_again,
     },
   };
+}
+
+// --------------------------------------------------------------- shared list helpers (US-034)
+//
+// Age bands, profile gaps, column sort and bulk-action summaries for both
+// rosters, ported from the old dashboard's ageBandFilter.ts, actorFilters.ts
+// and creatorsBulkActions.ts.
+
+export type SortDir = "asc" | "desc";
+
+/** The direction a column starts in when first chosen. Scale and newest start highest or newest first. */
+export const CREATOR_SORT_DIRS: Record<CreatorSort, SortDir> = { name: "asc", scale: "desc", gender: "asc", age: "asc", location: "asc", newest: "desc" };
+export const ACTOR_SORT_DIRS: Record<ActorSort, SortDir> = { name: "asc", gender: "asc", age: "asc", newest: "desc" };
+
+function sortFromParams<S extends string>(p: URLSearchParams, keys: S[], dirs: Record<S, SortDir>): { sort: S; dir: SortDir } {
+  const raw = p.get("sort") ?? "";
+  const sort = (keys as string[]).includes(raw) ? (raw as S) : keys[0];
+  const d = p.get("dir");
+  return { sort, dir: d === "asc" || d === "desc" ? d : dirs[sort] };
+}
+
+function writeShared<S extends string>(
+  p: URLSearchParams,
+  f: { ageBands: string[]; gaps: RosterGap[]; sort: S; dir: SortDir },
+  dirs: Record<S, SortDir>,
+) {
+  const age = normalizeAgeBands(f.ageBands ?? []);
+  if (age.length) p.set("age", age.join(","));
+  if (f.gaps?.length) p.set("gap", ROSTER_GAPS.filter((g) => f.gaps.includes(g)).join(","));
+  if (f.sort !== "name") p.set("sort", f.sort);
+  if (f.dir !== dirs[f.sort]) p.set("dir", f.dir);
+}
+
+/** A header click: the active column flips direction, another column starts at its own default. */
+export function nextSort<S extends string>(current: { sort: S; dir: SortDir }, clicked: S, dirs: Record<S, SortDir>): { sort: S; dir: SortDir } {
+  if (current.sort === clicked) return { sort: clicked, dir: current.dir === "asc" ? "desc" : "asc" };
+  return { sort: clicked, dir: dirs[clicked] };
+}
+
+function blankNull(v: string | null | undefined): string | null {
+  const t = (v ?? "").trim();
+  return t ? t : null;
+}
+
+/** Sorts by one value. A missing value sorts last in both directions; ties fall back to name. */
+function sortBy<T extends { name: string }>(rows: T[], value: (r: T) => string | number | null, dir: SortDir): T[] {
+  const cmp = (a: string | number, b: string | number) =>
+    typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b), "en", { numeric: true, sensitivity: "base" });
+  const byName = (a: T, b: T) => a.name.localeCompare(b.name, "en", { sensitivity: "base" });
+  return [...rows].sort((a, b) => {
+    const va = value(a);
+    const vb = value(b);
+    let c = 0;
+    if (va === null && vb === null) c = 0;
+    else if (va === null) c = 1;
+    else if (vb === null) c = -1;
+    else c = dir === "asc" ? cmp(va, vb) : -cmp(va, vb);
+    return c || byName(a, b);
+  });
+}
+
+// ---- age bands. age_range is free text[]; one person can read as several bands.
+
+const bandKey = (v: string) => v.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Trimmed, deduped case-insensitively (first spelling wins), in natural order. */
+export function normalizeAgeBands(bands: string[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const raw of bands) {
+    const label = raw.replace(/\s+/g, " ").trim();
+    if (label && !byKey.has(bandKey(label))) byKey.set(bandKey(label), label);
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" }));
+}
+
+function ageBandsFromParam(raw: string | null): string[] {
+  return raw ? normalizeAgeBands(raw.split(",")) : [];
+}
+
+/** True when the person plays ANY selected band. No selection matches everyone. */
+export function matchesAgeBands(ageRange: string[], selected: string[]): boolean {
+  if (!selected.length) return true;
+  const wanted = new Set(selected.map(bandKey));
+  return ageRange.some((b) => wanted.has(bandKey(b)));
+}
+
+/** Distinct bands on the roster, for the filter menu. */
+export function ageBandOptions(rows: { age_range: string[] }[]): string[] {
+  return normalizeAgeBands(rows.flatMap((r) => r.age_range));
+}
+
+export function toggleAgeBand(selected: string[], band: string, on: boolean): string[] {
+  const rest = selected.filter((b) => bandKey(b) !== bandKey(band));
+  return normalizeAgeBands(on ? [...rest, band] : rest);
+}
+
+export function ageBandSummary(selected: string[]): string {
+  if (!selected.length) return "Any age";
+  if (selected.length <= 2) return `Ages: ${selected.join(", ")}`;
+  return `Ages (${selected.length})`;
+}
+
+// ---- profile gaps
+
+export const ROSTER_GAPS = ["headshot", "video", "email"] as const;
+export type RosterGap = (typeof ROSTER_GAPS)[number];
+export const ROSTER_GAP_LABELS: Record<RosterGap, string> = { headshot: "No headshot", video: "No video", email: "No email" };
+
+function gapsFromParam(raw: string | null): RosterGap[] {
+  const parts = (raw ?? "").split(",").map((x) => x.trim());
+  return ROSTER_GAPS.filter((g) => parts.includes(g));
+}
+
+/**
+ * withVideo: ids that have at least one video. Until it has loaded (undefined
+ * or null), the video gap narrows nothing rather than calling everyone videoless.
+ */
+export interface GapContext {
+  withVideo?: ReadonlySet<string> | null;
+}
+
+function passesGaps(r: { id: string; email: string | null; headshot_path: string | null }, gaps: RosterGap[], ctx: GapContext): boolean {
+  for (const g of gaps) {
+    if (g === "headshot" && r.headshot_path) return false;
+    if (g === "email" && (r.email ?? "").trim()) return false;
+    if (g === "video" && ctx.withVideo && ctx.withVideo.has(r.id)) return false;
+  }
+  return true;
+}
+
+// ---- bulk actions
+
+/** Splits a selection into people to add and people already on the client. */
+export function splitForBrand(ids: string[], alreadyOn: Iterable<string>): { add: string[]; skip: string[] } {
+  const on = new Set(alreadyOn);
+  const unique = [...new Set(ids)];
+  return { add: unique.filter((id) => !on.has(id)), skip: unique.filter((id) => on.has(id)) };
+}
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+export function addToBrandSummary(added: number, skipped: number, noun: "actor" | "creator", brandName: string): string {
+  const head = `Added ${plural(added, noun)} to ${brandName}.`;
+  return skipped ? `${head} Skipped ${skipped} already there.` : head;
+}
+
+/** Names every person the write did not change, so staff know who to retry. */
+export function doNotUseSummary(targets: { id: string; name: string }[], updatedIds: string[], noun: "actor" | "creator"): string {
+  const done = new Set(updatedIds);
+  const failed = targets.filter((t) => !done.has(t.id));
+  const ok = targets.length - failed.length;
+  if (!failed.length) return `Marked ${plural(ok, noun)} do not use.`;
+  const names = failed.map((f) => f.name).join(", ");
+  if (!ok) return `Could not mark ${failed.length === 1 ? `the selected ${noun}` : `any of the ${failed.length} selected ${noun}s`}: ${names}.`;
+  return `Marked ${ok} of ${targets.length} ${noun}s do not use. Not changed: ${names}.`;
 }

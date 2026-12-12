@@ -17,6 +17,7 @@ import {
   type CreatorRecord,
   type RosterActor,
   type RosterCreator,
+  splitForBrand,
 } from "./rosterModel";
 
 const SIGNED_SECONDS = 3600;
@@ -46,12 +47,13 @@ export interface RosterAssignment {
   stage: string;
 }
 
-export async function loadCreatorRoster(): Promise<{ creators: RosterCreator[]; assignments: RosterAssignment[] }> {
-  const [creators, assignments] = await Promise.all([
+export async function loadCreatorRoster(): Promise<{ creators: RosterCreator[]; assignments: RosterAssignment[]; withVideo: Set<string> }> {
+  const [creators, assignments, videos] = await Promise.all([
     loadAll<RosterCreator>("dashboard_creators", ROSTER_CREATOR_COLUMNS, "name"),
     loadAll<RosterAssignment>("creator_assignments", "id, creator_id, client_slug, stage", "client_slug"),
+    loadAll<{ creator_id: string }>("creator_videos", "creator_id", "creator_id"),
   ]);
-  return { creators, assignments };
+  return { creators, assignments, withVideo: new Set(videos.map((v) => v.creator_id)) };
 }
 
 export interface CreatorBrandRow {
@@ -129,12 +131,13 @@ export interface ActorCasting {
   stage: string;
 }
 
-export async function loadActorRoster(): Promise<{ actors: RosterActor[]; castings: ActorCasting[] }> {
-  const [actors, castings] = await Promise.all([
+export async function loadActorRoster(): Promise<{ actors: RosterActor[]; castings: ActorCasting[]; withVideo: Set<string> }> {
+  const [actors, castings, videos] = await Promise.all([
     loadAll<RosterActor>("actors", ROSTER_ACTOR_COLUMNS, "name"),
     loadAll<ActorCasting>("actor_assignments", "id, actor_id, client_slug, stage", "client_slug"),
+    loadAll<{ actor_id: string }>("actor_videos", "actor_id", "actor_id"),
   ]);
-  return { actors, castings };
+  return { actors, castings, withVideo: new Set(videos.map((v) => v.actor_id)) };
 }
 
 export interface ActorCastingRow {
@@ -191,4 +194,57 @@ export async function createActor(name: string, email: string | null): Promise<s
   );
   if (!row) throw new DashboardError({ message: "The actor was not added." });
   return row.id;
+}
+
+// --------------------------------------------------------------- bulk actions (US-034)
+
+/** Long id lists go in chunks so the request address stays short. */
+const ID_CHUNK = 100;
+function chunks<T>(xs: T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < xs.length; i += ID_CHUNK) out.push(xs.slice(i, i + ID_CHUNK));
+  return out;
+}
+
+export type RosterKind = "actor" | "creator";
+const BULK = {
+  actor: { people: "actors", assignments: "actor_assignments", idColumn: "actor_id" },
+  creator: { people: "dashboard_creators", assignments: "creator_assignments", idColumn: "creator_id" },
+} as const;
+
+/**
+ * Adds every selected person to one client: casting (actor_assignments) for
+ * actors, the Creator pipeline (creator_assignments) for creators, at the
+ * first stage. People already on that client are read fresh and skipped, so
+ * the unique (person, client) rule is never hit.
+ */
+export async function addToBrand(kind: RosterKind, slug: string, ids: string[]): Promise<{ added: number; skipped: number }> {
+  const t = BULK[kind];
+  const existing: string[] = [];
+  for (const part of chunks([...new Set(ids)])) {
+    const rows = await unwrap(db.from(t.assignments).select<Record<string, string>[]>(t.idColumn).eq("client_slug", slug).in(t.idColumn, part));
+    for (const r of rows) existing.push(r[t.idColumn]);
+  }
+  const { add, skip } = splitForBrand(ids, existing);
+  for (const part of chunks(add)) {
+    await unwrap(db.from(t.assignments).insert(part.map((id) => ({ [t.idColumn]: id, client_slug: slug, stage: "sourced" }))).select("id"));
+  }
+  return { added: add.length, skipped: skip.length };
+}
+
+/**
+ * Sets do_not_use_again on every selected person in one update per chunk and
+ * returns the ids the database actually changed. A row the caller cannot
+ * write comes back missing rather than as an error, so the page compares.
+ */
+export async function bulkMarkDoNotUse(kind: RosterKind, ids: string[]): Promise<string[]> {
+  const t = BULK[kind];
+  const updated: string[] = [];
+  for (const part of chunks([...new Set(ids)])) {
+    const rows = await unwrap(
+      db.from(t.people).update<{ id: string }[]>({ do_not_use_again: true, updated_at: new Date().toISOString() }).in("id", part).select("id"),
+    );
+    for (const r of rows) updated.push(r.id);
+  }
+  return updated;
 }
