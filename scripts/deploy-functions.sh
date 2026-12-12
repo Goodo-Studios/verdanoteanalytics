@@ -76,6 +76,7 @@ FUNCTIONS=(
   clickup-os-sync
   clickup-webhook
   clickup-writeback
+  clickup-connection
   run-slack-jobs
   shoot-calendar-sync
   fireflies-transcript
@@ -83,7 +84,13 @@ FUNCTIONS=(
   clickup-folders
   invite-user
   meeting-recaps
+  generate-prop-list
+  generate-gear-list
   brain-ask
+  ad-studio-generate
+  ad-studio-reference-describe
+  ad-studio-reference-import
+  ad-studio-reference-search
   agent-evaluations
   integration-health
   system-health-check

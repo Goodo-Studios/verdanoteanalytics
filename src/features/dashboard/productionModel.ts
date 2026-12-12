@@ -22,6 +22,7 @@ export interface Shoot {
   id: string;
   client_slug: string;
   shoot_date: string;
+  updated_at: string;
   location: string | null;
   location_id: string | null;
   notes: string | null;

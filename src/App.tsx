@@ -58,6 +58,9 @@ const BoardDetailPage = lazy(routeImports.boardDetail);
 // Client list and client hub (builder and employee). The hub renders the pages inside its tabs.
 const ClientOverviewPage = lazy(routeImports.clientOverview);
 const ClientHubPage = lazy(routeImports.clientHub);
+// Ad Studio (builder and employee).
+const BrandFontCheckPage = lazy(() => import("./features/ad-studio/BrandFontCheckPage"));
+const AdStudioPage = lazy(() => import("./features/ad-studio/AdStudioRoute"));
 // Detail pages for the Talent tabs (builder and employee).
 const ApplicationDetailPage = lazy(routeImports.applicationDetail);
 const ActorDetailPage = lazy(routeImports.actorDetail);
@@ -238,6 +241,9 @@ export function RoleGuardedRoutes() {
           {CLIENT_SCOPED_LEGACY.map((r) => (
             <Route key={r.from} path={r.from} element={staffPage ? <ClientScopedRedirect from={r.from} /> : <Navigate to={`${prefix}/`} replace />} />
           ))}
+          {/* Ad Studio: staff only. The font check proves a client font loads from private storage. */}
+          <Route path="/ad-studio" element={staffPage ? <AdStudioPage /> : <Navigate to={`${prefix}/`} replace />} />
+          <Route path="/ad-studio/font-check" element={staffPage ? <BrandFontCheckPage /> : <Navigate to={`${prefix}/`} replace />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/user-settings" element={<Navigate to={`${prefix}/settings`} replace />} />
           {/* A client login keeps its board here. Staff see it as the Work tab of the client. */}

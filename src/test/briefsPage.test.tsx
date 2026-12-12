@@ -3,6 +3,7 @@
  * the editor with its name ready to type over.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -18,6 +19,7 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "u1" } 
 vi.mock("@/hooks/useAccountsApi", () => ({ useAccounts: () => ({ data: [{ id: "act_1", name: "Glow" }] }) }));
 vi.mock("@/hooks/useBriefsApi", () => ({
   useBriefs: () => ({ data: h.briefs, isLoading: false }),
+  useBriefById: (id: string | null) => ({ data: h.briefs.find((brief) => brief.id === id), isPending: false }),
   useBriefTemplates: () => ({ data: [] }),
   useCreateBrief: () => ({ mutate: h.createMutate, isPending: false }),
   useDeleteBrief: () => ({ mutate: h.deleteMutate }),
@@ -29,6 +31,10 @@ vi.mock("@/components/briefs/BriefEditorModal", () => ({
 
 import BriefsPage from "@/pages/BriefsPage";
 
+const renderBriefs = (entry = "/employee/briefs") => render(
+  <MemoryRouter initialEntries={[entry]}><BriefsPage /></MemoryRouter>,
+);
+
 beforeEach(() => {
   h.deleteMutate.mockReset();
   h.createMutate.mockReset();
@@ -37,7 +43,7 @@ beforeEach(() => {
 
 describe("BriefsPage", () => {
   it("asks before deleting a brief; Cancel keeps it", async () => {
-    render(<BriefsPage />);
+    renderBriefs();
     fireEvent.click(screen.getByRole("button", { name: "Delete Spring hook brief" }));
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog).toHaveTextContent("Delete this brief?");
@@ -48,7 +54,7 @@ describe("BriefsPage", () => {
   });
 
   it("deletes only after the confirm button", async () => {
-    render(<BriefsPage />);
+    renderBriefs();
     fireEvent.click(screen.getByRole("button", { name: "Delete Spring hook brief" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete brief" }));
     expect(h.deleteMutate).toHaveBeenCalledWith("b1");
@@ -58,7 +64,7 @@ describe("BriefsPage", () => {
     h.createMutate.mockImplementation((_brief: unknown, opts: { onSuccess: (b: unknown) => void }) =>
       opts.onSuccess({ id: "b2", name: "New Brief", account_id: "act_1", share_token: "t2" }),
     );
-    render(<BriefsPage />);
+    renderBriefs();
     fireEvent.click(screen.getByRole("button", { name: /New Brief/ }));
     const editor = await screen.findByTestId("brief-editor");
     expect(editor).toHaveTextContent("New Brief");
@@ -66,8 +72,13 @@ describe("BriefsPage", () => {
   });
 
   it("opens an existing brief in the editor as not new", async () => {
-    render(<BriefsPage />);
+    renderBriefs();
     fireEvent.click(screen.getByText("Spring hook brief"));
     expect(await screen.findByTestId("brief-editor")).toHaveAttribute("data-new", "false");
+  });
+
+  it("opens a linked draft directly", async () => {
+    renderBriefs("/employee/briefs?brief=b1");
+    expect(await screen.findByTestId("brief-editor")).toHaveTextContent("Spring hook brief");
   });
 });

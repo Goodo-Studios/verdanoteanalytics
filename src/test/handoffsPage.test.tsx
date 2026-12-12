@@ -90,7 +90,11 @@ describe("HandoffsPage", () => {
   it("shows the packet with brief, inputs, the deliverable snapshot and source status", async () => {
     const card = await waitingForMe();
     expect(within(card).getByRole("heading")).toHaveTextContent("To Eda Editor as Editor · due Nov 20, 2026");
-    expect(await within(card).findByTestId("packet-p1")).toHaveTextContent("Waiting for the receiver · revision 1 · owner Sam Strategist · Deliverables match the packet");
+    // The deliverable status comes from a second load after the packet renders, so wait for the
+    // whole line instead of reading it the moment the packet appears (this raced on CI twice).
+    await waitFor(() =>
+      expect(within(card).getByTestId("packet-p1")).toHaveTextContent("Waiting for the receiver · revision 1 · owner Sam Strategist · Deliverables match the packet"),
+    );
     expect(within(card).getByText("Cut a 30 second UGC ad")).toBeTruthy();
     expect(within(card).getByText("Brand fonts")).toBeTruthy();
     expect(within(card).getByText(/UGC cut, revision 1 \(client review\)/)).toBeTruthy();

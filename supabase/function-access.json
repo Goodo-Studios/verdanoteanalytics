@@ -67,6 +67,11 @@
       "class": "staff",
       "minRole": "builder"
     },
+    "clickup-connection": {
+      "class": "account-scoped",
+      "gate": "own-session",
+      "note": "Requires an authenticated user. Each operation acts on that user's personal connection; only account metadata is returned."
+    },
     "clickup-os-sync": {
       "class": "service",
       "note": "OS-007: ClickUp -> os_tasks full or nightly walk. GET only against ClickUp."
@@ -219,6 +224,57 @@
         }
       }
     },
+    "ad-studio-generate": {
+      "class": "staff",
+      "note": "Ad Studio US-004. Builder or employee login only. Forwards a Gemini generateContent body to an allow-listed model with the GEMINI_API_KEY secret (never returned or logged) and logs every call to ad_studio_generations with the service role.",
+      "probe": {
+        "body": {
+          "kind": "generate",
+          "model": "gemini-2.5-flash",
+          "request": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "wall probe"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "ad-studio-reference-describe": {
+      "class": "staff",
+      "note": "Ad Studio US-010. Builder or employee login only. Reads one ad_studio_references image from the private brand-assets bucket with the service role, asks Gemini flash (GEMINI_API_KEY, never returned or logged) for a short description and tags, and saves them on the row.",
+      "probe": {
+        "body": {
+          "reference_id": "00000000-0000-4000-8000-000000000000"
+        }
+      }
+    },
+    "ad-studio-reference-import": {
+      "class": "staff",
+      "note": "Ad Studio US-010. Builder or employee login only. Fetches a store's public Shopify products.json feed (https, public DNS names only, fixed path, images only from the store or cdn.shopify.com, size and time caps), saves up to 60 product images to brand-assets and ad_studio_references with the service role, and describes each with Gemini flash.",
+      "probe": {
+        "body": {
+          "account_id": "wall_probe",
+          "store_url": "https://example.com"
+        }
+      }
+    },
+    "ad-studio-reference-search": {
+      "class": "staff",
+      "note": "Ad Studio US-011. Builder or employee login only. Embeds the typed query once with OpenRouter (OPENROUTER_API_KEY, never returned or logged), then calls match_ad_studio_references and, when asked, match_items with the caller's own JWT so the staff-only row rules apply.",
+      "probe": {
+        "body": {
+          "account_id": "wall_probe",
+          "query": "wall probe"
+        }
+      }
+    },
     "meeting-recaps": {
       "class": "staff",
       "note": "Goodo OS meeting recaps. Builder or employee login only. Reads one named Fireflies transcript, sends only clean excerpts to the model and records the grounded items in meeting_recaps. Answers 503 with no request when FIREFLIES_API_KEY or ANTHROPIC_API_KEY is not set (staging has neither).",
@@ -226,6 +282,24 @@
         "body": {
           "client_slug": "wall_probe",
           "transcript_id": "wall_probe"
+        }
+      }
+    },
+    "generate-prop-list": {
+      "class": "staff",
+      "note": "US-015 prop checklist. Builder or employee login only. Reads one call sheet's linked assets (ClickUp briefs, typed scripts), sends them to the model and replaces that sheet's call_sheet_props with the checked draft (item, quantity, asset; never sourcing or have-it). Asks (409) before replacing props a person changed. Answers 503 with no request when ANTHROPIC_API_KEY is not set (staging has none).",
+      "probe": {
+        "body": {
+          "call_sheet_id": "00000000-0000-4000-8000-000000000000"
+        }
+      }
+    },
+    "generate-gear-list": {
+      "class": "staff",
+      "note": "US-016 gear checklist. A builder or employee login drafts one call sheet's call_sheet_gear from its shot list (shots, count, day length, Director and Camera/gear notes); the battery line is set from the day's length. Asks (409) before replacing a reviewed or edited list. The service role may only send {\"auto\": true}: the daily pg_cron job drafts sheets two days out that have shots and no gear, never replacing a list. Answers 503 with no request when ANTHROPIC_API_KEY is not set (staging has none).",
+      "probe": {
+        "body": {
+          "call_sheet_id": "00000000-0000-4000-8000-000000000000"
         }
       }
     },

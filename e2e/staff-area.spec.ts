@@ -59,6 +59,8 @@ const STAFF_PATHS = [
   "/growth-dashboard",
   "/ad-name-generator",
   "/admin/ad-name-generator",
+  "/ad-studio",
+  "/ad-studio/font-check",
   "/tools/ad-name-generator",
   "/integration-health",
   "/meeting-recaps",
@@ -118,7 +120,7 @@ test.describe("client cannot load staff pages", () => {
         await expect(page.getByRole("heading", { name: "Home", exact: true })).toHaveCount(0);
         await expect(page.getByText("Moving in", { exact: true })).toHaveCount(0);
         // And a client never gets the staff sidebar entries or the client switcher.
-        for (const name of ["Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Time", "Admin"]) {
+        for (const name of ["Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Ad Studio", "Time", "Admin"]) {
           await expect(page.getByRole("link", { name, exact: true })).toHaveCount(0);
         }
         await expect(page.getByTestId("client-switcher")).toHaveCount(0);

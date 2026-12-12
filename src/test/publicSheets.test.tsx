@@ -138,6 +138,19 @@ const LIVE = {
 describe("live public call sheet", () => {
   beforeEach(() => window.localStorage.clear());
 
+  it("shows authored shot settings inside Camera/gear without changing earlier shots", async () => {
+    fetchMock.mockImplementation(() => reply(200, {
+      ...LIVE,
+      shots: LIVE.shots.map((shot, i) => i === 1 ? { ...shot, lens: "25mm", support: "dolly", camera_motion: "push in" } : shot),
+    }));
+    renderAt("/call-sheet/tok");
+    const camera = await screen.findByRole("region", { name: "Camera/gear" });
+    const summary = within(camera).getByRole("list", { name: "Technical shot details" });
+    expect(summary.textContent).toContain("2. Shot 2 · Lens 25mm · dolly · push in");
+    expect(summary.textContent).not.toContain("Shot 1");
+    expect(screen.getByLabelText("Got it: Shot 1")).toBeChecked();
+  });
+
   it("shows a section per talent person with name, email, phone, wardrobe, person number, brief and invoice links", async () => {
     fetchMock.mockImplementation(() => reply(200, LIVE));
     renderAt("/call-sheet/tok");
@@ -273,6 +286,51 @@ describe("live public call sheet", () => {
     // Long words wrap instead of pushing the page sideways.
     expect(screen.getByTestId("script-text").className).toMatch(/whitespace-pre-wrap/);
     expect(screen.getByTestId("script-text").className).toMatch(/break-words/);
+  });
+});
+
+describe("prop checklist on the shared sheet (US-015)", () => {
+  beforeEach(() => window.localStorage.clear());
+  it("says not generated until there is a list", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, props: { generated: false, items: [] } }));
+    renderAt("/call-sheet/tok");
+    expect((await screen.findByRole("region", { name: "Production/props" })).textContent).toContain("Prop checklist: Not generated yet");
+  });
+  it("shows the list read only with sourcing and what is still missing", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, props: { generated: true, items: [
+      { id: "p1", item: "Notepad", quantity: 2, asset_id: UUID(1), sourcing: "buy_in_person", have_it: true },
+      { id: "p2", item: "Glass of water", quantity: 1, asset_id: null, sourcing: null, have_it: false },
+    ] } }));
+    renderAt("/call-sheet/tok");
+    const section = await screen.findByRole("region", { name: "Production/props" });
+    expect(within(section).getByTestId("props-status").textContent).toBe("Do we have everything? Not yet. Missing: Glass of water");
+    expect(section.textContent).toMatch(/2 x Notepad.*December Asset 1 · Buy in person/);
+    expect(within(section).queryByRole("checkbox")).toBeNull();
+  });
+  it("is green when every prop is checked", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, props: { generated: true, items: [{ id: "p1", item: "Notepad", quantity: 1, asset_id: null, sourcing: "shipped_to_studio", have_it: true }] } }));
+    renderAt("/call-sheet/tok");
+    expect((await screen.findByTestId("props-status")).textContent).toBe("Do we have everything? Yes, every prop is checked.");
+  });
+});
+
+describe("gear checklist on the shared sheet (US-016)", () => {
+  beforeEach(() => window.localStorage.clear());
+  it("says not generated until there is a list", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, gear: { generated: false, reviewed: false, reviewed_by: null, items: [] } }));
+    renderAt("/call-sheet/tok");
+    expect((await screen.findByRole("region", { name: "Camera/gear" })).textContent).toContain("Gear checklist: Not generated yet");
+  });
+  it("shows the list read only with packed count and who reviewed it", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...LIVE, gear: { generated: true, reviewed: true, reviewed_by: "Ricky", items: [
+      { id: "g1", item: "Slider", quantity: 1, category: "support", packed: true },
+      { id: "g2", item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+    ] } }));
+    renderAt("/call-sheet/tok");
+    const section = await screen.findByRole("region", { name: "Camera/gear" });
+    expect(within(section).getByTestId("gear-status").textContent).toBe("1 of 2 packed · Reviewed by Ricky");
+    expect(section.textContent).toContain("7 x Camera batteries (charged)");
+    expect(within(section).queryByRole("checkbox")).toBeNull();
   });
 });
 

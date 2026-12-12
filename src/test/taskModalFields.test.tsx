@@ -20,6 +20,7 @@ const h = vi.hoisted(() => ({
   rpcError: null as null | { message: string },
   commentError: null as null | { message: string },
   role: undefined as string | undefined,
+  shootNotes: [] as unknown[],
 }));
 
 vi.mock("@/integrations/supabase/client", () => {
@@ -51,6 +52,7 @@ vi.mock("@/integrations/supabase/client", () => {
         if (fn === "os_set_task_field") return Promise.resolve({ data: null, error: h.rpcError });
         if (fn === "post_task_comment") return Promise.resolve({ data: h.commentError ? null : 1, error: h.commentError });
         if (fn === "os_task_status_options") return Promise.resolve({ data: [], error: null });
+        if (fn === "list_task_shoot_notes") return Promise.resolve({ data: h.shootNotes, error: null });
         return Promise.resolve({ data: [], error: null });
       },
     },
@@ -510,6 +512,23 @@ describe("task modal: brief link (US-007)", () => {
     const section = await screen.findByTestId("task-panel-brief-link");
     expect(within(section).getByRole("button", { name: "Copy brief link" })).toBeTruthy();
     h.role = undefined;
+  });
+
+  it("shows tagged notes with their author and timestamp in the shared asset panel", async () => {
+    h.role = "employee";
+    h.shootNotes = [{ id: "n1", body: "Use the tight takes.", kind: "change", author_name: "Chloe", created_at: "2026-12-12T17:00:00Z" }];
+    try {
+      renderPanel();
+      const section = await screen.findByTestId("task-panel-shoot-notes");
+      expect(within(section).getByRole("heading", { name: "From the shoot" })).toBeInTheDocument();
+      expect(within(section).getByText("Use the tight takes.")).toBeInTheDocument();
+      expect(within(section).getByText(/Chloe/)).toBeInTheDocument();
+      expect(section.querySelector("time")).toHaveAttribute("datetime", "2026-12-12T17:00:00Z");
+      expect(h.rpcs).toContainEqual({ fn: "list_task_shoot_notes", args: { p_task_id: baseTask.id } });
+    } finally {
+      h.role = undefined;
+      h.shootNotes = [];
+    }
   });
 
   it("does not show it to a non-staff login or for a task with no ClickUp id", async () => {

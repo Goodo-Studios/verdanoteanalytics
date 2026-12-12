@@ -13,6 +13,7 @@ import { useClientPreview } from "@/hooks/useClientPreviewMode";
 import { Copy, Save, Send, Plus, X } from "lucide-react";
 import { CreativePickerModal, type VisualItem } from "./CreativePickerModal";
 import { PushToClickUpDialog } from "@/components/clickup/PushToClickUpDialog";
+import { ReviewedBriefControls } from "@/features/ad-studio/ReviewedBriefControls";
 
 const SECTION_DEFS = [
   { key: "angle_goal", label: "Angle / Goal", type: "textarea", placeholder: "The strategic angle and what this ad needs to achieve…" },
@@ -150,6 +151,14 @@ export function BriefEditorModal({ brief, open, onClose, onCopyShareLink, isNew 
 
         {/* Content sections */}
         <div className="px-6 pt-5 space-y-5">
+          {canPushToClickUp && brief.vault_item_id && (
+            <ReviewedBriefControls
+              brief={{ ...brief, vault_item_id: brief.vault_item_id }}
+              save={save}
+              dirty={dirty}
+              saving={updateBrief.isPending}
+            />
+          )}
           {SECTION_DEFS.map((section) => (
             <div key={section.key} className="space-y-1.5">
               <Label className="font-label text-[10px] uppercase tracking-wider text-muted-foreground">
