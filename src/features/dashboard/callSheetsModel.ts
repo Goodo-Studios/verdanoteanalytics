@@ -270,6 +270,15 @@ export interface SheetNote {
   kind: NoteKind;
   author: string | null;
   created_at: string;
+  call_sheet_note_assets?: { shoot_asset_id: string }[];
+}
+
+export interface TaskShootNote {
+  id: string;
+  body: string;
+  kind: NoteKind;
+  author_name: string | null;
+  created_at: string;
 }
 
 export type RoleKey = "director" | "production" | "camera";

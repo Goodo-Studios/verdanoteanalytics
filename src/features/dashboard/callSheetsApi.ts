@@ -12,7 +12,7 @@ import type { LinkStat } from "@/features/public-links/linkStats";
 import { ensureBriefLink } from "@/features/public-links/briefLinkApi";
 import { supabase } from "@/integrations/supabase/client";
 import { edgeFunctionError } from "@/lib/edgeFunctionError";
-import type { CrewOption, LocationArgs, SheetArgs, SheetProp, SheetShoot, ShootCasting, ShotFields, TalentArgs } from "./callSheetsModel";
+import type { CrewOption, LocationArgs, SheetArgs, SheetProp, SheetShoot, ShootCasting, ShotFields, TalentArgs, TaskShootNote } from "./callSheetsModel";
 
 const SHOOT_COLUMNS =
   "id, client_slug, shoot_date, location, location_id, notes, " +
@@ -20,7 +20,7 @@ const SHOOT_COLUMNS =
   "call_sheets(id, shoot_id, token, call_time, wrap_time_estimate, general_notes, location_name, location_address, entry_instructions, parking_instructions, wifi, location_contact, nearest_hospital, revoked, created_at, updated_at, " +
   "call_sheet_crew(crew_member_id), call_sheet_talent_entries(actor_assignment_id, call_time, wardrobe, talent_notes, rate_note, internal_note, person_number, updated_at), " +
   "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by, lens, support, camera_motion), " +
-  "call_sheet_scripts(shoot_asset_id, body, updated_at), call_sheet_notes(id, body, kind, author, created_at), " +
+  "call_sheet_scripts(shoot_asset_id, body, updated_at), call_sheet_notes(id, body, kind, author, created_at, call_sheet_note_assets(shoot_asset_id)), " +
   "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id), " +
   "call_sheet_props(id, shoot_asset_id, item, quantity, sourcing, have_it, prop_id, origin, edited, position), " +
   "call_sheet_gear(id, item, quantity, category, packed, origin, edited, position), call_sheet_gear_reviews(reviewed_by, reviewed_at))";
@@ -143,11 +143,15 @@ export async function loadAssetBrief(clickupTaskId: string): Promise<string> {
   return (r?.description_markdown?.trim() || r?.brief?.trim() || r?.description?.trim() || "");
 }
 
-export async function addNote(sheetId: string, body: string, kind: "note" | "change"): Promise<void> {
+export async function addNote(sheetId: string, body: string, kind: "note" | "change", assetIds: string[]): Promise<void> {
   const text = body.trim();
   if (!text) throw new DashboardError({ message: "Write the note first." });
   if (text.length > 2000) throw new DashboardError({ message: "A note must be 2000 characters or fewer." });
-  await unwrap(db.from("call_sheet_notes").insert({ call_sheet_id: sheetId, body: text, kind }).select("id"));
+  await unwrap(db.rpc("add_call_sheet_note", { p_sheet_id: sheetId, p_body: text, p_kind: kind, p_asset_ids: assetIds }));
+}
+
+export function loadTaskShootNotes(taskId: string): Promise<TaskShootNote[]> {
+  return unwrap(db.rpc<TaskShootNote[]>("list_task_shoot_notes", { p_task_id: taskId }));
 }
 
 export async function removeNote(id: string): Promise<void> {

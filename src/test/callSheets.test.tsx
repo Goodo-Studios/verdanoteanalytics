@@ -426,7 +426,7 @@ describe("live call sheet on the staff page", () => {
     fireEvent.change(within(notes).getByLabelText("Kind"), { target: { value: "change" } });
     fireEvent.change(within(notes).getByLabelText("Note"), { target: { value: "Wi-Fi is now Loft5G" } });
     fireEvent.click(within(notes).getByText("Add"));
-    await waitFor(() => expect(api.addNote).toHaveBeenCalledWith("cs1", "Wi-Fi is now Loft5G", "change"));
+    await waitFor(() => expect(api.addNote).toHaveBeenCalledWith("cs1", "Wi-Fi is now Loft5G", "change", []));
     const camera = screen.getByTestId("role-camera");
     // The gear checklist has its own panel since US-016.
     expect(screen.getByRole("region", { name: "Gear checklist" }).textContent).toContain("No gear yet");
@@ -434,6 +434,16 @@ describe("live call sheet on the staff page", () => {
     fireEvent.click(within(camera).getByText("Save Camera/gear"));
     await waitFor(() => expect(api.saveRoleNotes).toHaveBeenCalledWith("cs1", "camera", "Bring the slider"));
     expect((within(screen.getByTestId("role-director")).getByLabelText("Director notes") as HTMLTextAreaElement).value).toBe("Slow push-ins");
+  });
+
+  it("tags a note to multiple linked assets", async () => {
+    renderPage();
+    const notes = await screen.findByRole("region", { name: "Notes and changes" });
+    fireEvent.click(within(notes).getByRole("checkbox", { name: "December Asset 1" }));
+    fireEvent.click(within(notes).getByRole("checkbox", { name: "December Asset 2" }));
+    fireEvent.change(within(notes).getByLabelText("Note"), { target: { value: "Use the tight takes." } });
+    fireEvent.click(within(notes).getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(api.addNote).toHaveBeenCalledWith("cs1", "Use the tight takes.", "note", ["sa1", "sa2"]));
   });
 
   it("saves one location box on its own (Wi-Fi a day before)", async () => {
