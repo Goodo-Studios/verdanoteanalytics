@@ -1,9 +1,7 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { type Caller, resolveCaller } from "../_shared/internal-auth.ts";
 import {
-  type Described,
-  describeImage,
   EXT_OF,
   type FeedImage,
   type FetchLike,
@@ -23,20 +21,26 @@ import {
 
 // Ad Studio reference library (US-010): import a client's product photos from their store.
 //
-// POST { account_id, store_url } -> { imported, skipped, failed, described, stopped_early }
+// POST { account_id, store_url }
+//   -> { imported, skipped, failed, stopped_early, found, new_ids, errors }
 //
 // Fetches the store's public Shopify feed https://<host>/products.json?limit=250 and saves the
-// first 2 images of each product (60 at most per import) into the brand-assets bucket under
+// first 2 images of each product (60 at most in all) into the brand-assets bucket under
 // <account>/references/<uuid>.<ext>, with a row in ad_studio_references (label = product title,
-// kind = product, source_url = the image URL). Each saved image is then described by Gemini, a few
-// at a time. An image already saved for the account (same source_url) is skipped, so running the
-// import again only adds what is new.
+// kind = product, source_url = the image URL).
+//
+// One call does a bounded slice of the work so it stays inside the edge worker's memory and CPU
+// limits: images are fetched one at a time (only one image's bytes are held at once), and the call
+// stops starting new images after MAX_WALL_MS or MAX_PER_CALL images, whichever is first, with
+// stopped_early = true. Calling again continues: source_urls the account already has are loaded
+// first and skipped without being downloaded (and the unique index refuses a duplicate anyway).
+// The import does not describe images; the browser asks ad-studio-reference-describe for each new
+// row (new_ids) afterwards, one image per call.
 //
 // SSRF guard: only https; the store host must be a public DNS name (no IPs, localhost, *.local,
 // *.internal or single-label names) and must not resolve to a private address; the feed path is
 // fixed; redirects are followed by hand and checked again; images must be https and on the store
-// host or cdn.shopify.com; the feed is capped at 5 MB and each image at 10 MB; the whole import
-// stops starting new images after DEADLINE_MS.
+// host or cdn.shopify.com; the feed is capped at 5 MB and each image at 10 MB.
 //
 // Gate: a builder or employee login, the same check as ad-studio-generate. Clients, logins with no
 // role and the service role get 403 and nothing is fetched.
@@ -44,9 +48,11 @@ import {
 export const MAX_IMAGES = 60;
 export const PER_PRODUCT = 2;
 export const MAX_FEED_BYTES = 5 * 1024 * 1024;
-export const DEADLINE_MS = 110_000;
-export const CONCURRENCY = 4;
-const FETCH_TIMEOUT_MS = 20_000;
+/** Stop starting new images after this much wall time in one call. */
+export const MAX_WALL_MS = 40_000;
+/** Images fetched per call at most (saved or failed). */
+export const MAX_PER_CALL = 20;
+const FETCH_TIMEOUT_MS = 15_000;
 const USER_AGENT = "VerdanoteAdStudio/1.0 (reference import)";
 
 export interface NewReference {
@@ -60,8 +66,7 @@ export interface NewReference {
 
 export interface Deps {
   resolveCaller?: (req: Request) => Promise<Caller | Response>;
-  env?: (name: string) => string | undefined;
-  /** Every outbound request: the store feed, images, and Gemini. */
+  /** Every outbound request: the store feed and its images. */
   fetch?: FetchLike;
   resolve?: Resolver;
   accountExists?: (id: string) => Promise<boolean>;
@@ -70,7 +75,6 @@ export interface Deps {
   removeFile?: (path: string) => Promise<void>;
   /** Insert one row; "duplicate" when the account already has this source_url. */
   insert?: (row: NewReference) => Promise<string | "duplicate">;
-  saveDescription?: (id: string, described: Described) => Promise<void>;
   now?: () => number;
   newId?: () => string;
 }
@@ -78,11 +82,14 @@ export interface Deps {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-function serviceClient() {
+let client: SupabaseClient | null = null;
+function serviceClient(): SupabaseClient {
+  if (client) return client;
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("Server misconfigured");
-  return createClient(url, key);
+  client = createClient(url, key);
+  return client;
 }
 
 async function defaultResolveCaller(req: Request): Promise<Caller | Response> {
@@ -131,14 +138,6 @@ async function defaultInsert(row: NewReference): Promise<string | "duplicate"> {
   return data.id as string;
 }
 
-async function defaultSaveDescription(id: string, described: Described): Promise<void> {
-  const { error } = await serviceClient()
-    .from("ad_studio_references")
-    .update({ description: described.description, tags: described.tags })
-    .eq("id", id);
-  if (error) throw new Error(error.message);
-}
-
 async function defaultResolve(hostname: string): Promise<string[]> {
   const out: string[] = [];
   for (const type of ["A", "AAAA"] as const) {
@@ -157,21 +156,6 @@ function defaultFetch(input: string, init: RequestInit): Promise<Response> {
 function isStaffLogin(caller: Caller): caller is Extract<Caller, { kind: "user" }> {
   if (caller.kind !== "user") return false;
   return caller.roles.includes("builder") || caller.roles.includes("employee");
-}
-
-/** Run `work` over items with at most `limit` at once, stopping new items once `stop()` is true. */
-async function pool<T>(items: T[], limit: number, stop: () => boolean, work: (item: T) => Promise<void>): Promise<number> {
-  let next = 0;
-  let started = 0;
-  const runner = async () => {
-    while (next < items.length && !stop()) {
-      const item = items[next++];
-      started++;
-      await work(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, runner));
-  return started;
 }
 
 export async function handler(req: Request, deps: Deps = {}): Promise<Response> {
@@ -208,7 +192,6 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   const now = deps.now ?? (() => Date.now());
   const started = now();
-  const pastDeadline = () => now() - started > DEADLINE_MS;
   const fetcher = deps.fetch ?? defaultFetch;
   const resolve = deps.resolve ?? defaultResolve;
   const headers = { "User-Agent": USER_AGENT, Accept: "application/json, image/*" };
@@ -237,7 +220,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     return json({ error: `Could not read the store's product feed: ${msg.slice(0, 200)}` }, 502);
   }
 
-  // 2. Skip what this account already has.
+  // 2. Skip what this account already has, before downloading anything.
   let existing: Set<string>;
   try {
     existing = await (deps.existingSourceUrls ?? defaultExisting)(accountId, images.map((i) => i.url));
@@ -253,21 +236,21 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     return true;
   });
 
-  // 3. Download, save and describe, a few at a time.
-  const env = deps.env ?? ((name: string) => Deno.env.get(name));
-  const key = env("GEMINI_API_KEY")?.trim() ?? "";
+  // 3. Download and save one image at a time, within this call's limits.
   const upload = deps.upload ?? defaultUpload;
   const removeFile = deps.removeFile ?? defaultRemove;
   const insert = deps.insert ?? defaultInsert;
-  const saveDescription = deps.saveDescription ?? defaultSaveDescription;
   const newId = deps.newId ?? (() => crypto.randomUUID());
   let imported = 0;
   let failed = 0;
-  let described = 0;
+  let attempted = 0;
+  const newIds: string[] = [];
   const errors: string[] = [];
   const note = (msg: string) => errors.length < 5 && errors.push(msg.slice(0, 200));
 
-  const startedCount = await pool(todo, CONCURRENCY, pastDeadline, async (img) => {
+  for (const img of todo) {
+    if (attempted >= MAX_PER_CALL || now() - started > MAX_WALL_MS) break;
+    attempted++;
     let path: string | null = null;
     try {
       const { res } = await guardedFetch(fetcher, new URL(img.url), (u) => isAllowedImageUrl(u, storeHosts), { resolve, headers });
@@ -275,6 +258,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
         await res.body?.cancel().catch(() => {});
         throw new Error(`image answered ${res.status}`);
       }
+      // Scoped to this iteration, so only one image's bytes are ever held.
       const bytes = await readCapped(res, MAX_IMAGE_BYTES);
       const type = sniffImageType(bytes);
       if (!type) throw new Error("not a png, jpeg or webp image");
@@ -285,32 +269,24 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
         // Another import saved it meanwhile.
         await removeFile(path).catch(() => {});
         skipped++;
-        return;
+        continue;
       }
       imported++;
-      if (key && !pastDeadline()) {
-        try {
-          await saveDescription(id, await describeImage(fetcher, key, bytes, type));
-          described++;
-        } catch (e) {
-          note(`describe: ${e instanceof Error ? e.message : String(e)}`);
-        }
-      }
+      newIds.push(id);
     } catch (e) {
       failed++;
       if (path) await removeFile(path).catch(() => {});
       note(`${new URL(img.url).pathname.split("/").pop()}: ${e instanceof Error ? e.message : String(e)}`);
     }
-  });
+  }
 
-  const notStarted = todo.length - startedCount;
   return json({
     imported,
     skipped,
-    failed: failed + notStarted,
-    described,
+    failed,
+    stopped_early: attempted < todo.length,
     found: images.length,
-    stopped_early: notStarted > 0,
+    new_ids: newIds,
     errors,
   });
 }

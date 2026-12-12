@@ -14,9 +14,21 @@
 //
 //   deno test -A supabase/functions/ad-studio-reference-describe/index.test.ts
 
-import { assert, assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals, assertRejects, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { Caller } from "../_shared/internal-auth.ts";
-import { cleanTags, DESCRIBE_MODEL, DescribeError, GEMINI_BASE, parseDescription } from "../_shared/ad-studio-references.ts";
+import {
+  base64Length,
+  buildDescribeBody,
+  cleanTags,
+  DESCRIBE_MODEL,
+  DescribeError,
+  encodeBase64Into,
+  GEMINI_BASE,
+  parseDescription,
+  readCapped,
+  toBase64,
+  TooLargeError,
+} from "../_shared/ad-studio-references.ts";
 
 Deno.env.set("AD_STUDIO_REFERENCE_DESCRIBE_NO_SERVE", "1");
 const { handler } = await import("./index.ts");
@@ -104,10 +116,11 @@ Deno.test("staff: the stored image goes to the flash model and the description a
   assertEquals(downloads, [ROW.storage_path]);
   assertEquals(sent.length, 1);
   assertEquals(sent[0].url, `${GEMINI_BASE}/${DESCRIBE_MODEL}:generateContent`);
-  assert(DESCRIBE_MODEL.includes("flash"));
+  assertEquals(sent[0].url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent");
   assertEquals((sent[0].init.headers as Record<string, string>)["x-goog-api-key"], KEY);
   assert(!sent[0].url.includes(KEY));
-  const req = JSON.parse(String(sent[0].init.body));
+  assert(sent[0].init.body instanceof Uint8Array, "the body is one byte buffer, not a JSON string");
+  const req = JSON.parse(new TextDecoder().decode(sent[0].init.body as Uint8Array));
   const image = req.contents[0].parts.find((p: { inlineData?: unknown }) => p.inlineData).inlineData;
   assertEquals(image.mimeType, "image/png");
   assertEquals(image.data, btoa(String.fromCharCode(...PNG)));
@@ -167,4 +180,64 @@ Deno.test("no Gemini key is a 503 with nothing sent", async () => {
   const { res, sent, saved } = await run({ reference_id: REF_ID }, { key: "" });
   assertEquals(res.status, 503);
   assertEquals(sent.length + saved.length, 0);
+});
+
+Deno.test("base64 is written byte for byte like btoa, for every tail length and a large image", () => {
+  for (let n = 0; n <= 7; n++) {
+    const bytes = Uint8Array.from({ length: n }, (_, i) => (i * 97 + 13) & 255);
+    assertEquals(toBase64(bytes), btoa(String.fromCharCode(...bytes)), `length ${n}`);
+  }
+  const big = new Uint8Array(3 * 1024 * 1024 + 2);
+  for (let i = 0; i < big.length; i++) big[i] = (i * 31 + (i >> 8)) & 255;
+  let reference = "";
+  for (let i = 0; i < big.length; i += 0x8000) reference += String.fromCharCode(...big.subarray(i, i + 0x8000));
+  assertEquals(toBase64(big), btoa(reference));
+  const out = new Uint8Array(base64Length(5) + 2);
+  assertEquals(encodeBase64Into(new Uint8Array([1, 2, 3, 4, 5]), out, 2), 10);
+});
+
+Deno.test("the request body is valid JSON with the image inline: one base64 copy plus the prompt", () => {
+  const image = new Uint8Array(4 * 1024 * 1024 + 1).fill(7); // over 4 MB still goes inline
+  const body = buildDescribeBody(image, "image/jpeg");
+  const parsed = JSON.parse(new TextDecoder().decode(body));
+  const parts = parsed.contents[0].parts;
+  assertEquals(parts[1].inlineData.mimeType, "image/jpeg");
+  assertEquals(parts[1].inlineData.data.length, base64Length(image.length));
+  assertEquals(parts[1].inlineData.data, toBase64(image));
+  assert(parts[0].text.includes("lowercase tags"));
+  assertEquals(parsed.generationConfig.responseMimeType, "application/json");
+  assert(body.length < base64Length(image.length) + 2000, "no second copy of the image in the body");
+});
+
+Deno.test("readCapped holds the body once and refuses a body over the cap or longer than declared", async () => {
+  const data = new Uint8Array([1, 2, 3, 4, 5, 6]);
+  const stream = () =>
+    new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(data.slice(0, 4));
+        c.enqueue(data.slice(4));
+        c.close();
+      },
+    });
+  assertEquals(await readCapped(new Response(stream(), { headers: { "content-length": "6" } }), 10), data);
+  assertEquals(await readCapped(new Response(stream()), 10), data);
+  await assertRejects(() => readCapped(new Response(stream(), { headers: { "content-length": "4" } }), 10), TooLargeError);
+  await assertRejects(() => readCapped(new Response(stream(), { headers: { "content-length": "60" } }), 10), TooLargeError);
+  await assertRejects(() => readCapped(new Response(stream()), 5), TooLargeError);
+});
+
+Deno.test("the describe model is named in one place only", async () => {
+  const root = new URL("../", import.meta.url);
+  const hits: string[] = [];
+  const walk = async (dir: URL) => {
+    for await (const e of Deno.readDir(dir)) {
+      const u = new URL(e.name + (e.isDirectory ? "/" : ""), dir);
+      if (e.isDirectory) await walk(u);
+      else if (e.name.endsWith(".ts") && !e.name.endsWith(".test.ts") && (await Deno.readTextFile(u)).includes(DESCRIBE_MODEL)) {
+        hits.push(decodeURIComponent(u.pathname).split("/functions/")[1]);
+      }
+    }
+  };
+  await walk(root);
+  assertEquals(hits, ["_shared/ad-studio-references.ts"]);
 });

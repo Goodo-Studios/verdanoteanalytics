@@ -10,9 +10,11 @@
 //     a redirect off the feed path or to an IP is refused; a host resolving to a private address
 //     is refused; images on other hosts or over http are not fetched
 //   * feed parsing: first 2 images per product by position, 60 at most, // URLs, duplicates
-//   * a run: images saved under <account>/references/ with label, kind and source_url, already
-//     saved URLs skipped, a non-image or oversized file counted as failed and cleaned up, every
-//     saved image described; a Gemini failure leaves the image saved and undescribed
+//   * a run: images saved under <account>/references/ with label, kind and source_url and their
+//     new ids returned, already saved URLs skipped without being downloaded, a non-image or
+//     oversized file counted as failed; nothing is sent to Gemini (describing is separate)
+//   * limits: one image at a time, at most MAX_PER_CALL images or MAX_WALL_MS per call, then
+//     stopped_early; a second call continues where the first stopped and finishes
 //
 //   deno test -A supabase/functions/ad-studio-reference-import/index.test.ts
 
@@ -28,14 +30,13 @@ import {
 } from "../_shared/ad-studio-references.ts";
 
 Deno.env.set("AD_STUDIO_REFERENCE_IMPORT_NO_SERVE", "1");
-const { handler, MAX_IMAGES } = await import("./index.ts");
+const { handler, MAX_IMAGES, MAX_PER_CALL, MAX_WALL_MS } = await import("./index.ts");
 type NewReference = import("./index.ts").NewReference;
 
 const STAFF: Caller = { kind: "user", isStaff: true, userId: "u-staff", roles: ["employee"] };
 const CLIENT: Caller = { kind: "user", isStaff: false, userId: "u-client", roles: ["client"] };
 const NO_ROLE: Caller = { kind: "user", isStaff: false, userId: "u-none", roles: [] };
 const SERVICE: Caller = { kind: "service", isStaff: true, userId: null };
-const KEY = "AIzaTEST-not-a-real-key-789";
 const ACCOUNT = "act_staging_bearaby";
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16]);
@@ -59,14 +60,14 @@ const FEED = {
 
 interface RunOpts {
   caller?: Caller | Response;
-  key?: string;
   raw?: string;
   feed?: unknown;
   existing?: string[];
   routes?: Record<string, () => Response>;
   dns?: Record<string, string[]>;
-  gemini?: () => Response;
   account?: boolean;
+  /** Fake clock: milliseconds that pass on every fetch. */
+  msPerFetch?: number;
 }
 
 async function run(body: unknown, opts: RunOpts = {}) {
@@ -74,9 +75,10 @@ async function run(body: unknown, opts: RunOpts = {}) {
   const uploads: string[] = [];
   const removed: string[] = [];
   const rows: NewReference[] = [];
-  const described: Array<{ id: string; description: string; tags: string[] }> = [];
-  const env: Record<string, string> = opts.key === undefined ? { GEMINI_API_KEY: KEY } : opts.key ? { GEMINI_API_KEY: opts.key } : {};
   let n = 0;
+  let clock = 1_000_000;
+  let inFlight = 0;
+  let maxInFlight = 0;
   const routes: Record<string, () => Response> = {
     "https://bearaby.com/products.json?limit=250": () => new Response(JSON.stringify(opts.feed ?? FEED), { status: 200 }),
     "https://cdn.shopify.com/s/files/1/napper-1.jpg": () => new Response(JPEG),
@@ -89,31 +91,34 @@ async function run(body: unknown, opts: RunOpts = {}) {
     new Request("https://fn.test/ad-studio-reference-import", { method: "POST", body: opts.raw ?? JSON.stringify(body) }),
     {
       resolveCaller: () => Promise.resolve(opts.caller ?? STAFF),
-      env: (k) => env[k],
       accountExists: () => Promise.resolve(opts.account ?? true),
       resolve: (host) => Promise.resolve(opts.dns?.[host] ?? ["23.227.38.65"]),
       existingSourceUrls: (_a, urls) => Promise.resolve(new Set(urls.filter((u) => (opts.existing ?? []).includes(u)))),
-      upload: (path) => (uploads.push(path), Promise.resolve()),
+      upload: async (path) => {
+        uploads.push(path);
+        await Promise.resolve();
+      },
       removeFile: (path) => (removed.push(path), Promise.resolve()),
       insert: (row) => (rows.push(row), Promise.resolve(`row-${rows.length}`)),
-      saveDescription: (id, d) => (described.push({ id, ...d }), Promise.resolve()),
       newId: () => `id${++n}`,
-      fetch: (url, init) => {
+      now: () => clock,
+      fetch: async (url, init) => {
         fetched.push(url);
-        if (url.startsWith("https://generativelanguage.googleapis.com/")) {
-          assertEquals((init.headers as Record<string, string>)["x-goog-api-key"], KEY);
-          return Promise.resolve(
-            opts.gemini ? opts.gemini() : new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"description":"A pillow.","tags":["pillow","white","bed"]}' }] } }] })),
-          );
-        }
+        clock += opts.msPerFetch ?? 0;
+        assert(!url.startsWith("https://generativelanguage.googleapis.com/"), "the import never calls Gemini");
         assertEquals(init.redirect, "manual");
+        // Each answer takes a moment; image fetches that overlap would show here.
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 2));
+        inFlight--;
         const route = routes[url];
-        return Promise.resolve(route ? route() : new Response("not found", { status: 404 }));
+        return route ? route() : new Response("not found", { status: 404 });
       },
     },
   );
   const text = await res.text();
-  return { res, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })(), fetched, uploads, removed, rows, described };
+  return { res, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })(), fetched, uploads, removed, rows, maxInFlight };
 }
 
 const GOOD = { account_id: ACCOUNT, store_url: "https://bearaby.com" };
@@ -241,18 +246,20 @@ Deno.test("feed parsing: first 2 images per product by position, capped, each UR
   assertThrows(() => parseShopifyFeed({ nope: true }));
 });
 
-Deno.test("a run saves, skips, fails and describes as expected", async () => {
-  const { res, json, rows, uploads, removed, described, fetched } = await run(GOOD, {
+Deno.test("a run saves, skips and fails as expected, one image at a time, with no Gemini call", async () => {
+  const { res, json, rows, uploads, removed, fetched, maxInFlight } = await run(GOOD, {
     existing: ["https://cdn.shopify.com/s/files/1/napper-2.jpg"],
   });
   assertEquals(res.status, 200);
   // napper-1 and tree are new; napper-2 was saved before; evil host, http and the html file fail.
-  assertEquals({ imported: json.imported, skipped: json.skipped, failed: json.failed, described: json.described }, {
-    imported: 2,
-    skipped: 1,
-    failed: 3,
-    described: 2,
-  });
+  assertEquals(
+    { imported: json.imported, skipped: json.skipped, failed: json.failed, stopped_early: json.stopped_early, found: json.found, new_ids: json.new_ids },
+    { imported: 2, skipped: 1, failed: 3, stopped_early: false, found: 6, new_ids: ["row-1", "row-2"] },
+  );
+  assertEquals(json.described, undefined);
+  // The already saved image is skipped before any download.
+  assert(!fetched.includes("https://cdn.shopify.com/s/files/1/napper-2.jpg"));
+  assertEquals(maxInFlight, 1);
   assertEquals(rows.map((r) => [r.label, r.kind, r.source_url, r.account_id, r.created_by]).sort(), [
     ["Cotton Napper", "product", "https://cdn.shopify.com/s/files/1/napper-1.jpg", ACCOUNT, "u-staff"],
     ["Tree Napper", "product", "https://bearaby.com/cdn/shop/files/tree.png", ACCOUNT, "u-staff"],
@@ -263,7 +270,6 @@ Deno.test("a run saves, skips, fails and describes as expected", async () => {
   assertEquals(uploads.length, 2);
   assertEquals(removed.length, 0);
   assert(!fetched.some((u) => u.includes("evil.example.com") || u.startsWith("http:")));
-  assertEquals(described.map((d) => d.tags), [["pillow", "white", "bed"], ["pillow", "white", "bed"]]);
 });
 
 Deno.test("an oversized image is not saved and counts as failed", async () => {
@@ -276,14 +282,45 @@ Deno.test("an oversized image is not saved and counts as failed", async () => {
   assertEquals(rows.length, 0);
 });
 
-Deno.test("a Gemini failure leaves the images saved and undescribed", async () => {
-  const { res, json, rows, described } = await run(GOOD, { gemini: () => new Response(JSON.stringify({ error: { message: "boom" } }), { status: 500 }) });
-  assertEquals(res.status, 200);
-  assertEquals(json.imported, 3);
-  assertEquals(rows.length, 3);
-  assertEquals(json.described, 0);
-  assertEquals(described.length, 0);
-  assert(json.errors.some((e: string) => e.startsWith("describe: Gemini answered 500")));
+// A store with 50 products of 3 images: 60 images after the cap, all good.
+const BIG_FEED = {
+  products: Array.from({ length: 50 }, (_, i) => ({
+    title: `P${i}`,
+    images: [1, 2, 3].map((k) => ({ src: `https://cdn.shopify.com/p${i}-${k}.jpg`, position: k })),
+  })),
+};
+const BIG_URLS = parseShopifyFeed(BIG_FEED, MAX_IMAGES, 2).map((i) => i.url);
+const BIG_ROUTES = Object.fromEntries(BIG_URLS.map((u) => [u, () => new Response(JPEG)]));
+
+Deno.test("one call stops after MAX_PER_CALL images; calling again continues and finishes", async () => {
+  assertEquals(MAX_PER_CALL, 20);
+  const saved: string[] = [];
+  const results = [];
+  for (let round = 0; round < 3; round++) {
+    const r = await run(GOOD, { feed: BIG_FEED, routes: BIG_ROUTES, existing: [...saved] });
+    assertEquals(r.res.status, 200);
+    // Nothing saved in an earlier round is downloaded again.
+    assert(!r.fetched.some((u) => saved.includes(u)), `round ${round} refetched a saved image`);
+    assertEquals(r.maxInFlight, 1);
+    saved.push(...r.rows.map((row) => row.source_url));
+    results.push({ imported: r.json.imported, skipped: r.json.skipped, stopped_early: r.json.stopped_early, found: r.json.found, ids: r.json.new_ids.length });
+  }
+  assertEquals(results, [
+    { imported: 20, skipped: 0, stopped_early: true, found: 60, ids: 20 },
+    { imported: 20, skipped: 20, stopped_early: true, found: 60, ids: 20 },
+    { imported: 20, skipped: 40, stopped_early: false, found: 60, ids: 20 },
+  ]);
+  assertEquals(new Set(saved).size, 60);
+});
+
+Deno.test("one call stops starting images after MAX_WALL_MS", async () => {
+  assertEquals(MAX_WALL_MS, 40_000);
+  // Every fetch takes 5 s: the feed, then images; after 8 images 45 s have passed.
+  const r = await run(GOOD, { feed: BIG_FEED, routes: BIG_ROUTES, msPerFetch: 5_000 });
+  assertEquals(r.json.imported, 8);
+  assertEquals(r.json.stopped_early, true);
+  assertEquals(r.json.failed, 0);
+  assertEquals(r.fetched.length, 1 + 8);
 });
 
 Deno.test("a store that is not Shopify is a clear error", async () => {
