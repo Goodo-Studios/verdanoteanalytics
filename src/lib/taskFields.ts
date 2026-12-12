@@ -89,6 +89,50 @@ export function personText(p: { username?: string | null; email?: string | null 
   return p.username?.trim() || p.email?.trim() || null;
 }
 
+/** "Sep 18, 2026" for a YYYY-MM-DD (or longer ISO) value; the value itself when it is not a date. */
+export function readableDate(v: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v ?? "");
+  if (!m) return v ?? "";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const month = months[Number(m[2]) - 1];
+  return month ? `${month} ${Number(m[3])}, ${m[1]}` : v ?? "";
+}
+
+/** True when a ClickUp field holds nothing worth showing: no value, or an unticked checkbox. */
+export function isEmptyField(f: Pick<FieldEntry, "type" | "display">): boolean {
+  const v = (f.display ?? "").trim();
+  return v === "" || (f.type === "checkbox" && v !== "true");
+}
+
+export type FieldGroup = "Ad names and links" | "Dates" | "People" | "Production";
+export const FIELD_GROUPS: readonly FieldGroup[] = ["Ad names and links", "Production", "Dates", "People"];
+
+/** The group a ClickUp field is shown under in the task modal. */
+export function fieldGroup(f: Pick<FieldEntry, "type" | "name">): FieldGroup {
+  if (f.type === "date") return "Dates";
+  if (f.type === "users" || f.type === "email") return "People";
+  if (f.type === "url" || /\bad name\b|\blink\b/i.test(f.name)) return "Ad names and links";
+  return "Production";
+}
+
+/** A list of people as names where the email belongs to a staff member, else as given. */
+export function peopleText(value: string, staff: Array<{ name: string; email: string }>): string {
+  return value
+    .split(/\s*,\s*/)
+    .filter(Boolean)
+    .map((p) => staff.find((s) => s.email && s.email.toLowerCase() === p.toLowerCase())?.name || p)
+    .join(", ");
+}
+
+/** The host of a web link, for a short label ("app.air.inc"). */
+export function linkHost(v: string): string {
+  try {
+    return new URL(v).host.replace(/^www\./, "");
+  } catch {
+    return v;
+  }
+}
+
 /** True for a value that can go in a link. */
 export function isWebLink(v: string | null | undefined): boolean {
   return !!v && /^https?:\/\/\S+$/i.test(v);
