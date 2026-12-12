@@ -19,7 +19,14 @@ const LOCATIONS = {
 };
 const SHEET = {
   status: "ok", call_time: "08:00:00", wrap_time_estimate: "5 pm", general_notes: "Bring ID", shoot_date: "2026-12-01", shoot_location: "Loft", client_name: "Glow Co",
-  talent: [{ name: "Ada", phone: "555-0100", email: "ada@example.test", notes: "private" }],
+  talent: [{ name: "Ada", phone: "555-0100", email: "ada@example.test", notes: "private", rate_note: "RATE-800", internal_note: "INTERNAL-NOTE",
+    person_number: 1, call_time: "09:00:00", wardrobe: "Blue denim", talent_notes: "Bring sneakers", asset_ids: [UUID] }],
+  updated_at: "2026-12-01T10:42:00Z",
+  assets: [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48), clickup_task_id: "private-task" }, { id: UUID, name: null, brief_token: "../x" }],
+  shots: [{ id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z", got_it_by: "private-person" }],
+  scripts: [{ asset_id: UUID, body: "Line one" }],
+  notes: [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z", author: "private-person" }],
+  roles: { director: "Slow push-ins", production: null, camera: null },
   location: { name: "Loft", wifi_password: "pw", cost: 900, notes: "private" },
   schedule: [{ id: UUID, label: "Setup", start_time: "08:00", end_time: "09:00", talent: [{ name: "Ada", phone: "x" }], crew: [{ id: UUID, name: "Bo", rate_notes: "private" }] }],
   crew: [{ id: UUID, name: "Bo", role: "DP", phone: "555-0101", email: "bo@example.test", rate_notes: "private" }],
@@ -45,6 +52,8 @@ interface FakeOpts {
   probe?: string;
   /** Extra keys on the public_asset_brief_get answer. */
   brief?: Record<string, unknown>;
+  /** Answer of public_call_sheet_shot_tick (default ok; invalid when the shot id is null). */
+  tick?: string;
 }
 
 function fakeDb(opts: FakeOpts = {}) {
@@ -81,6 +90,9 @@ function fakeDb(opts: FakeOpts = {}) {
       if (name === "public_board_vote") {
         const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
         return Promise.resolve({ data: answer, error: null });
+      }
+      if (name === "public_call_sheet_shot_tick") {
+        return Promise.resolve({ data: opts.tick ?? (args.p_shot_id === null ? "invalid" : "ok"), error: null });
       }
       if (name === "public_board_media") {
         return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
@@ -289,6 +301,50 @@ Deno.test("call sheet: explicit keys only, no private notes or rates", async () 
   // The location is typed on the sheet (20261218060001): exactly these seven keys pass through.
   assertEquals(Object.keys(body.location).sort(), ["address", "contact", "entry_instructions", "name", "nearest_hospital", "parking_instructions", "wifi"]);
   assertEquals(body.location.name, "Loft");
+});
+
+Deno.test("call sheet talent sections: name, email, phone, wardrobe; never rate_note or internal_note (US-013)", async () => {
+  const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb());
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  for (const bad of ["rate_note", "internal_note", "RATE-800", "INTERNAL-NOTE"]) assert(!text.includes(bad), bad);
+  const t = JSON.parse(text).talent[0];
+  assertEquals(Object.keys(t).sort(), ["asset_ids", "call_time", "email", "name", "person_number", "phone", "talent_notes", "wardrobe"]);
+  assertEquals([t.name, t.email, t.phone, t.wardrobe, t.person_number], ["Ada", "ada@example.test", "555-0100", "Blue denim", 1]);
+  assertEquals(t.asset_ids, [UUID]);
+});
+
+Deno.test("call sheet live keys: shots, scripts, notes, roles, assets and updated_at pass with their own keys only", async () => {
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
+  assertEquals(body.shots, [{ id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z" }]);
+  assertEquals(body.scripts, [{ asset_id: UUID, body: "Line one" }]);
+  assertEquals(body.notes, [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z" }]);
+  assertEquals(body.roles, { director: "Slow push-ins", production: null, camera: null });
+  // A brief token that is not a real token shape is dropped.
+  assertEquals(body.assets, [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48) }, { id: UUID, name: "Asset", brief_token: null }]);
+  assertEquals(body.updated_at, "2026-12-01T10:42:00Z");
+  assert(!JSON.stringify(body).includes("got_it_by"));
+});
+
+Deno.test("call sheet tick: records through the token-checked function as a write", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), db);
+  assertEquals(res.status, 200);
+  const call = db.calls.find((c) => c.name === "public_call_sheet_shot_tick")!;
+  assertEquals(call.args, { p_token_hash: await sha256Hex(TOKEN), p_shot_id: UUID, p_got_it: true });
+  // Writes count against the write limit.
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: false }), fakeDb({ limited: ["write:"] }))).status, 429);
+});
+
+Deno.test("call sheet tick: bad body, shot from another sheet, revoked and unknown token", async () => {
+  const bad = fakeDb();
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: "nope", got_it: true }), bad)).status, 400);
+  assertEquals(bad.calls.find((c) => c.name === "public_call_sheet_shot_tick")!.args.p_shot_id, null);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: "yes" }), fakeDb())).status, 400);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb({ tick: "invalid" }))).status, 400);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb({ tick: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb({ tick: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "location", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb())).status, 400);
 });
 
 Deno.test("location and call sheet: unknown, revoked, expired, wrong token shape", async () => {
