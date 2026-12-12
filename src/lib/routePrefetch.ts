@@ -46,6 +46,7 @@ export const routeImports = {
   followUps: () => import("@/features/dashboard/FollowUpsPage"),
   creatorPipeline: () => import("@/features/dashboard/CreatorPipelinePage"),
   creatorTracking: () => import("@/features/dashboard/CreatorTrackingPage"),
+  creatorCalendar: () => import("@/features/dashboard/CreatorCalendarPage"),
   clientDetail: () => import("@/features/dashboard/ClientDetailPage"),
   clientOverview: () => import("@/features/dashboard/OverviewPage"),
   clientHub: () => import("@/features/clients/ClientHubPage"),

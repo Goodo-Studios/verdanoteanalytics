@@ -7,6 +7,7 @@
 // "Not green" filters are on the page. Clicking a linked asset opens its task panel, and a linked
 // asset has "Copy brief link" (US-007) for the creator's no-login brief. A second view,
 // Whitelisting (US-003), holds Ellie's "Whitelisted Creators" tab (CreatorWhitelistingView).
+// A link with ?row= (from Creators > Calendar, US-030) scrolls to that row and outlines it.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
@@ -143,6 +144,7 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   const month = parseMonth(params.get("month"), new Date());
   const statusFilter = params.get("status") ?? "";
   const notGreen = params.get("notgreen") === "1";
+  const focusRow = params.get("row");
   const today = isoDay(new Date());
   const [rows, setRows] = useState<TrackingRow[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -170,6 +172,10 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   const shown = useMemo(() => sortRows(filterRows(rows ?? [], { status: statusFilter, notGreen }, today), clientName), [rows, statusFilter, notGreen, today, clientName]);
   // US-023: a linked asset shows its current ClickUp status, re-read every minute.
   const assetStatuses = useAssetStatuses(useMemo(() => shown.map((r) => r.clickup_task_id ?? "").filter(Boolean), [shown])).data;
+  const focusShown = !!focusRow && shown.some((r) => r.id === focusRow);
+  useEffect(() => {
+    if (focusShown) document.querySelector(`[data-testid="tracking-row-${focusRow}"]`)?.scrollIntoView?.({ block: "center" });
+  }, [focusShown, focusRow]);
 
   const save = async (row: TrackingRow, field: Field | "clickup_task_id", raw: string | boolean | null, kind: ColumnDef["kind"] = "text", extra: Partial<TrackingRow> = {}) => {
     let value: string | boolean | null;
@@ -282,7 +288,7 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
             </thead>
             <tbody>
               {shown.map((row) => (
-                <tr key={row.id} data-testid={`tracking-row-${row.id}`}>
+                <tr key={row.id} data-testid={`tracking-row-${row.id}`} data-focused={row.id === focusRow ? "true" : undefined} className={row.id === focusRow ? "outline outline-2 -outline-offset-2 outline-primary" : undefined}>
                   {COLUMNS.map((c) => {
                     const tone = c.status ? cellTone(row, c.field, today) : null;
                     return (

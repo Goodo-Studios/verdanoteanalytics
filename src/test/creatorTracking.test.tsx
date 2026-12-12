@@ -137,6 +137,14 @@ describe("Creator tracking page", () => {
     expect(screen.getByTestId("tracking-row-late")).toBeTruthy();
   });
 
+  it("picks out the row a calendar link names (?row=)", async () => {
+    renderAt("?row=late");
+    const tr = await screen.findByTestId("tracking-row-late");
+    expect(tr.getAttribute("data-focused")).toBe("true");
+    expect(tr.className).toMatch(/outline/);
+    expect(screen.getByTestId("tracking-row-green").getAttribute("data-focused")).toBeNull();
+  });
+
   it("filters by status", async () => {
     api.loadTracking.mockResolvedValue([LATE, GREEN]);
     renderAt();
