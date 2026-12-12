@@ -129,8 +129,8 @@ function AssetPicker({ picked, brands, defaultClient, onChange }: {
   );
 }
 
-function ShootEditor({ initial, title, busy, brands, locations, fixedClient, shootId = null, confirmed = [], clientName, onSave, onCancel }: {
-  initial: ShootForm; title: string; busy: boolean; brands: BrandOption[]; locations: Option[]; fixedClient: boolean; shootId?: string | null; confirmed?: Casting[]; clientName: (slug: string) => string; onSave: (f: ShootForm) => void; onCancel: () => void;
+function ShootEditor({ initial, title, busy, brands, linkedLocation, fixedClient, shootId = null, confirmed = [], clientName, onSave, onCancel }: {
+  initial: ShootForm; title: string; busy: boolean; brands: BrandOption[]; linkedLocation?: string; fixedClient: boolean; shootId?: string | null; confirmed?: Casting[]; clientName: (slug: string) => string; onSave: (f: ShootForm) => void; onCancel: () => void;
 }) {
   const [form, setForm] = useState(initial);
   const set = (patch: Partial<ShootForm>) => setForm((f) => ({ ...f, ...patch }));
@@ -140,8 +140,12 @@ function ShootEditor({ initial, title, busy, brands, locations, fixedClient, sho
       <div className="grid gap-2 sm:grid-cols-3">
         <SelectField label="Shoot client" disabled={fixedClient} value={form.client_slug} onChange={(e) => set({ client_slug: e.target.value })} placeholder="Pick a client" options={activeClientOptions(brands, form.client_slug).map((b) => ({ value: b.slug, label: b.name }))} />
         <TextField label="Shoot date" type="date" value={form.shoot_date} onChange={(e) => set({ shoot_date: e.target.value })} />
-        <SelectField label="Shoot location" value={form.location_id} onChange={(e) => set({ location_id: e.target.value })} placeholder="Typed below, or none" options={locations.map((l) => ({ value: l.id, label: l.name }))} />
-        {!form.location_id && <TextField label="Typed location" value={form.location} onChange={(e) => set({ location: e.target.value })} />}
+        {form.location_id ? (
+          <div className="text-sm">
+            <p>Linked location: {linkedLocation ?? "Location reference"}</p>
+            <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => set({ location_id: "", location: linkedLocation ?? "" })}>Use a typed location</Button>
+          </div>
+        ) : <TextField label="Typed location" value={form.location} onChange={(e) => set({ location: e.target.value })} />}
         <TextField label="Shoot notes" className="sm:col-span-2" value={form.notes} onChange={(e) => set({ notes: e.target.value })} />
         <AssetPicker picked={form.assets} brands={brands} defaultClient={form.client_slug} onChange={(assets) => set({ assets })} />
       </div>
@@ -342,6 +346,7 @@ export default function ProductionCalendarPage() {
     setParams(withOnly({ month, ...(v === "list" ? { view: v } : {}) }), { replace: true });
   };
   const clientName = (slug: string) => names.get(slug) ?? slug;
+  const locationNames = useMemo(() => new Map((data?.locations ?? []).map((location) => [location.id, location.name])), [data]);
   const monthBookings = useMemo(() => bookingsFromCalendar(data?.shoots ?? [], data?.castings ?? []), [data]);
   const grid = useMemo(() => monthGrid(month), [month]);
   const byDay = useMemo(() => shootsByDay(shownShoots), [shownShoots]);
@@ -452,7 +457,7 @@ export default function ProductionCalendarPage() {
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       {adding ? (
-        <ShootEditor key={addDate} initial={{ ...EMPTY_SHOOT_FORM, shoot_date: addDate }} title="Schedule a shoot" busy={busy} brands={brands} locations={data?.locations ?? []} fixedClient={false} clientName={clientName} onSave={(f) => saveShoot(f, null)} onCancel={() => setAdding(false)} />
+        <ShootEditor key={addDate} initial={{ ...EMPTY_SHOOT_FORM, shoot_date: addDate }} title="Schedule a shoot" busy={busy} brands={brands} fixedClient={false} clientName={clientName} onSave={(f) => saveShoot(f, null)} onCancel={() => setAdding(false)} />
       ) : (
         <Button type="button" size="sm" variant="outline" onClick={() => startAdd((view === "day" ? day : pickedDay) ?? "")}>New shoot</Button>
       )}
@@ -497,11 +502,12 @@ export default function ProductionCalendarPage() {
               const talentName = new Map(confirmed.map((c) => [c.id, c.actors?.name ?? "Actor"]));
               const bookedElsewhere = busyOnDate(monthBookings, s.shoot_date, s.id);
               const sheet = callSheetState(s);
+              const location = s.location ?? (s.location_id ? locationNames.get(s.location_id) : undefined);
               return (
                 <article key={s.id} className="rounded-lg border p-3 text-sm" data-testid={`shoot-${s.id}`}>
                   <div className="flex flex-wrap items-center gap-2">
                     <Link to={`${prefix}/clients/${encodeURIComponent(s.client_slug)}`} className="font-semibold underline">{names.get(s.client_slug) ?? s.client_slug}</Link>
-                    <span className="text-muted-foreground">{s.location ?? "No location yet"}</span>
+                    <span className="text-muted-foreground">{location ?? "No location yet"}</span>
                     <span className="text-xs">{sheet === "live" ? "Call sheet made" : sheet === "revoked" ? "Call sheet revoked" : "No call sheet"}</span>
                     <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => setEditingShoot(s.id)}>Edit shoot</Button>
                     <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void removeShoot(s)}>Delete shoot</Button>
@@ -518,7 +524,7 @@ export default function ProductionCalendarPage() {
                     ))}
                   </div>
                   {editingShoot === s.id && (
-                    <ShootEditor initial={shootToForm(s)} title="Edit shoot" busy={busy} brands={brands} locations={data.locations} fixedClient shootId={s.id} confirmed={confirmed} clientName={clientName} onSave={(f) => saveShoot(f, s.id)} onCancel={() => setEditingShoot(null)} />
+                    <ShootEditor initial={shootToForm(s)} title="Edit shoot" busy={busy} brands={brands} linkedLocation={location} fixedClient shootId={s.id} confirmed={confirmed} clientName={clientName} onSave={(f) => saveShoot(f, s.id)} onCancel={() => setEditingShoot(null)} />
                   )}
 
                   <div className="mt-2 text-xs">
