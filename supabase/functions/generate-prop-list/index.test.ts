@@ -47,11 +47,11 @@ function store(over: Partial<{ revoked: boolean; sources: PropSource[]; editedCo
     load(id: string) {
       loads++;
       if (over.missing) return Promise.resolve(null);
-      return Promise.resolve({ revoked: over.revoked ?? false, sources: over.sources ?? SOURCES, editedCount: over.editedCount ?? 0, id });
+      return Promise.resolve({ revoked: over.revoked ?? false, sources: over.sources ?? SOURCES, revision: "first", shootId: SHEET_ID, editedCount: over.editedCount ?? 0, id });
     },
     replace(id: string, props: DraftProp[]) {
       saved.push({ id, props });
-      return Promise.resolve();
+      return Promise.resolve("saved" as const);
     },
   };
 }
@@ -195,4 +195,44 @@ Deno.test("validateProps caps the list and accepts a fenced reply's shape", () =
   assertEquals(validateProps(many, new Set()).length, MAX_PROPS);
   assertEquals(validateProps("nope", new Set()), []);
   assertEquals(validateProps([{ item: "x".repeat(121), quantity: 1, asset_id: null }], new Set()), []);
+});
+
+Deno.test("does not overwrite a checklist changed while the model was drafting", async () => {
+  const s = store();
+  const f = stubFetch(() => modelReply(REPLY));
+  const res = await handler(req({ call_sheet_id: SHEET_ID, replace_edited: true }), {
+    resolveCaller: () => Promise.resolve(STAFF),
+    env: env("sk"),
+    fetch: f.fn,
+    store: {
+      ...s,
+      replace(_id, _draft, snapshot, actor) {
+        assertEquals(snapshot.revision, "first");
+        assertEquals(snapshot.shootId, SHEET_ID);
+        assertEquals(actor, STAFF.userId);
+        return Promise.resolve("stale");
+      },
+    },
+  });
+  assertEquals(res.status, 409);
+  assertEquals(s.saved.length, 0);
+});
+
+Deno.test("returns 403 when persisted staff authority is revoked before saving", async () => {
+  const s = store();
+  const f = stubFetch(() => modelReply(REPLY));
+  const res = await handler(req({ call_sheet_id: SHEET_ID }), {
+    resolveCaller: () => Promise.resolve(STAFF),
+    env: env("sk"),
+    fetch: f.fn,
+    store: {
+      ...s,
+      replace(_id, _draft, _snapshot, actor) {
+        assertEquals(actor, STAFF.userId);
+        return Promise.resolve("forbidden");
+      },
+    },
+  });
+  assertEquals(res.status, 403);
+  assertEquals(s.saved.length, 0);
 });

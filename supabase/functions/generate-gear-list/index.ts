@@ -27,6 +27,9 @@ export const AUTO_LIMIT = 10;
 export interface SheetForGear {
   revoked: boolean;
   input: GearInput;
+  revision: string;
+  shootId: string;
+  itemCount: number;
   /** Items a person added, changed or packed. */
   editedCount: number;
   reviewed: boolean;
@@ -34,7 +37,7 @@ export interface SheetForGear {
 
 export interface GearStore {
   load(callSheetId: string): Promise<SheetForGear | null>;
-  replace(callSheetId: string, gear: DraftGear[]): Promise<void>;
+  replace(callSheetId: string, gear: DraftGear[], snapshot: { revision: string; shootId: string }, actor: string | null): Promise<"saved" | "stale" | "forbidden">;
   /** Live call sheets for shoots on `shootDate` that have shots and no gear rows. */
   dueSheets(shootDate: string): Promise<string[]>;
 }
@@ -73,15 +76,14 @@ function databaseStore(env: (name: string) => string | undefined): GearStore {
       const sheet = await sb.from("call_sheets").select("id, shoot_id, revoked").eq("id", id).maybeSingle();
       if (sheet.error) throw new Error(`call_sheets: ${sheet.error.message}`);
       if (!sheet.data) return null;
-      const [shots, blocks, assets, roles, gear, review] = await Promise.all([
+      const [shots, blocks, assets, roles, checklist] = await Promise.all([
         sb.from("call_sheet_shots").select("description, est_minutes, shoot_asset_id, position").eq("call_sheet_id", id).order("position"),
         sb.from("shoot_schedule_blocks").select("start_time, end_time").eq("shoot_id", sheet.data.shoot_id),
         sb.from("shoot_assets").select("id, asset_name").eq("shoot_id", sheet.data.shoot_id),
         sb.from("call_sheet_role_notes").select("role, notes").eq("call_sheet_id", id),
-        sb.from("call_sheet_gear").select("origin, edited, packed").eq("call_sheet_id", id),
-        sb.from("call_sheet_gear_reviews").select("call_sheet_id").eq("call_sheet_id", id).maybeSingle(),
+        sb.rpc("call_sheet_checklist_state", { p_sheet: id, p_kind: "gear" }),
       ]);
-      for (const r of [shots, blocks, assets, roles, gear, review]) if (r.error) throw new Error(r.error.message);
+      for (const r of [shots, blocks, assets, roles, checklist]) if (r.error) throw new Error(r.error.message);
       const assetName = new Map((assets.data as Row[]).map((a) => [String(a.id), typeof a.asset_name === "string" ? a.asset_name : null]));
       const notes = (roles.data as Row[]).filter((r) => r.role === "director" || r.role === "camera")
         .map((r) => `${r.role === "camera" ? "Camera/gear" : "Director"}: ${String(r.notes ?? "")}`).join("\n");
@@ -96,20 +98,23 @@ function databaseStore(env: (name: string) => string | undefined): GearStore {
           dayMinutes: dayLengthMinutes(blocks.data as { start_time: string; end_time: string }[]),
           notes,
         },
-        editedCount: (gear.data as Row[]).filter((g) => g.origin === "staff" || g.edited === true || g.packed === true).length,
-        reviewed: !!review.data,
+        revision: checklist.data.revision,
+        shootId: sheet.data.shoot_id,
+        itemCount: checklist.data.count,
+        editedCount: checklist.data.editedCount,
+        reviewed: checklist.data.reviewed,
       };
     },
-    async replace(id, list) {
-      const del = await sb.from("call_sheet_gear").delete().eq("call_sheet_id", id);
-      if (del.error) throw new Error(`delete: ${del.error.message}`);
-      const rev = await sb.from("call_sheet_gear_reviews").delete().eq("call_sheet_id", id);
-      if (rev.error) throw new Error(`review: ${rev.error.message}`);
-      if (!list.length) return;
-      const ins = await sb.from("call_sheet_gear").insert(list.map((g, i) => ({
-        call_sheet_id: id, item: g.item, quantity: g.quantity, category: g.category, origin: "ai", position: i,
-      })));
-      if (ins.error) throw new Error(`insert: ${ins.error.message}`);
+    async replace(id, list, snapshot, actor) {
+      const result = await sb.rpc("replace_call_sheet_checklist", {
+        p_sheet: id, p_shoot: snapshot.shootId, p_kind: "gear", p_revision: snapshot.revision, p_items: list,
+        p_actor: actor, p_automatic: actor === null,
+      });
+      if (result.error) throw new Error(result.error.message);
+      if (result.data !== "saved" && result.data !== "stale" && result.data !== "forbidden") {
+        throw new Error("Unexpected checklist replacement result");
+      }
+      return result.data;
     },
     async dueSheets(shootDate) {
       const shoots = await sb.from("shoots").select("id").eq("shoot_date", shootDate);
@@ -180,9 +185,9 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     for (const sheetId of due.slice(0, AUTO_LIMIT)) {
       try {
         const sheet = await store.load(sheetId);
-        if (!sheet || sheet.revoked || !sheet.input.shots.length || sheet.editedCount > 0 || sheet.reviewed) continue;
-        await store.replace(sheetId, await draftGearList({ apiKey, model, input: sheet.input, fetch: deps.fetch }));
-        drafted++;
+        if (!sheet || sheet.revoked || !sheet.input.shots.length || sheet.itemCount > 0 || sheet.reviewed) continue;
+        const draft = await draftGearList({ apiKey, model, input: sheet.input, fetch: deps.fetch });
+        if (await store.replace(sheetId, draft, sheet, null) === "saved") drafted++;
       } catch (error) {
         failed++;
         console.error("generate-gear-list auto sheet:", sheetId, error instanceof Error ? error.message : error);
@@ -190,6 +195,8 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     }
     return json({ due: due.length, drafted, failed });
   }
+
+  if (caller.kind !== "user") return json({ error: "Forbidden" }, 403);
 
   let sheet: SheetForGear | null;
   try {
@@ -214,7 +221,11 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     return json({ error: `The gear list could not be drafted (${code.replace(/_/g, " ")}). Nothing was changed.` }, 502);
   }
   try {
-    await store.replace(id, gear);
+    const outcome = await store.replace(id, gear, sheet, caller.userId);
+    if (outcome === "forbidden") return json({ error: "Forbidden: staff only" }, 403);
+    if (outcome === "stale") {
+      return json({ error: "stale_checklist", message: "The gear checklist or call sheet changed while drafting. Try again." }, 409);
+    }
   } catch (error) {
     console.error("generate-gear-list save:", error instanceof Error ? error.message : error);
     return json({ error: "The gear list could not be saved." }, 500);

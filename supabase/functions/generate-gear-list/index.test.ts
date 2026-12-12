@@ -35,6 +35,7 @@ interface SheetState {
   input?: GearInput;
   editedCount?: number;
   reviewed?: boolean;
+  itemCount?: number;
 }
 
 function store(sheets: Record<string, SheetState | null> = { [SHEET_ID]: {} }, due: string[] = []) {
@@ -51,11 +52,11 @@ function store(sheets: Record<string, SheetState | null> = { [SHEET_ID]: {} }, d
       loads++;
       const s = sheets[id];
       if (!s) return Promise.resolve(null);
-      return Promise.resolve({ revoked: s.revoked ?? false, input: s.input ?? INPUT, editedCount: s.editedCount ?? 0, reviewed: s.reviewed ?? false });
+      return Promise.resolve({ revoked: s.revoked ?? false, input: s.input ?? INPUT, revision: "first", shootId: SHEET_ID, itemCount: s.itemCount ?? 0, editedCount: s.editedCount ?? 0, reviewed: s.reviewed ?? false });
     },
     replace(id: string, gear: DraftGear[]) {
       saved.push({ id, gear });
-      return Promise.resolve();
+      return Promise.resolve("saved" as const);
     },
     dueSheets(date: string) {
       asked.push(date);
@@ -159,13 +160,14 @@ Deno.test("the daily run drafts sheets two days out that have shots and no gear,
   const A = "22222222-2222-4222-8222-222222222221";
   const B = "22222222-2222-4222-8222-222222222222";
   const C = "22222222-2222-4222-8222-222222222223";
-  const s = store({ [A]: {}, [B]: { reviewed: true }, [C]: { input: { ...INPUT, shots: [] } } }, [A, B, C]);
+  const D = "22222222-2222-4222-8222-222222222224";
+  const s = store({ [A]: {}, [B]: { reviewed: true }, [C]: { input: { ...INPUT, shots: [] } }, [D]: { itemCount: 1 } }, [A, B, C, D]);
   const f = stubFetch(() => reply(MODEL_GEAR));
   const res = await handler(req({ auto: true }), {
     resolveCaller: () => Promise.resolve(SERVICE), env: env("sk"), fetch: f.fn, store: s, now: () => new Date("2026-12-12T14:00:00Z"),
   });
   assertEquals(res.status, 200);
-  assertEquals(await res.json(), { due: 3, drafted: 1, failed: 0 });
+  assertEquals(await res.json(), { due: 4, drafted: 1, failed: 0 });
   assertEquals(s.asked, ["2026-12-14"]);
   assertEquals(s.saved.map((x) => x.id), [A]);
   assertEquals(twoDaysOut(new Date("2026-12-31T23:59:00Z")), "2027-01-02");
@@ -185,4 +187,44 @@ Deno.test("a refusal, bad output or provider error changes nothing", async () =>
     assertEquals(s.saved.length, 0);
   }
   assertEquals(statuses, [502, 502, 502, 503]);
+});
+
+Deno.test("does not overwrite a checklist changed while the model was drafting", async () => {
+  const s = store();
+  const f = stubFetch(() => reply(MODEL_GEAR));
+  const res = await handler(req({ call_sheet_id: SHEET_ID, replace: true }), {
+    resolveCaller: () => Promise.resolve(STAFF),
+    env: env("sk"),
+    fetch: f.fn,
+    store: {
+      ...s,
+      replace(_id, _draft, snapshot, actor) {
+        assertEquals(snapshot.revision, "first");
+        assertEquals(snapshot.shootId, SHEET_ID);
+        assertEquals(actor, STAFF.userId);
+        return Promise.resolve("stale");
+      },
+    },
+  });
+  assertEquals(res.status, 409);
+  assertEquals(s.saved.length, 0);
+});
+
+Deno.test("returns 403 when persisted staff authority is revoked before saving", async () => {
+  const s = store();
+  const f = stubFetch(() => reply(MODEL_GEAR));
+  const res = await handler(req({ call_sheet_id: SHEET_ID }), {
+    resolveCaller: () => Promise.resolve(STAFF),
+    env: env("sk"),
+    fetch: f.fn,
+    store: {
+      ...s,
+      replace(_id, _draft, _snapshot, actor) {
+        assertEquals(actor, STAFF.userId);
+        return Promise.resolve("forbidden");
+      },
+    },
+  });
+  assertEquals(res.status, 403);
+  assertEquals(s.saved.length, 0);
 });

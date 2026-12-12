@@ -23,13 +23,15 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface SheetForProps {
   revoked: boolean;
   sources: PropSource[];
+  revision: string;
+  shootId: string;
   /** Props a person added or changed, sourced, checked or linked. */
   editedCount: number;
 }
 
 export interface PropStore {
   load(callSheetId: string): Promise<SheetForProps | null>;
-  replace(callSheetId: string, props: DraftProp[]): Promise<void>;
+  replace(callSheetId: string, props: DraftProp[], snapshot: { revision: string; shootId: string }, actor: string): Promise<"saved" | "stale" | "forbidden">;
 }
 
 export interface Deps {
@@ -65,12 +67,12 @@ function databaseStore(env: (name: string) => string | undefined): PropStore {
       const sheet = await sb.from("call_sheets").select("id, shoot_id, revoked").eq("id", id).maybeSingle();
       if (sheet.error) throw new Error(`call_sheets: ${sheet.error.message}`);
       if (!sheet.data) return null;
-      const [assets, scripts, props] = await Promise.all([
+      const [assets, scripts, checklist] = await Promise.all([
         sb.from("shoot_assets").select("id, clickup_task_id, asset_name, position, created_at").eq("shoot_id", sheet.data.shoot_id).order("position"),
         sb.from("call_sheet_scripts").select("shoot_asset_id, body").eq("call_sheet_id", id),
-        sb.from("call_sheet_props").select("origin, edited, sourcing, have_it, prop_id").eq("call_sheet_id", id),
+        sb.rpc("call_sheet_checklist_state", { p_sheet: id, p_kind: "props" }),
       ]);
-      for (const r of [assets, scripts, props]) if (r.error) throw new Error(r.error.message);
+      for (const r of [assets, scripts, checklist]) if (r.error) throw new Error(r.error.message);
       const taskIds = (assets.data as Row[]).map((a) => String(a.clickup_task_id));
       const briefs = taskIds.length
         ? await sb.from("os_tasks").select("clickup_task_id, description_markdown, brief, description").in("clickup_task_id", taskIds)
@@ -89,17 +91,21 @@ function databaseStore(env: (name: string) => string | undefined): PropStore {
           brief: briefBy.get(String(a.clickup_task_id)) ?? "",
           script: scriptBy.get(String(a.id)) ?? "",
         })),
-        editedCount: (props.data as Row[]).filter((p) => p.origin === "staff" || p.edited === true || p.sourcing !== null || p.have_it === true || p.prop_id !== null).length,
+        revision: checklist.data.revision,
+        shootId: sheet.data.shoot_id,
+        editedCount: checklist.data.editedCount,
       };
     },
-    async replace(id, list) {
-      const del = await sb.from("call_sheet_props").delete().eq("call_sheet_id", id);
-      if (del.error) throw new Error(`delete: ${del.error.message}`);
-      if (!list.length) return;
-      const ins = await sb.from("call_sheet_props").insert(list.map((p, i) => ({
-        call_sheet_id: id, shoot_asset_id: p.asset_id, item: p.item, quantity: p.quantity, origin: "ai", position: i,
-      })));
-      if (ins.error) throw new Error(`insert: ${ins.error.message}`);
+    async replace(id, list, snapshot, actor) {
+      const result = await sb.rpc("replace_call_sheet_checklist", {
+        p_sheet: id, p_shoot: snapshot.shootId, p_kind: "props", p_revision: snapshot.revision, p_items: list,
+        p_actor: actor, p_automatic: false,
+      });
+      if (result.error) throw new Error(result.error.message);
+      if (result.data !== "saved" && result.data !== "stale" && result.data !== "forbidden") {
+        throw new Error("Unexpected checklist replacement result");
+      }
+      return result.data;
     },
   };
 }
@@ -110,7 +116,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   const caller = await (deps.resolveCaller ?? defaultResolveCaller)(req);
   if (caller instanceof Response) return caller;
-  if (!isStaffLogin(caller)) return json({ error: "Forbidden: staff only" }, 403);
+  if (caller.kind !== "user" || !isStaffLogin(caller)) return json({ error: "Forbidden: staff only" }, 403);
 
   let body: { call_sheet_id?: unknown; replace_edited?: unknown };
   try {
@@ -154,7 +160,11 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   }
 
   try {
-    await store.replace(id, props);
+    const outcome = await store.replace(id, props, sheet, caller.userId);
+    if (outcome === "forbidden") return json({ error: "Forbidden: staff only" }, 403);
+    if (outcome === "stale") {
+      return json({ error: "stale_checklist", message: "The prop checklist or call sheet changed while drafting. Try again." }, 409);
+    }
   } catch (error) {
     console.error("generate-prop-list save:", error instanceof Error ? error.message : error);
     return json({ error: "The prop list could not be saved." }, 500);
