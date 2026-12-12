@@ -11,6 +11,8 @@ import {
   folderOwner,
   loadClientContext,
   loadExistingTask,
+  type PatientOptions,
+  patientReader,
   resolvePeople,
   startRun,
   type SupabaseLike,
@@ -94,6 +96,8 @@ export async function processEvent(
   reader: ClickUpReader,
   evt: WebhookEvent,
   nowIso: string,
+  /** Waits the reader made for ClickUp's rate limit, filled while the event runs. */
+  rateLimitWaits: number[] = [],
 ): Promise<ProcessResult> {
   const event = evt.event ?? "";
   const taskId = evt.task_id ? String(evt.task_id) : "";
@@ -102,6 +106,10 @@ export async function processEvent(
   const runId = await startRun(db, "webhook", nowIso);
   const counts: Record<string, unknown> = { event, task: taskId };
   const done = async (result: ProcessResult, ok = true, error: string | null = null) => {
+    if (rateLimitWaits.length > 0) {
+      counts.rate_limit_waits = rateLimitWaits.length;
+      counts.rate_limit_wait_ms = rateLimitWaits.reduce((a, b) => a + b, 0);
+    }
     await finishRun(db, runId, { ok, counts: { ...counts, outcome: result.outcome, ...(result.detail ?? {}) }, error });
     return result;
   };
@@ -185,6 +193,8 @@ export interface Deps {
   fetch?: FetchLike;
   /** Tests set false to wait for the work; production hands it to EdgeRuntime.waitUntil. */
   background?: boolean;
+  /** Tests replace the rate-limit wait's clock, sleep and randomness. */
+  patient?: Omit<PatientOptions, "onWait">;
 }
 
 function json(body: unknown, status = 200): Response {
@@ -213,8 +223,11 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   const db: SupabaseLike = deps.supabase ??
     (createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!) as unknown as SupabaseLike);
-  const reader = clickupReader(token ?? "", deps.fetch ?? fetch);
-  const work = processEvent(db, reader, evt, new Date().toISOString());
+  // On 429 the reader waits for ClickUp's rate limit to reset and tries again (up to 100 s in all),
+  // so a burst of events from a bulk edit is applied instead of waiting for the nightly run.
+  const waits: number[] = [];
+  const reader = patientReader(clickupReader(token ?? "", deps.fetch ?? fetch), { ...deps.patient, onWait: (ms) => waits.push(ms) });
+  const work = processEvent(db, reader, evt, new Date().toISOString(), waits);
 
   const edge = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
   if (deps.background !== false && edge?.waitUntil) {

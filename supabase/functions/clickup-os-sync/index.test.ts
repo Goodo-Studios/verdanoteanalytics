@@ -27,7 +27,8 @@ Deno.env.set("SUPABASE_URL", "https://example.supabase.co");
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "fake-service-role");
 
 import { fakeClickUp, fakeDb } from "../_shared/testing/os-sync-fakes.ts";
-import { FIELDS } from "../_shared/os-task-map.ts";
+import { COMPARED_FIELDS, FIELDS } from "../_shared/os-task-map.ts";
+import { EXISTING_COLUMNS } from "../_shared/os-clickup-sync.ts";
 
 const mod = await import("./index.ts");
 
@@ -366,6 +367,16 @@ Deno.test("nightly: discrepancies are recorded before the app row is overwritten
   assertEquals(body.discrepancies, diffs.length);
   const order = db.log.map((l) => `${l.table}:${l.op}`);
   assert(order.indexOf("os_sync_discrepancies:insert") > order.indexOf("os_tasks:select"));
+});
+
+// The fake database returns whole rows whatever columns are asked for, so the test above cannot
+// see a compared field that the sync never loads. A missing one read as empty and was reported as
+// a difference on every task with a value (892 briefs a night on production in December 2026).
+Deno.test("nightly: the app row is read with every field the comparison uses", () => {
+  const loaded = new Set(EXISTING_COLUMNS.split(",").map((c) => c.trim()));
+  const missing = COMPARED_FIELDS.filter((f) => !loaded.has(f));
+  assertEquals(missing, []);
+  assert(loaded.has("id") && loaded.has("clickup_task_id"));
 });
 
 Deno.test("nightly: comments only for tasks ClickUp updated since the last good run", async () => {
