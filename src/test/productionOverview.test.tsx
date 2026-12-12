@@ -24,7 +24,7 @@ const row = (id: string, extra: Partial<TrackingRow> = {}): TrackingRow => ({
   id, month: "2026-12", client_slug: "bearaby", clickup_task_id: null, asset_name: null, creator_id: null, creator_name: `Creator ${id}`,
   creator_email: null, shipping_address: null, contract_link: null, contract_start: null, contract_stage: null, gusto_status: null, theme: null,
   product: null, product_tracking: null, product_eta: null, product_stage: null, prop: null, prop_tracking: null, brief_sent: false,
-  upload_link_sent: false, footage_due: null, footage_received: null, reminder_3d: null, reminder_1d: null, reminder_today: null, status: null,
+  upload_link: null, upload_link_sent: false, upload_link_sent_at: null, brief_opened_at: null, footage_due: null, footage_received: null, reminder_3d: null, reminder_1d: null, reminder_today: null, status: null,
   payment: null, completed: false, position: 0, created_at: "2026-12-01T00:00:00Z", ...extra,
 });
 const GREEN: Partial<TrackingRow> = {
