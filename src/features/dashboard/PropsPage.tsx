@@ -3,12 +3,16 @@
 // was for, its bin, whether it is still at the studio and what happened to it
 // after the shoot. Search and filters, add and edit, quick changes in the row
 // (at studio, client supplied, outcome) and delete after a confirm, all
-// through the checked prop functions.
+// through the checked prop functions. US-026: quantity and condition (set_prop_inventory), the bin
+// links to its page under Production > Bins, and gone props are hidden unless "Show gone" is on.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm, type DataColumn } from "@/components/page-kit";
 import { DashboardError } from "./api";
 import { createProp, deleteProp, loadProps, setAtStudio, setClientSupplied, setReturnStatus, updateProp } from "./propsApi";
+import { setPropInventory } from "./inventoryApi";
+import { CONDITIONS, parseQuantity, type Condition } from "./inventoryModel";
 import {
   DEFAULT_PROP_FILTERS,
   EMPTY_PROP_FORM,
@@ -42,10 +46,14 @@ const FIELDS: { key: "name" | "store" | "price" | "client" | "bin_number" | "not
 ];
 
 const outcomeOptions = RETURN_STATUSES.map((s) => ({ value: s, label: s }));
+const conditionOptions = CONDITIONS.map((c) => ({ value: c, label: c }));
 
-function PropEditor({ initial, title, busy, onSave, onCancel }: { initial: PropForm; title: string; busy: boolean; onSave: (f: PropForm) => void; onCancel: () => void }) {
+/** The form plus the two inventory fields saved by set_prop_inventory. */
+type EditorForm = PropForm & { quantity: string; condition: "" | Condition };
+
+function PropEditor({ initial, title, busy, onSave, onCancel }: { initial: EditorForm; title: string; busy: boolean; onSave: (f: EditorForm) => void; onCancel: () => void }) {
   const [form, setForm] = useState(initial);
-  const set = (patch: Partial<PropForm>) => setForm((f) => ({ ...f, ...patch }));
+  const set = (patch: Partial<EditorForm>) => setForm((f) => ({ ...f, ...patch }));
   return (
     <form aria-label={title} className="space-y-2 rounded-lg border p-3" onSubmit={(e) => { e.preventDefault(); onSave(form); }}>
       <h2 className="text-sm font-semibold">{title}</h2>
@@ -53,6 +61,8 @@ function PropEditor({ initial, title, busy, onSave, onCancel }: { initial: PropF
         {FIELDS.map((f) => (
           <TextField key={f.key} label={f.label} value={form[f.key]} onChange={(e) => set({ [f.key]: e.target.value } as Partial<PropForm>)} />
         ))}
+        <TextField label="Quantity" value={form.quantity} onChange={(e) => set({ quantity: e.target.value })} inputMode="numeric" />
+        <SelectField label="Condition" value={form.condition} onChange={(e) => set({ condition: e.target.value as EditorForm["condition"] })} placeholder="Not noted" options={conditionOptions} />
         <SelectField label="Outcome" value={form.return_status} onChange={(e) => set({ return_status: e.target.value as PropForm["return_status"] })} placeholder="Not decided" options={outcomeOptions} />
         <div className="flex items-end gap-3 text-sm">
           <label><input type="checkbox" checked={form.at_studio} onChange={(e) => set({ at_studio: e.target.checked })} /> At the studio</label>
@@ -111,21 +121,28 @@ export default function PropsPage() {
     return ok;
   };
 
-  const save = (form: PropForm) => {
+  const save = (form: EditorForm) => {
     let args;
+    let quantity: number;
     try {
       args = formToPropArgs(form);
+      quantity = parseQuantity(form.quantity);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Check the form.");
       return;
     }
     const target = editing;
     void run(async () => {
+      const condition = form.condition || null;
       if (target === "new") {
-        await createProp(args);
+        const id = await createProp(args);
+        if (quantity !== 1 || condition) await setPropInventory(id, quantity, condition, null);
         return `Added ${args.p_name}.`;
       }
-      if (target) await updateProp(target.id, args, target);
+      if (target) {
+        await updateProp(target.id, args, target);
+        if (quantity !== target.quantity || condition !== target.condition) await setPropInventory(target.id, quantity, condition, target.photo_path);
+      }
       return `Saved ${args.p_name}.`;
     }).then((ok) => { if (ok) setEditing(null); });
   };
@@ -152,7 +169,9 @@ export default function PropsPage() {
     { key: "store", header: "Store", cell: (p) => p.store ?? "" },
     { key: "price", header: "Price", cell: (p) => formatPrice(p.price) },
     { key: "client", header: "Client", cell: (p) => p.client ?? "" },
-    { key: "bin", header: "Bin", cell: (p) => p.bin_number ?? "" },
+    { key: "qty", header: "Qty", cell: (p) => p.quantity ?? 1 },
+    { key: "condition", header: "Condition", cell: (p) => p.condition ?? "" },
+    { key: "bin", header: "Bin", cell: (p) => (p.bin_number ? <Link className="underline" to={`/production/bins?bin=${encodeURIComponent(p.bin_number)}`}>{p.bin_number}</Link> : "") },
     {
       key: "studio",
       header: "At studio",
@@ -189,21 +208,24 @@ export default function PropsPage() {
 
   return (
     <PageShell wide data-testid="props-page">
-      <PageHeader title="Props" description="Everything bought or borrowed for a shoot: what it cost, whose shoot it was for, and whether it is still at the studio." />
+      <PageHeader title="Props" description="Everything bought or borrowed for a shoot: what it cost, whose shoot it was for, and whether it is still at the studio. Props that are gone are hidden unless Show gone is on." />
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       {editing ? (
         <PropEditor
           key={editing === "new" ? "new" : editing.id}
-          initial={editing === "new" ? EMPTY_PROP_FORM : propToForm(editing)}
+          initial={editing === "new" ? { ...EMPTY_PROP_FORM, quantity: "1", condition: "" } : { ...propToForm(editing), quantity: String(editing.quantity ?? 1), condition: editing.condition ?? "" }}
           title={editing === "new" ? "Add a prop" : `Edit ${editing.name}`}
           busy={busy}
           onSave={save}
           onCancel={() => setEditing(null)}
         />
       ) : (
-        <Button type="button" size="sm" variant="outline" onClick={() => { setEditing("new"); setError(null); setNotice(null); }}>Add prop</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => { setEditing("new"); setError(null); setNotice(null); }}>Add prop</Button>
+          <Button asChild size="sm" variant="outline"><Link to="/production/bins">Walk the bins</Link></Button>
+        </div>
       )}
 
       <FilterBar search={{ value: filters.search, onChange: (v) => set({ search: v }), label: "Search props", placeholder: "Search name, store, client, bin" }}>
@@ -217,6 +239,7 @@ export default function PropsPage() {
           placeholder="Outcome: any"
           options={[{ value: "open", label: "Outcome: not decided" }, ...RETURN_STATUSES.map((x) => ({ value: x, label: `Outcome: ${x}` }))]}
         />
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={filters.showGone} onChange={(e) => set({ showGone: e.target.checked })} /> Show gone</label>
         <SelectField label="Where" hideLabel value={filters.where} onChange={(e) => set({ where: e.target.value as PropFilters["where"] })} placeholder="Anywhere" options={[{ value: "studio", label: "At the studio" }, { value: "away", label: "Not at the studio" }]} />
       </FilterBar>
 

@@ -5,7 +5,10 @@
 // 20261101000001, staff-only row rules) and are written through the checked
 // functions create_prop, update_prop, set_prop_at_studio,
 // set_prop_client_supplied, set_prop_return_status and delete_prop.
-// Pure helpers only.
+// Pure helpers only. US-026 adds bin_id (kept in step with bin_number by a trigger), quantity,
+// condition, photo_path and checked_at, written by set_prop_inventory, move_inventory_item and
+// mark_inventory_item (migration 20261212144702). Gone props (any outcome) are hidden by default.
+import type { Condition } from "./inventoryModel";
 
 export const RETURN_STATUSES = ["Returned", "Thrown away", "Kept"] as const;
 export type ReturnStatus = (typeof RETURN_STATUSES)[number];
@@ -22,6 +25,11 @@ export interface Prop {
   bin_number: string | null;
   notes: string | null;
   updated_at: string;
+  bin_id: string | null;
+  quantity: number;
+  condition: Condition | null;
+  photo_path: string | null;
+  checked_at: string | null;
 }
 
 export interface PropFilters {
@@ -32,14 +40,20 @@ export interface PropFilters {
   status: "" | "open" | ReturnStatus;
   /** "" anywhere, "studio" at the studio, "away" not at the studio. */
   where: "" | "studio" | "away";
+  /** Show props that have gone (Returned, Thrown away, Kept). Off by default; picking an outcome shows them too. */
+  showGone: boolean;
 }
 
-export const DEFAULT_PROP_FILTERS: PropFilters = { search: "", store: "", client: "", status: "", where: "" };
+export const DEFAULT_PROP_FILTERS: PropFilters = { search: "", store: "", client: "", status: "", where: "", showGone: false };
+
+/** Gone: the prop has an outcome (Returned, Thrown away or Kept). */
+export const isGone = (p: Pick<Prop, "return_status">) => p.return_status !== null;
 
 export function filterProps(list: Prop[], f: PropFilters): Prop[] {
   const q = f.search.trim().toLowerCase();
   return [...list]
     .filter((p) => !q || [p.name, p.store, p.client, p.bin_number, p.notes].filter(Boolean).join(" ").toLowerCase().includes(q))
+    .filter((p) => f.showGone || (f.status !== "" && f.status !== "open") || !isGone(p))
     .filter((p) => !f.store || p.store === f.store)
     .filter((p) => !f.client || p.client === f.client)
     .filter((p) => !f.status || (f.status === "open" ? p.return_status === null : p.return_status === f.status))
