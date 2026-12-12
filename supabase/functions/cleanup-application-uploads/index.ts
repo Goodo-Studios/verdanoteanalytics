@@ -31,7 +31,7 @@ const MAX_FOLDER_PAGES = 20;
 const FOLDER_PAGE = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const BUCKETS: Record<string, { bucket: string; folder: "headshot" | "video" }[]> = {
+const BUCKETS: Record<string, { bucket: string; folder: "headshot" | "video" | "resume" }[]> = {
   creator: [
     { bucket: "creator-application-headshots", folder: "headshot" },
     { bucket: "creator-application-videos", folder: "video" },
@@ -40,9 +40,8 @@ const BUCKETS: Record<string, { bucket: string; folder: "headshot" | "video" }[]
     { bucket: "actor-application-headshots", folder: "headshot" },
     { bucket: "actor-application-videos", folder: "video" },
   ],
-  // Crew forms have no files. An abandoned crew draft has nothing to delete and is only marked
-  // cleaned, so it stops coming back as a candidate and the draft tidy-up can remove it.
-  crew: [],
+  // The crew form's only file is an optional resume.
+  crew: [{ bucket: "crew-application-resumes", folder: "resume" }],
 };
 const ALL_BUCKETS = Object.values(BUCKETS).flat();
 
