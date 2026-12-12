@@ -113,3 +113,40 @@ export async function setMainLocationPhoto(photos: { id: string; sort_order: num
     if (!row) throw new MediaError("A photo could not be reordered. Reload the page and try again.");
   }
 }
+
+/**
+ * The positions that give a list a new order (US-038): the item at place i gets position i.
+ * Only items whose position changes are returned, so a list that is already 0, 1, 2 ... in that
+ * order writes nothing. Every id on the list must be given exactly once.
+ */
+export function reorderChanges(items: { id: string; sort_order: number }[], orderedIds: string[]): { id: string; sort_order: number }[] {
+  const known = new Map(items.map((i) => [i.id, i.sort_order]));
+  if (orderedIds.length !== known.size || new Set(orderedIds).size !== orderedIds.length || orderedIds.some((id) => !known.has(id))) {
+    throw new MediaError("The list changed while you were moving things. Reload the page and try again.");
+  }
+  return orderedIds.map((id, i) => ({ id, sort_order: i })).filter((n) => known.get(n.id) !== n.sort_order);
+}
+
+/**
+ * Saves a new order for an owner's photos or videos (US-038). Video positions are unique per
+ * owner, so the rows that move are first parked on free negative positions, then put in place.
+ * A step that fails leaves every row on the list, in a usable order, to retry.
+ */
+export async function saveMediaOrder(cfg: MediaKindConfig, ownerId: string, items: { id: string; sort_order: number }[], orderedIds: string[]): Promise<void> {
+  const table = cfg.table;
+  const owner = cfg.ownerColumn;
+  if (!table || !owner) throw new MediaError("This kind of file has no order to save.");
+  const changes = reorderChanges(items, orderedIds);
+  if (!changes.length) return;
+  const write = async (id: string, sort_order: number) => {
+    const row = await unwrapOne(
+      db.from(table).update({ sort_order, updated_at: new Date().toISOString() }).eq("id", id).eq(owner, ownerId).select("id").maybeSingle(),
+    );
+    if (!row) throw new MediaError(`A ${cfg.noun} could not be moved. Reload the page and try again.`);
+  };
+  if (cfg.type === "video") {
+    const free = Math.min(0, ...items.map((i) => i.sort_order)) - 1;
+    for (const [n, c] of changes.entries()) await write(c.id, free - n);
+  }
+  for (const c of changes) await write(c.id, c.sort_order);
+}

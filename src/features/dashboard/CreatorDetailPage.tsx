@@ -5,7 +5,8 @@
 // their headshot, videos, family and pet photos and filming locations through
 // signed links. Staff add and delete those files here (phase 6b, ./media).
 //
-// Not ported: reordering media, the shipment log and the calendar.
+// US-038: the shipment log (every shipment to the creator, ./CreatorShipmentLog) and drag to
+// reorder videos and photos. Not ported: the calendar.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ import {
 } from "./rosterModel";
 import { errorText, formatDay, stageLabel } from "./model";
 import { EmbeddedShell } from "./RecordModal";
+import { CreatorShipmentLog } from "./CreatorShipmentLog";
 
 const FLAGS: { key: keyof CreatorForm; label: string }[] = [
   { key: "trialed", label: "Trialed" },
@@ -203,6 +205,8 @@ export default function CreatorDetailPage({ creatorId, embedded = false }: { cre
         </div>
       </section>
 
+      <CreatorShipmentLog creatorId={c.id} />
+
       <MediaSection
         cfg={MEDIA_KINDS["creator-video"]}
         ownerId={c.id}
@@ -211,24 +215,27 @@ export default function CreatorDetailPage({ creatorId, embedded = false }: { cre
         links={detail.links}
         onChanged={load}
         onNotice={setNotice}
+        reorderable
       />
       <MediaSection
         cfg={MEDIA_KINDS["creator-photo"]}
         ownerId={c.id}
         title="Family and pet photos"
-        items={detail.photos.map((p) => ({ id: p.id, storage_path: p.storage_path, label: p.caption || (p.category === "pet" ? "Pet" : "Family") }))}
+        items={detail.photos.map((p) => ({ id: p.id, storage_path: p.storage_path, label: p.caption || (p.category === "pet" ? "Pet" : "Family"), sort_order: p.sort_order }))}
         links={detail.links}
         onChanged={load}
         onNotice={setNotice}
+        reorderable
       />
       <MediaSection
         cfg={MEDIA_KINDS["creator-location"]}
         ownerId={c.id}
         title="Filming locations"
-        items={detail.locations.map((p) => ({ id: p.id, storage_path: p.storage_path, label: p.label || "Filming location" }))}
+        items={detail.locations.map((p) => ({ id: p.id, storage_path: p.storage_path, label: p.label || "Filming location", sort_order: p.sort_order }))}
         links={detail.links}
         onChanged={load}
         onNotice={setNotice}
+        reorderable
       />
     </Shell>
   );

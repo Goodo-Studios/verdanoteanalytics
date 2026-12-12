@@ -8,7 +8,7 @@
 // and shoots on the Production calendar (step 5c). "Cast onto shoot" (US-031)
 // adds the actor to an upcoming shoot's client and confirms them onto it in one
 // step, warning first when they are already booked on another shoot that day.
-// Not ported: reordering media.
+// US-038: staff drag videos and photos into a new order (saved as sort_order).
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -209,15 +209,17 @@ export default function ActorDetailPage({ actorId, embedded = false }: { actorId
         links={detail.links}
         onChanged={load}
         onNotice={setNotice}
+        reorderable
       />
       <MediaSection
         cfg={MEDIA_KINDS["actor-photo"]}
         ownerId={a.id}
         title="Photos"
-        items={detail.photos.map((p, i) => ({ id: p.id, storage_path: p.storage_path, label: p.caption || `Photo ${i + 1}` }))}
+        items={detail.photos.map((p, i) => ({ id: p.id, storage_path: p.storage_path, label: p.caption || `Photo ${i + 1}`, sort_order: p.sort_order }))}
         links={detail.links}
         onChanged={load}
         onNotice={setNotice}
+        reorderable
       />
     </Shell>
   );

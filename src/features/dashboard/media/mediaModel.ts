@@ -216,3 +216,10 @@ export function summarizeQueue(items: QueueItem[]): string {
   if (failed) parts.push(`${failed} failed`);
   return parts.join(", ");
 }
+
+/** The ids with one moved to a new place (drag to reorder, US-038). */
+export function moveId(ids: string[], id: string, to: number): string[] {
+  const rest = ids.filter((x) => x !== id);
+  rest.splice(Math.max(0, Math.min(to, rest.length)), 0, id);
+  return rest;
+}
