@@ -1,0 +1,256 @@
+// Creators > Tracking (US-001): the home for creator progress once a creator is client approved.
+// It works like Ellie's "Creator Production Tracking - 2026" sheet: one row per creator per asset,
+// her columns in her order with Client, Asset and Creator frozen on the left, one month at a time
+// like her monthly tabs, every cell edited inline (saved on change, no form), and status cells
+// colored green (done), amber (in progress) or red (late) so anything not green stands out.
+// The client picker at the top of the section filters by client; the month, status and
+// "Not green" filters are on the page. Clicking a linked asset opens its task panel.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
+import { Button } from "@/components/ui/button";
+import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, useConfirm } from "@/components/page-kit";
+import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
+import { loadBrandsAndTeam, type BrandOption } from "./api";
+import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
+import {
+  COLUMNS,
+  STATUSES,
+  TONE_CLASS,
+  cellTone,
+  cellValue,
+  filterRows,
+  isLink,
+  isoDay,
+  monthLabel,
+  parseMonth,
+  reminderChecked,
+  sortRows,
+  type ColumnDef,
+  type Field,
+  type TrackingRow,
+} from "./creatorTrackingModel";
+
+const INPUT = "h-8 w-full rounded border border-transparent bg-transparent px-1 text-xs hover:border-input focus:border-input focus:outline-none";
+
+function frozenOffsets(): Map<Field, number> {
+  const m = new Map<Field, number>();
+  let left = 0;
+  for (const c of COLUMNS.filter((c) => c.frozen)) {
+    m.set(c.field, left);
+    left += c.width;
+  }
+  return m;
+}
+const FROZEN_LEFT = frozenOffsets();
+
+function rowLabel(r: TrackingRow): string {
+  return (r.creator_name ?? "").trim() || (r.asset_name ?? "").trim() || "new row";
+}
+
+function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSave: (v: string | null) => void }) {
+  const value = (row[col.field] as string | null) ?? "";
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  return (
+    <div className="flex items-center gap-1">
+      <input aria-label={`${col.label} for ${rowLabel(row)}`} className={INPUT} value={draft} title={draft} onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => { if (draft.trim() !== value.trim()) onSave(draft); }}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+      {col.field === "contract_link" && isLink(value) ? <a href={value.trim()} target="_blank" rel="noopener noreferrer" className="shrink-0 text-xs underline">open</a> : null}
+    </div>
+  );
+}
+
+function AssetCell({ row, onOpen, onLink }: { row: TrackingRow; onOpen: (id: string) => void; onLink: (a: AssetChoice) => void }) {
+  const [choices, setChoices] = useState<AssetChoice[] | null>(null);
+  const [picking, setPicking] = useState(false);
+  const name = (row.asset_name ?? "").trim();
+  if (row.clickup_task_id) {
+    return <button type="button" className="w-full truncate text-left text-xs font-medium underline" title={name} onClick={() => onOpen(row.clickup_task_id!)}>{name || "Untitled asset"}</button>;
+  }
+  return (
+    <div className="text-xs">
+      <div className="truncate" title={name}>{name || <span className="text-muted-foreground">No name</span>}</div>
+      {picking ? (
+        <select aria-label={`Link an asset for ${rowLabel(row)}`} className="h-7 w-full rounded border text-xs" value="" onChange={(e) => { const a = choices?.find((c) => c.clickup_task_id === e.target.value); if (a) onLink(a); setPicking(false); }}>
+          <option value="">{choices ? (choices.length ? "Pick the asset" : "No ClickUp assets") : "Loading..."}</option>
+          {(choices ?? []).map((c) => <option key={c.clickup_task_id} value={c.clickup_task_id}>{c.task_name || c.clickup_task_id}</option>)}
+        </select>
+      ) : (
+        <span className="text-muted-foreground">No asset linked · <button type="button" className="underline" onClick={() => { setPicking(true); loadClientAssets(row.client_slug).then(setChoices, () => setChoices([])); }}>link</button></span>
+      )}
+    </div>
+  );
+}
+
+export default function CreatorTrackingPage() {
+  const clientSlug = useSelectedClientSlug();
+  const [params, setParams] = useSearchParams();
+  const month = parseMonth(params.get("month"), new Date());
+  const statusFilter = params.get("status") ?? "";
+  const notGreen = params.get("notgreen") === "1";
+  const today = isoDay(new Date());
+  const [rows, setRows] = useState<TrackingRow[] | null>(null);
+  const [brands, setBrands] = useState<BrandOption[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [openAsset, setOpenAsset] = useState<string | null>(null);
+  const closeAsset = useCallback(() => setOpenAsset(null), []);
+  const { confirm, dialog } = useConfirm();
+
+  const setParam = (patch: Record<string, string | null>) => {
+    const next = new URLSearchParams(params);
+    for (const [k, v] of Object.entries(patch)) if (v) next.set(k, v); else next.delete(k);
+    setParams(next, { replace: true });
+  };
+
+  const load = useCallback(async () => {
+    try {
+      setRows(await loadTracking(month, clientSlug));
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Could not load the tracking table.");
+    }
+  }, [month, clientSlug]);
+  useEffect(() => { setRows(null); void load(); }, [load]);
+  useEffect(() => { loadBrandsAndTeam().then((b) => setBrands(b.brands), () => setBrands([])); }, []);
+
+  const names = useMemo(() => new Map(brands.map((b) => [b.slug, b.name])), [brands]);
+  const clientName = useCallback((slug: string) => names.get(slug) ?? slug, [names]);
+  const shown = useMemo(() => sortRows(filterRows(rows ?? [], { status: statusFilter, notGreen }, today), clientName), [rows, statusFilter, notGreen, today, clientName]);
+
+  const save = async (row: TrackingRow, field: Field | "clickup_task_id", raw: string | boolean | null, kind: ColumnDef["kind"] = "text", extra: Partial<TrackingRow> = {}) => {
+    let value: string | boolean | null;
+    try {
+      value = field === "clickup_task_id" ? raw : cellValue(kind, raw);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Check the value.");
+      return;
+    }
+    setError(null);
+    setRows((rs) => (rs ?? []).map((r) => (r.id === row.id ? { ...r, [field]: value, ...extra } : r)));
+    try {
+      await saveCell(row.id, field, value, extra);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The change could not be saved.");
+      void load();
+    }
+  };
+
+  const add = async () => {
+    if (!clientSlug) return;
+    setError(null);
+    try {
+      await addRow(month, clientSlug);
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The row could not be added.");
+    }
+  };
+
+  const remove = async (row: TrackingRow) => {
+    if (!(await confirm({ title: `Delete the row for ${rowLabel(row)}?`, description: "This removes the row from the tracking table. It cannot be undone.", actionLabel: "Delete" }))) return;
+    try {
+      await deleteRow(row.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The row could not be deleted.");
+    }
+    void load();
+  };
+
+  const renderCell = (row: TrackingRow, col: ColumnDef) => {
+    switch (col.kind) {
+      case "client":
+        return <span className="text-xs font-medium">{clientName(row.client_slug)}</span>;
+      case "asset":
+        return <AssetCell row={row} onOpen={setOpenAsset} onLink={(a) => void save(row, "clickup_task_id", a.clickup_task_id, "text", { asset_name: row.asset_name?.trim() ? row.asset_name : a.task_name })} />;
+      case "text":
+        return <TextCell row={row} col={col} onSave={(v) => void save(row, col.field, v, "text")} />;
+      case "date":
+        return <input type="date" aria-label={`${col.label} for ${rowLabel(row)}`} className={INPUT} value={(row[col.field] as string | null) ?? ""} onChange={(e) => void save(row, col.field, e.target.value, "date")} />;
+      case "select":
+        return (
+          <select aria-label={`${col.label} for ${rowLabel(row)}`} className={`${INPUT} cursor-pointer`} value={(row[col.field] as string | null) ?? ""} onChange={(e) => void save(row, col.field, e.target.value, "select")}>
+            <option value="">{col.label}</option>
+            {col.options!.map((o) => <option key={o} value={o}>{o}</option>)}
+          </select>
+        );
+      case "check":
+        return <input type="checkbox" aria-label={`${col.label} for ${rowLabel(row)}`} checked={!!row[col.field]} onChange={(e) => void save(row, col.field, e.target.checked, "check")} />;
+      case "reminder": {
+        const field = col.field as "reminder_3d" | "reminder_1d" | "reminder_today";
+        const checked = reminderChecked(row, field, col.days ?? 0, today);
+        const auto = row[field] === null;
+        return <input type="checkbox" aria-label={`${col.label} reminder for ${rowLabel(row)}`} title={auto ? "Follows the footage due date; tick or untick to set it by hand" : "Set by hand"} checked={checked} onChange={() => void save(row, field, !checked, "reminder")} />;
+      }
+    }
+  };
+
+  return (
+    <PageShell wide data-testid="creator-tracking-page">
+      <PageHeader title="Creator tracking" description="Every creator's progress after client approval, one row per creator per asset, like Ellie's sheet. Edit any cell in place." />
+      <div className="flex flex-wrap items-end gap-3 text-sm">
+        <label className="flex flex-col text-xs">Month
+          <input type="month" aria-label="Month" className="h-8 rounded border px-2 text-sm" value={month} onChange={(e) => e.target.value && setParam({ month: e.target.value })} />
+        </label>
+        <span className="pb-1 font-semibold" data-testid="tracking-month">{monthLabel(month)}</span>
+        <label className="flex flex-col text-xs">Status
+          <select aria-label="Status filter" className="h-8 rounded border px-2 text-sm" value={statusFilter} onChange={(e) => setParam({ status: e.target.value || null })}>
+            <option value="">All statuses</option>
+            {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+            <option value="__none">No status yet</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1 pb-1 text-xs">
+          <input type="checkbox" checked={notGreen} onChange={(e) => setParam({ notgreen: e.target.checked ? "1" : null })} /> Not green only
+        </label>
+        <div className="ml-auto flex items-center gap-2">
+          {!clientSlug && <span className="text-xs text-muted-foreground">Pick a client at the top to add a row.</span>}
+          <Button type="button" size="sm" variant="outline" disabled={!clientSlug} onClick={() => void add()}>Add row</Button>
+        </div>
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {loadError ? (
+        <ErrorState message={loadError} onRetry={() => void load()} />
+      ) : !rows ? (
+        <LoadingState label="Loading the tracking table" />
+      ) : shown.length === 0 ? (
+        <EmptyState title={rows.length ? "No rows match these filters." : `No creator rows in ${monthLabel(month)}${clientSlug ? ` for ${clientName(clientSlug)}` : ""}.`} description={rows.length ? undefined : "A row starts by itself when a creator is client approved, or add one by hand."} />
+      ) : (
+        <div className="max-h-[75vh] overflow-auto rounded-lg border" data-testid="tracking-table">
+          <table className="border-separate border-spacing-0 text-left text-xs" style={{ minWidth: COLUMNS.reduce((n, c) => n + c.width, 60) }}>
+            <thead className="sticky top-0 z-20">
+              <tr>
+                {COLUMNS.map((c) => (
+                  <th key={c.field} scope="col" style={{ width: c.width, minWidth: c.width, left: c.frozen ? FROZEN_LEFT.get(c.field) : undefined }} className={`border-b bg-muted px-1 py-2 font-semibold ${c.frozen ? "sticky z-30" : ""}`}>{c.label}</th>
+                ))}
+                <th scope="col" className="border-b bg-muted px-1"><span className="sr-only">Row actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((row) => (
+                <tr key={row.id} data-testid={`tracking-row-${row.id}`}>
+                  {COLUMNS.map((c) => {
+                    const tone = c.status ? cellTone(row, c.field, today) : null;
+                    return (
+                      <td key={c.field} data-testid={`cell-${row.id}-${c.field}`} data-tone={tone ?? undefined}
+                        style={{ width: c.width, minWidth: c.width, maxWidth: c.width, left: c.frozen ? FROZEN_LEFT.get(c.field) : undefined }}
+                        className={`border-b px-1 py-0.5 align-middle ${c.frozen ? "sticky z-10 bg-background" : ""} ${tone ? TONE_CLASS[tone] : ""}`}>
+                        {renderCell(row, c)}
+                      </td>
+                    );
+                  })}
+                  <td className="border-b px-1"><Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" aria-label={`Delete the row for ${rowLabel(row)}`} onClick={() => void remove(row)}>Delete</Button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="text-xs text-muted-foreground">{rows ? `${shown.length} of ${rows.length} ${rows.length === 1 ? "row" : "rows"}.` : ""} Green is done, amber is in progress, red is late. Reminder boxes tick themselves 3 days, 1 day and 0 days before footage is due; tick or untick to set them by hand.</p>
+      {dialog}
+      <OpenAssetPanel clickupTaskId={openAsset} onClose={closeAsset} />
+    </PageShell>
+  );
+}
