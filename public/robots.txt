@@ -8,9 +8,11 @@ Disallow: /approve/
 Disallow: /cast/
 Disallow: /locations-board/
 Disallow: /call-sheet/
+Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: Bingbot
@@ -23,9 +25,11 @@ Disallow: /approve/
 Disallow: /cast/
 Disallow: /locations-board/
 Disallow: /call-sheet/
+Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: Twitterbot
@@ -38,9 +42,11 @@ Disallow: /approve/
 Disallow: /cast/
 Disallow: /locations-board/
 Disallow: /call-sheet/
+Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: facebookexternalhit
@@ -53,9 +59,11 @@ Disallow: /approve/
 Disallow: /cast/
 Disallow: /locations-board/
 Disallow: /call-sheet/
+Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply
 
 User-agent: *
@@ -68,7 +76,9 @@ Disallow: /approve/
 Disallow: /cast/
 Disallow: /locations-board/
 Disallow: /call-sheet/
+Disallow: /brief/
 Disallow: /creatorapply
 Disallow: /actorapply
 Disallow: /crewapply
+Disallow: /invoice
 Disallow: /apply

@@ -4,7 +4,7 @@
 import { DashboardError, db, unwrap, unwrapOne } from "./api";
 import type { Prop, PropArgs, ReturnStatus } from "./propsModel";
 
-const PROP_COLUMNS = "id, name, store, price, return_status, client, at_studio, client_supplied, bin_number, notes, updated_at";
+const PROP_COLUMNS = "id, name, store, price, return_status, client, at_studio, client_supplied, bin_number, notes, updated_at, bin_id, quantity, condition, photo_path, checked_at";
 
 export function loadProps(): Promise<Prop[]> {
   return unwrap(db.from("props").select<Prop[]>(PROP_COLUMNS).order("name"));

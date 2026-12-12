@@ -6,6 +6,8 @@
 // the database sets that follow-up date when the delivery is recorded
 // (set_creator_assignment_delivery). Pure helpers only.
 
+import { extractTracking } from "@/lib/carrierTracking";
+
 export const FOOTAGE_DUE_DAYS = 5;
 export const CARRIER_SUGGESTIONS = ["UPS", "FedEx", "USPS", "DHL", "Amazon"] as const;
 
@@ -114,11 +116,22 @@ const TRACKING: Record<string, (n: string) => string> = {
   amazon: (n) => `https://track.amazon.com/tracking/${n}`,
 };
 
-/** The carrier's public tracking page. Opening it only reads; nothing is created at the carrier. */
+/**
+ * The carrier's public tracking page. Opening it only reads; nothing is created at the carrier.
+ * A typed carrier we know is used as typed; otherwise (no carrier, as in the whole creators lane,
+ * or one we do not know) the carrier is worked out from the number (US-021), and a number we
+ * cannot place goes to a universal lookup.
+ */
 export function trackingUrl(carrier: string | null, tracking: string | null): string | null {
-  if (!carrier || !tracking?.trim()) return null;
-  const build = TRACKING[carrier.toLowerCase().replace(/[^a-z0-9]/g, "")];
-  return build ? build(encodeURIComponent(tracking.trim())) : null;
+  if (!tracking?.trim()) return null;
+  const build = carrier ? TRACKING[carrier.toLowerCase().replace(/[^a-z0-9]/g, "")] : undefined;
+  if (build) return build(encodeURIComponent(tracking.trim()));
+  return extractTracking(tracking)[0]?.url ?? null;
+}
+
+/** The carrier to show: as typed, else detected from the number. */
+export function carrierName(carrier: string | null, tracking: string | null): string | null {
+  return carrier?.trim() || extractTracking(tracking)[0]?.carrier || null;
 }
 
 export interface ShipmentFilters {
@@ -187,4 +200,37 @@ export function formToStudioArgs(f: StudioForm): StudioArgs {
     p_client_slug: f.client_slug, p_description: d, p_carrier: blank(f.carrier), p_tracking_number: blank(f.tracking_number),
     p_shipped_at: f.shipped_at || null, p_expected_delivery_at: f.expected_delivery_at || null, p_actor_assignment_id: f.actor_assignment_id || null,
   };
+}
+
+// ---------------------------------------------------------------- calendar view (US-035)
+
+export type ShipmentEventKind = "expected" | "delivered" | "footage_due";
+
+export const EVENT_LABELS: Record<ShipmentEventKind, string> = { expected: "Expected", delivered: "Delivered", footage_due: "Footage due" };
+
+export interface ShipmentEvent {
+  date: string;
+  kind: ShipmentEventKind;
+  row: ShipmentRow;
+}
+
+const EVENT_ORDER: Record<ShipmentEventKind, number> = { expected: 0, delivered: 1, footage_due: 2 };
+
+/**
+ * Calendar entries by day for both lanes: the ETA (expected date) while a
+ * shipment is not delivered yet, the delivered date, and a creator's footage
+ * due date. Within a day: expected, then delivered, then footage due, then by
+ * recipient.
+ */
+export function shipmentEventsByDay(rows: ShipmentRow[]): Map<string, ShipmentEvent[]> {
+  const events: ShipmentEvent[] = [];
+  for (const row of rows) {
+    if (row.expectedDeliveryAt && !row.deliveredAt) events.push({ date: row.expectedDeliveryAt, kind: "expected", row });
+    if (row.deliveredAt) events.push({ date: row.deliveredAt, kind: "delivered", row });
+    if (row.footageDueAt) events.push({ date: row.footageDueAt, kind: "footage_due", row });
+  }
+  events.sort((a, b) => a.date.localeCompare(b.date) || EVENT_ORDER[a.kind] - EVENT_ORDER[b.kind] || a.row.recipient.localeCompare(b.row.recipient));
+  const out = new Map<string, ShipmentEvent[]>();
+  for (const e of events) out.set(e.date, [...(out.get(e.date) ?? []), e]);
+  return out;
 }

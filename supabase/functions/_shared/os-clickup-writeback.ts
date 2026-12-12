@@ -6,7 +6,10 @@
 // OFF BY DEFAULT. A row is written only when all of these hold; otherwise it is marked held and
 // ClickUp is not called at all:
 //   * CLICKUP_WRITEBACK_ENABLED is "true";
-//   * the task's ClickUp list id is in CLICKUP_WRITEBACK_LIST_IDS (comma separated, empty by default);
+//   * the task's ClickUp list is allowed by CLICKUP_WRITEBACK_LIST_IDS (comma separated, empty by
+//     default): a numeric list id, or the word project-views, which allows every "{Client} Project
+//     View" list of the Client Operations space (the production lists where assets live, the same
+//     rule as os_tasks.is_asset), so a new client's list is covered without changing the secret;
 //   * clickup-write-guard.ts allows the list (on staging that also needs CLICKUP_WRITE_ALLOWED_LIST_IDS).
 //
 // What is written:
@@ -54,6 +57,7 @@ import {
   FIELD_COLUMNS,
   FIELDS,
   findField,
+  isAssetList,
   isEditableFieldType,
   msToDate,
   msToIso,
@@ -72,6 +76,8 @@ export const DEFAULT_RATE_LIMIT_WAIT_MS = 60_000;
 
 export const HELD_OFF = "held: write-back is off (CLICKUP_WRITEBACK_ENABLED is not true)";
 export const HELD_LIST = "held: this ClickUp list is not in CLICKUP_WRITEBACK_LIST_IDS";
+/** The CLICKUP_WRITEBACK_LIST_IDS word that allows every client Project View list. */
+export const PROJECT_VIEWS = "project-views";
 export const HELD_GUARD = "held: ClickUp writes are blocked in this environment for this list";
 
 export type Kind = "status" | "assignees" | "due_date" | "description" | "priority" | "start_date" | "custom_field" | "comment" | "decision";
@@ -86,6 +92,7 @@ export interface OutboxRow {
   field: string;
   payload: Record<string, unknown>;
   app_changed_at: string;
+  changed_by?: string | null;
   state: string;
   attempts: number;
   clickup_ref?: string | null;
@@ -96,22 +103,32 @@ export interface OutboxRow {
 export interface WritebackConfig {
   enabled: boolean;
   listIds: ReadonlySet<string>;
+  /** CLICKUP_WRITEBACK_LIST_IDS has the word project-views: every client Project View list is allowed. */
+  projectViews: boolean;
   guard: ClickUpWritePolicy;
   token: string | null;
 }
 
 export function writebackConfig(env: Env): WritebackConfig {
   const enabled = (env("CLICKUP_WRITEBACK_ENABLED") ?? "").trim().toLowerCase() === "true";
-  const listIds = new Set(
-    (env("CLICKUP_WRITEBACK_LIST_IDS") ?? "").split(",").map((s) => s.trim()).filter((s) => /^\d+$/.test(s)),
-  );
-  return { enabled, listIds, guard: clickUpWritePolicy(env), token: env("CLICKUP_API_TOKEN") || null };
+  const entries = (env("CLICKUP_WRITEBACK_LIST_IDS") ?? "").split(",").map((s) => s.trim().toLowerCase());
+  const listIds = new Set(entries.filter((s) => /^\d+$/.test(s)));
+  const projectViews = entries.includes(PROJECT_VIEWS);
+  return { enabled, listIds, projectViews, guard: clickUpWritePolicy(env), token: env("CLICKUP_API_TOKEN") || null };
+}
+
+/** Where a task sits in ClickUp, from its os_tasks row: needed for the project-views rule. */
+export interface ListPlace {
+  spaceId?: string | null;
+  listName?: string | null;
 }
 
 /** Why a row for this list must not be written, or null when it may be. */
-export function holdReason(cfg: WritebackConfig, listId: string | null | undefined): string | null {
+export function holdReason(cfg: WritebackConfig, listId: string | null | undefined, place: ListPlace = {}): string | null {
   if (!cfg.enabled) return HELD_OFF;
-  if (!listId || !cfg.listIds.has(String(listId))) return HELD_LIST;
+  const named = !!listId && cfg.listIds.has(String(listId));
+  const projectView = !!listId && cfg.projectViews && isAssetList(String(place.spaceId ?? ""), String(place.listName ?? ""));
+  if (!named && !projectView) return HELD_LIST;
   if (!mayWriteToList(cfg.guard, listId)) return HELD_GUARD;
   return null;
 }
@@ -170,12 +187,18 @@ export interface ClickUpClient {
 export function clickupClient(token: string, fetchFn: FetchLike, nowMs: () => number = Date.now): ClickUpClient {
   return {
     async request(method, path, body) {
-      const res = await fetchFn(`${CLICKUP_API}${path}`, {
-        method,
-        headers: { Authorization: token, "Content-Type": "application/json" },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
       const where = `${method} ${path.split("?")[0]}`;
+      let res: Response;
+      try {
+        res = await fetchFn(`${CLICKUP_API}${path}`, {
+          method,
+          headers: { Authorization: token, "Content-Type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+          redirect: "error",
+        });
+      } catch {
+        throw new Error(`ClickUp transport failure for ${where}`);
+      }
       if (res.status === 429) {
         await res.body?.cancel();
         const reset = Number(res.headers.get("x-ratelimit-reset"));
@@ -191,8 +214,12 @@ export function clickupClient(token: string, fetchFn: FetchLike, nowMs: () => nu
         await res.body?.cancel();
         throw new ClickUpHttpError(res.status, where);
       }
-      const text = await res.text();
-      return text ? JSON.parse(text) : {};
+      try {
+        const text = await res.text();
+        return text ? JSON.parse(text) : {};
+      } catch {
+        throw new Error(`ClickUp response could not be read for ${where}`);
+      }
     },
   };
 }
@@ -474,7 +501,15 @@ async function sendRow(ctx: RunContext, row: OutboxRow): Promise<{ outcome: Outc
 
   if (row.kind === "comment" || row.kind === "decision") {
     if (row.clickup_ref) return { outcome: "noop", clickupUpdatedMs: null, ref: row.clickup_ref };
-    const res = await ctx.cu.request("POST", `/task/${id}/comment`, { comment_text: commentText(row), notify_all: false });
+    let res: Record<string, unknown>;
+    try {
+      res = await ctx.cu.request("POST", `/task/${id}/comment`, { comment_text: commentText(row), notify_all: false });
+    } catch (err) {
+      if (err instanceof ClickUpRateLimited) throw err;
+      if (err instanceof ClickUpHttpError && err.status < 500 && err.status !== 408) throw err;
+      // The POST may have reached ClickUp. A second POST could publish a duplicate.
+      throw new Permanent("ClickUp could not confirm the comment. Check the task in ClickUp before retrying.");
+    }
     const ref = str(res.id);
     // Keep ClickUp's comment id as soon as the POST succeeds, in its own update, so a later failure
     // (the GET below, or the final stamp) retries as a no-op instead of posting the comment again.
@@ -621,18 +656,17 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
   const taskIds = [...new Set(rows.map((r) => r.task_id).filter((t): t is string => !!t))];
   const tasks = new Map<string, Record<string, unknown>>();
   if (taskIds.length > 0) {
-    const { data: t, error: te } = await db.from("os_tasks").select("id, clickup_list_id, read_only").in("id", taskIds);
+    const { data: t, error: te } = await db.from("os_tasks").select("id, clickup_list_id, clickup_list_name, clickup_space_id, read_only").in("id", taskIds);
     if (te) throw new Error(`os_tasks read failed: ${te.message}`);
     for (const r of t ?? []) tasks.set(String(r.id), r);
   }
 
-  const ctx: RunContext = {
-    db,
-    cu: clickupClient(cfg.token ?? "", fetchFn),
-    nowMs,
-    members: null,
-    ownWrites: new Map(),
-  };
+  const contexts = new Map<string | null, RunContext>();
+  const ownWrites = new Map<string, number | null>();
+  if (cfg.token) {
+    contexts.set(null, { db, cu: clickupClient(cfg.token, fetchFn), nowMs, members: null, ownWrites });
+  }
+  const actorsWithoutConnection = new Set<string>();
 
   for (const row of rows) {
     const task = row.task_id ? tasks.get(row.task_id) : undefined;
@@ -642,7 +676,7 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
       continue;
     }
     const listId = str(task?.clickup_list_id) ?? row.clickup_list_id;
-    const held = holdReason(cfg, listId);
+    const held = holdReason(cfg, listId, { spaceId: str(task?.clickup_space_id), listName: str(task?.clickup_list_name) });
     if (held) {
       await update(db, row.id, { state: "held", last_error: held, clickup_list_id: listId });
       counts.held++;
@@ -652,7 +686,22 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
 
     const attempts = (row.attempts ?? 0) + 1;
     try {
-      if (!cfg.token) throw new Error("CLICKUP_API_TOKEN is not set");
+      const actor = row.changed_by ?? null;
+      if (actor && !contexts.has(actor) && !actorsWithoutConnection.has(actor)) {
+        const { data: connections, error: connectionError } = await db.rpc("os_clickup_token_for_actor", { p_user_id: actor });
+        if (connectionError) throw new Error("Could not load the actor's ClickUp connection");
+        const connection = connections?.[0];
+        if (connection) {
+          if (typeof connection.token !== "string" || !connection.token) {
+            throw new Error("The actor's ClickUp connection has no Vault token");
+          }
+          contexts.set(actor, { db, cu: clickupClient(connection.token, fetchFn), nowMs, members: null, ownWrites });
+        } else {
+          actorsWithoutConnection.add(actor);
+        }
+      }
+      const ctx = contexts.get(actor) ?? contexts.get(null);
+      if (!ctx) throw new Error("CLICKUP_API_TOKEN is not set");
       const r = await sendRow(ctx, row);
       if (r.outcome === "clash") {
         await update(db, row.id, { state: "clash", attempts, last_error: "ClickUp changed this later; ClickUp's value was kept" });
@@ -687,11 +736,11 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
     }
   }
 
-  const blocked = !cfg.enabled ? "off" : cfg.listIds.size === 0 ? "no lists allowed" : cfg.guard.blocked ? `ClickUp writes blocked (${cfg.guard.reason})` : null;
+  const blocked = !cfg.enabled ? "off" : cfg.listIds.size === 0 && !cfg.projectViews ? "no lists allowed" : cfg.guard.blocked ? `ClickUp writes blocked (${cfg.guard.reason})` : null;
   const { error: se } = await db.from("os_clickup_writeback_state").upsert([{
     id: true,
     enabled: cfg.enabled,
-    allowed_list_ids: [...cfg.listIds],
+    allowed_list_ids: cfg.projectViews ? [PROJECT_VIEWS, ...cfg.listIds] : [...cfg.listIds],
     blocked_reason: blocked,
     last_run_at: new Date(nowMs).toISOString(),
     last_counts: counts,

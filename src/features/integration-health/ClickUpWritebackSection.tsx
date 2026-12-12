@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { fmtWhen } from "@/lib/formatters";
-import { COUNT_LABELS, FIELD_LABEL, isOverview, type WritebackOverview } from "./writebackModel";
+import { allowedListsText, COUNT_LABELS, FIELD_LABEL, isOverview, type WritebackOverview } from "./writebackModel";
 
 const show = (v: string | null) => (v === null || v === "" ? "empty" : v);
 
@@ -45,7 +45,7 @@ export function ClickUpWritebackSection({ refresh }: { refresh?: string }) {
         <>
           {data.enabled ? (
             <p className="text-sm" data-testid="clickup-writeback-banner">
-              Write-back is on for {data.allowedListIds.length === 0 ? "no lists" : `ClickUp list ${data.allowedListIds.join(", ")}`}.
+              Write-back is on for {allowedListsText(data.allowedListIds)}.
               {data.blockedReason ? ` ${data.blockedReason}.` : ""} Changes on any other list are held.
             </p>
           ) : (
@@ -78,6 +78,7 @@ export function ClickUpWritebackSection({ refresh }: { refresh?: string }) {
             </ul>
           )}
           <h3 className="text-sm font-semibold">Recent clashes</h3>
+          <p className="text-[12px] text-muted-foreground">A clash is a field changed in both places. The later change wins; when ClickUp's is later, ClickUp is kept and the app takes its value.</p>
           {data.clashes.length === 0 ? (
             <p className="text-sm text-muted-foreground">No changes made in both places.</p>
           ) : (

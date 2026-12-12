@@ -12,6 +12,7 @@ import { MemoryRouter, Navigate, Route, Routes } from "react-router-dom";
 
 const marker = (name: string) => ({ default: () => <div data-testid={`page-${name}`}>{name}</div> });
 vi.mock("@/features/dashboard/ProductionCalendarPage", () => marker("production-calendar"));
+vi.mock("@/features/dashboard/ProductionOverviewPage", () => marker("production-overview"));
 vi.mock("@/features/dashboard/CastingPage", () => marker("casting"));
 vi.mock("@/pages/OverviewPage", () => marker("overview"));
 vi.mock("@/pages/AnalyticsPage", () => marker("analytics"));
@@ -84,8 +85,8 @@ describe("section model", () => {
   it("has the eight tabbed sections with the agreed tabs", () => {
     expect(SECTIONS.map((s) => s.label)).toEqual(["Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Admin"]);
     const labels = (id: string) => SECTIONS.find((s) => s.id === id)!.tabs.map((t) => t.label);
-    expect(labels("production")).toEqual(["Production calendar", "Call sheets", "Casting", "Actors", "Actor applications", "Crew", "Crew applications", "Locations", "Props", "Shipments"]);
-    expect(labels("talent")).toEqual(["Creators", "Applications", "Creator pipeline", "Approval boards"]);
+    expect(labels("production")).toEqual(["Overview", "Production calendar", "Call sheets", "Casting", "Actors", "Actor applications", "Crew", "Crew applications", "Invoices", "Props", "Products", "Bins", "Shipments", "Locations (optional reference)"]);
+    expect(labels("talent")).toEqual(["Tracking", "Calendar", "Creators", "Applications", "Creator pipeline", "Approval boards"]);
     expect(labels("creative")).toEqual([
       "Overview", "Agency overview", "Creatives", "Analytics", "Creative Rotation", "Creative Diversity", "Landing Pages",
       "Creative Library", "Tagging", "Matrix", "Reports", "Briefs",
@@ -266,10 +267,11 @@ describe("role gating", () => {
 
 describe("tabs", () => {
   it("opens the first tab from the section address and from an unknown tab", async () => {
+    // US-039: Overview is the Production landing tab.
     renderAt("/builder/production");
-    expect(await screen.findByTestId("page-production-calendar")).toBeTruthy();
+    expect(await screen.findByTestId("page-production-overview")).toBeTruthy();
     renderAt("/builder/production/not-a-tab");
-    expect(await screen.findAllByTestId("page-production-calendar")).toBeTruthy();
+    expect(await screen.findAllByTestId("page-production-overview")).toBeTruthy();
   });
 
   it("marks the open tab and links each tab to its address", async () => {

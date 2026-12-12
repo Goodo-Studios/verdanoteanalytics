@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, Loader2, Plus, Star, Trash2, Vault, Search, X } from "lucide-react";
+import { Download, LayoutGrid, Loader2, Plus, Star, Trash2, Vault, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { EmptyState, LoadingState, PageHeader, PageShell } from "@/components/page-kit";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useScrollRestoration } from "@/hooks/useScrollRestoration";
 import { InspirationCard } from "./components/InspirationCard";
 import { CaptureModal } from "./components/CaptureModal";
+import { BulkAddToBoardModal } from "./components/BulkAddToBoardModal";
 import {
   FilterToolbar,
   type VaultMediaTypeFilter,
@@ -85,6 +86,7 @@ export default function LibraryPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [bulkBoardOpen, setBulkBoardOpen] = useState(false);
   const [pollingIds, setPollingIds] = useState<string[]>([]);
 
   // Filters/search/sort live in the URL (not plain useState) so they survive
@@ -722,6 +724,16 @@ export default function LibraryPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                className="rounded-full"
+                onClick={() => setBulkBoardOpen(true)}
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                Add to board
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 className="rounded-full border-destructive/50 text-destructive"
                 onClick={() => setConfirmDelete(true)}
               >
@@ -735,6 +747,13 @@ export default function LibraryPage() {
           )}
         </div>
       )}
+
+      <BulkAddToBoardModal
+        itemIds={[...selectedIds]}
+        open={bulkBoardOpen}
+        onOpenChange={setBulkBoardOpen}
+        onDone={clearSelection}
+      />
 
       <AlertDialog
         open={pendingDeleteId !== null}

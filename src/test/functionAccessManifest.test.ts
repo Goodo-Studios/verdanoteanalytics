@@ -8,7 +8,8 @@
  *   - a "service" function gates on the service-role key;
  *   - a "secret" function checks a secret, signature or API key;
  *   - an "account-scoped" function either checks account ownership or reads through
- *     the caller's own session so row rules apply (`rls: true`).
+ *     the caller's own session so row rules apply (`rls: true`). An own-session
+ *     function verifies the session and scopes every operation to that login.
  * The live check that a client token is actually refused is
  * scripts/staging-client-wall-functions.mjs (it reads the same file).
  */
@@ -45,13 +46,8 @@ describe("function access manifest", () => {
     expect(Object.keys(manifest).sort()).toEqual(deployed);
   });
 
-  it("covers all 88 functions today (Slack import, vault-ads and quick-save removed 2026-11-15; Ad Studio functions added)", () => {
-    // 83 + clickup-os-sync and clickup-webhook (OS-007) + clickup-writeback (OS-017) + client-invite (OS-021)
-    // + cleanup-application-uploads (security close-out) - the 3 Slack import functions (audit 0.3)
-    // - vault-ads (audit 2.3) - quick-save (retired, audit 4.1) + ad-studio-generate (Ad Studio US-004)
-    // + ad-studio-reference-describe and ad-studio-reference-import (Ad Studio US-010)
-    // + ad-studio-reference-search (Ad Studio US-011).
-    expect(deployed).toHaveLength(88);
+  it("covers all 92 functions today", () => {
+    expect(deployed).toHaveLength(92);
   });
 
   it("the Ad Studio functions that spend Gemini or embedding budget or fetch other sites are staff-only", () => {
@@ -119,7 +115,16 @@ describe("function access manifest", () => {
         });
       }
     }
-    if (entry.class === "account-scoped") {
+    if (entry.class === "account-scoped" && entry.gate === "own-session") {
+      it("verifies the session and uses its login ID for all connection operations", () => {
+        const handler = readFileSync(join(functionsDir, name, "handler.ts"), "utf8");
+        expect(source(name)).toMatch(/auth\.getUser\(jwt\)/);
+        expect(handler).toMatch(/const userId = await deps\.userId\(jwt\);\s*if \(!userId\)/);
+        for (const operation of ["status", "connect", "disconnect"]) {
+          expect(handler).toContain(`deps.${operation}(userId`);
+        }
+      });
+    } else if (entry.class === "account-scoped") {
       it("checks account ownership or relies on row rules", () => {
         const ok = entry.rls === true || OWNERSHIP_GATES.some((g) => g.test(source(name))) || /get_user_role/.test(source(name));
         expect(ok, `${name} neither checks ownership nor reads through the caller's session`).toBe(true);

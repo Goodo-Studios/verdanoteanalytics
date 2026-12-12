@@ -75,3 +75,20 @@ export function splitActorVotes(votes: ActorVote[], rows: CastingRow[]): { appro
   const sorted = [...votes].sort((a, b) => b.voted_at.localeCompare(a.voted_at)).map((v) => ({ ...v, row: byId.get(v.assignment_id) }));
   return { approved: sorted.filter((v) => v.vote === "up"), passed: sorted.filter((v) => v.vote === "down") };
 }
+
+// --------------------------------------------------------------- casting board (US-037)
+
+export const CLOSED_CASTING_STAGES: readonly string[] = ["declined", "passed"];
+
+/** The casting board's columns: every actor stage in casting order; Declined and Passed only when closed castings are shown. */
+export function castingBoardStages(showClosed: boolean): readonly string[] {
+  return ACTOR_STAGES.map((s) => s.value as string).filter((v) => showClosed || !CLOSED_CASTING_STAGES.includes(v));
+}
+
+/** Castings per board column, by actor name. A stage the board does not show is left out. */
+export function groupCastings(rows: CastingRow[], stages: readonly string[]): Map<string, CastingRow[]> {
+  const out = new Map<string, CastingRow[]>(stages.map((s) => [s, []]));
+  for (const r of rows) out.get(r.stage)?.push(r);
+  for (const list of out.values()) list.sort((a, b) => (a.actors?.name ?? "").localeCompare(b.actors?.name ?? ""));
+  return out;
+}

@@ -8,6 +8,8 @@
  * - The actor page saves the profile through saveActor (dog owner is yes, no or
  *   not asked), lists castings read only with links to the client page, and
  *   shows media through signed links.
+ * - US-031: "Cast onto shoot" on the actor page casts them onto an upcoming
+ *   shoot in one step, warning first about a booking that day.
  * The row rules are in supabase/tests/dashboard_actors_page_test.sql.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -20,6 +22,8 @@ const loadActorDetail = vi.fn();
 const saveActor = vi.fn();
 const createActor = vi.fn();
 const loadBrandsAndTeam = vi.fn();
+const production = vi.hoisted(() => ({ loadUpcomingShoots: vi.fn(), loadBookingsOn: vi.fn(), castActorOntoShoot: vi.fn() }));
+vi.mock("@/features/dashboard/productionApi", () => production);
 
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/builder" }));
 vi.mock("@/features/dashboard/rosterApi", () => ({
@@ -61,7 +65,10 @@ const record = (extra: Partial<ActorRecord> = {}): ActorRecord => ({
 });
 
 beforeEach(() => {
-  for (const f of [loadActorRoster, loadActorDetail, saveActor, createActor, loadBrandsAndTeam]) f.mockReset();
+  for (const f of [loadActorRoster, loadActorDetail, saveActor, createActor, loadBrandsAndTeam, ...Object.values(production)]) f.mockReset();
+  production.loadUpcomingShoots.mockResolvedValue([]);
+  production.loadBookingsOn.mockResolvedValue([]);
+  production.castActorOntoShoot.mockResolvedValue(undefined);
   loadActorRoster.mockResolvedValue({ actors: ROSTER, castings: [{ id: "x1", actor_id: "a1", client_slug: "harbor", stage: "booked" }] });
   loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "harbor", name: "Harbor Home", active: true, does_creators: false }], users: [] });
   loadActorDetail.mockResolvedValue({
@@ -161,6 +168,34 @@ describe("Actor page", () => {
     expect(within(dialog).getByText("Delete Photo 1?")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("casts the actor onto an upcoming shoot in one step, warning first about a booking that day", async () => {
+    production.loadUpcomingShoots.mockResolvedValue([
+      { id: "ss", client_slug: "smokeshow", shoot_date: "2026-12-15", location: "Loft", clients: { name: "Smokeshow" } },
+      { id: "sb", client_slug: "bearaby", shoot_date: "2026-12-15", location: null, clients: { name: "Bearaby" } },
+    ]);
+    production.loadBookingsOn.mockResolvedValue([{ assignment_id: "x9", actor_id: "a1", actor_name: "Indigo Reyes", client_slug: "bearaby", shoot_id: "sb", shoot_date: "2026-12-15" }]);
+    renderDetail();
+    const box = await screen.findByTestId("cast-onto-shoot");
+    await waitFor(() => expect(within(box).getByText(/Smokeshow, Loft/)).toBeTruthy());
+    fireEvent.change(within(box).getByLabelText("Cast onto shoot"), { target: { value: "ss" } });
+    expect((await within(box).findByRole("note")).textContent).toBe("Double-booking: Indigo Reyes is already booked with Bearaby that day.");
+    fireEvent.click(within(box).getByRole("button", { name: "Cast onto shoot" }));
+    await waitFor(() => expect(production.castActorOntoShoot).toHaveBeenCalledWith("a1", "ss"));
+    expect((await screen.findByRole("status")).textContent).toMatch(/Indigo Reyes cast onto the Smokeshow shoot/);
+    expect(loadActorDetail).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not offer to cast onto a shoot the actor is already on", async () => {
+    production.loadUpcomingShoots.mockResolvedValue([{ id: "sb", client_slug: "bearaby", shoot_date: "2026-12-15", location: null, clients: { name: "Bearaby" } }]);
+    production.loadBookingsOn.mockResolvedValue([{ assignment_id: "x9", actor_id: "a1", actor_name: "Indigo Reyes", client_slug: "bearaby", shoot_id: "sb", shoot_date: "2026-12-15" }]);
+    renderDetail();
+    const box = await screen.findByTestId("cast-onto-shoot");
+    await waitFor(() => expect(within(box).getByText(/Bearaby/)).toBeTruthy());
+    fireEvent.change(within(box).getByLabelText("Cast onto shoot"), { target: { value: "sb" } });
+    expect(await within(box).findByText("Indigo Reyes is already confirmed on this shoot.")).toBeTruthy();
+    expect((within(box).getByRole("button", { name: "Cast onto shoot" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("saves the profile", async () => {

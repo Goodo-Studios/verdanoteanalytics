@@ -10,7 +10,8 @@
 //   - no token, a malformed token, an unknown token: 404 and nothing in the body;
 //   - a token of one link used for another link's person: refused, no vote written;
 //   - a creators token on the casting side and the reverse: 404;
-//   - revoked and expired: 410 and no board data;
+//   - revoked: 410 and no board data; a link with a past expiry date still opens (US-005,
+//     links never expire);
 //   - a live token: only the allowed keys (no email, phone, address, storage path, token);
 //   - anonymous and a client login read no link, vote or registry table directly and cannot call
 //     the database functions;
@@ -174,11 +175,11 @@ try {
   check("a creators token on the casting side is 404", (await call({ type: "casting", action: "get", token: boards.creatorsA.token })).status === 404);
   check("a casting token on the approval side is 404", (await call({ type: "approval", action: "get", token: boards.actorsA.token })).status === 404);
 
-  // Revoked and expired.
+  // Revoked. A past expiry date no longer closes a link (US-005).
   const rev = await call({ type: "approval", action: "get", token: boards.revoked.token });
   check("a revoked link is 410 with no data", rev.status === 410 && !rev.text.includes("people"), `status=${rev.status}`);
   const exp = await call({ type: "approval", action: "get", token: boards.expired.token });
-  check("an expired link is 410 with no data", exp.status === 410 && !exp.text.includes("people"), `status=${exp.status}`);
+  check("a link with a past expiry date still opens (links never expire)", exp.status === 200 && exp.text.includes("people"), `status=${exp.status}`);
   check("a revoked link takes no vote", (await call({ type: "approval", action: "vote", token: boards.revoked.token, assignment_id: ids.ca[0], vote: "up" })).status === 410);
 
   // Votes: own person works, the other link's person does not.

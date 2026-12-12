@@ -1,7 +1,7 @@
 -- Public application uploads: byte caps, the discard marker and the cleanup candidates
 -- (migration 20261208100003). Run with the local stack:  supabase test db
 --
--- Checks: a draft cannot reserve more than 1 GiB in total and one address not more than 3 GiB in
+-- Checks: a draft cannot reserve more than 4000 MB in total and one address not more than 12000 MB in
 -- 24 hours; a submit dropped as a repeat of a pending email marks the draft discarded; the cleanup
 -- candidates are the expired never-submitted drafts (after the 3 hour grace) and the discarded ones,
 -- never a draft with an application, never one an application video points into; marking refuses an
@@ -31,14 +31,14 @@ CREATE TEMP TABLE ids AS SELECT
 UPDATE public.public_application_drafts SET created_at = now() - interval '1 minute';
 
 -- ---------------------------------------------------------------- byte caps (1-8)
-SELECT is((SELECT count(*)::int FROM generate_series(1, 4) g
-            WHERE public.public_application_reserve_file((SELECT cap_draft FROM ids), 'creator', 'video', 262144000, 'video/mp4') ->> 'status' = 'ok'), 4,
-  'four 250 MB videos fit in one draft');
-SELECT is(public.public_application_reserve_file((SELECT cap_draft FROM ids), 'creator', 'video', 262144000, 'video/mp4') ->> 'status', 'too_large',
-  'a fifth would pass 1 GiB for the draft and is refused');
-SELECT is(public.public_application_reserve_file((SELECT cap_draft FROM ids), 'creator', 'video', 1000, 'video/mp4') ->> 'status', 'ok',
-  'a small file still fits under the cap');
-SELECT is((SELECT reserved_bytes FROM public.public_application_drafts WHERE id = (SELECT cap_draft FROM ids)), 4 * 262144000::bigint + 1000,
+SELECT is((SELECT count(*)::int FROM generate_series(1, 8) g
+            WHERE public.public_application_reserve_file((SELECT cap_draft FROM ids), 'creator', 'video', 524288000, 'video/mp4') ->> 'status' = 'ok'), 8,
+  'eight 500 MB videos fit in one draft');
+SELECT is(public.public_application_reserve_file((SELECT cap_draft FROM ids), 'creator', 'headshot', 1000, 'image/jpeg') ->> 'status', 'too_large',
+  'one more file would pass 4000 MB for the draft and is refused');
+SELECT is(public.public_application_reserve_file((SELECT keep_app FROM ids), 'creator', 'video', 524288001, 'video/mp4') ->> 'status', 'too_large',
+  'a video over 500 MB is refused');
+SELECT is((SELECT reserved_bytes FROM public.public_application_drafts WHERE id = (SELECT cap_draft FROM ids)), 8 * 524288000::bigint,
   'the draft records the bytes reserved');
 
 CREATE TEMP TABLE addr AS SELECT n, public.public_application_begin('creator', 'cl-ip-quota') AS d FROM generate_series(1, 4) n;
@@ -47,20 +47,20 @@ DO $$
 DECLARE r record; i integer;
 BEGIN
   FOR r IN SELECT d FROM addr WHERE n <= 3 ORDER BY n LOOP
-    FOR i IN 1..4 LOOP
-      PERFORM public.public_application_reserve_file(r.d, 'creator', 'video', 262144000, 'video/mp4');
+    FOR i IN 1..8 LOOP
+      PERFORM public.public_application_reserve_file(r.d, 'creator', 'video', 524288000, 'video/mp4');
     END LOOP;
   END LOOP;
 END $$;
-SELECT is((SELECT sum(reserved_bytes) FROM public.public_application_drafts WHERE ip_hash = 'cl-ip-quota')::bigint, 3 * 4 * 262144000::bigint,
-  'three drafts from one address take 3 x 1000 MB');
+SELECT is((SELECT sum(reserved_bytes) FROM public.public_application_drafts WHERE ip_hash = 'cl-ip-quota')::bigint, 3 * 8 * 524288000::bigint,
+  'three drafts from one address take 3 x 4000 MB');
 SELECT diag(format('address bytes before the fourth draft: %s over %s drafts', (SELECT sum(reserved_bytes) FROM public.public_application_drafts WHERE ip_hash = 'cl-ip-quota'), (SELECT count(*) FROM public.public_application_drafts WHERE ip_hash = 'cl-ip-quota')));
-SELECT is(public.public_application_reserve_file((SELECT d FROM addr WHERE n = 4), 'creator', 'video', 262144000, 'video/mp4') ->> 'status', 'quota',
-  'the next draft from the same address passes 3 GiB in 24 hours and is refused');
+SELECT is(public.public_application_reserve_file((SELECT d FROM addr WHERE n = 4), 'creator', 'video', 524288000, 'video/mp4') ->> 'status', 'quota',
+  'the next draft from the same address passes 12000 MB in 24 hours and is refused');
 UPDATE public.public_application_drafts SET created_at = now() - interval '2 days' WHERE ip_hash = 'cl-ip-quota' AND id <> (SELECT d FROM addr WHERE n = 4);
-SELECT is(public.public_application_reserve_file((SELECT d FROM addr WHERE n = 4), 'creator', 'video', 262144000, 'video/mp4') ->> 'status', 'ok',
+SELECT is(public.public_application_reserve_file((SELECT d FROM addr WHERE n = 4), 'creator', 'video', 524288000, 'video/mp4') ->> 'status', 'ok',
   'the address is free again once the old drafts are more than 24 hours old');
-SELECT is(public.public_application_reserve_file((SELECT keep_app FROM ids), 'creator', 'video', 262144000, 'video/mp4') ->> 'status', 'ok',
+SELECT is(public.public_application_reserve_file((SELECT keep_app FROM ids), 'creator', 'video', 524288000, 'video/mp4') ->> 'status', 'ok',
   'another address is not affected');
 
 -- ---------------------------------------------------------------- discard marker (9-10)

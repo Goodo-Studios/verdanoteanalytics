@@ -164,6 +164,68 @@ function setup(rows: Row[], extra: { tasks?: Row[]; outboxSent?: Row[] } = {}) {
 
 const one = (db: ReturnType<typeof setup>, id: unknown) => db.table("os_clickup_outbox").find((r) => r.id === id)!;
 
+Deno.test("writeback attributes each actor's changes and keeps unconnected client comments on the shared account", async () => {
+  const db = setup([
+    outbox({ changed_by: "u-ava" }),
+    outbox({ changed_by: "u-sam", kind: "comment", field: "comment", payload: { thread: "client", author: "Sam", body: "Approved" } }),
+    outbox({ changed_by: "u-nomember", kind: "comment", field: "comment", payload: { thread: "client", author: "Guest", body: "Looks good" } }),
+    outbox({ changed_by: null, kind: "comment", field: "comment", payload: { thread: "internal", author: "Staff", body: "Ready" } }),
+    outbox({ changed_by: "u-ava", kind: "decision", field: "decision", payload: { author: "Ava", decision: "approved" } }),
+  ]);
+  const lookups: unknown[] = [];
+  db.supabase.rpc = (fn, args) => {
+    assertEquals(fn, "os_clickup_token_for_actor");
+    const actor = args.p_user_id;
+    lookups.push(actor);
+    const data = actor === "u-ava" || actor === "u-sam" ? [{ token: `fixture-${actor}` }] : [];
+    return Promise.resolve({ data, error: null });
+  };
+  const cu = fakeCu({ t1: cuTask("t1") });
+  const mutations: Array<[string, string | null]> = [];
+  const counts = await runWriteback(db.supabase, envOf({ ...ON, CLICKUP_API_TOKEN: "fixture-shared" }), (url, init) => {
+    if (init?.method !== "GET") mutations.push([init?.method ?? "", new Headers(init?.headers).get("authorization")]);
+    return cu.fetch(url, init);
+  }, NOW);
+  assertEquals(counts.sent, 5);
+  assertEquals(lookups, ["u-ava", "u-sam", "u-nomember"]);
+  assertEquals(mutations, [
+    ["PUT", "fixture-u-ava"],
+    ["POST", "fixture-u-sam"],
+    ["POST", "fixture-shared"],
+    ["POST", "fixture-shared"],
+    ["POST", "fixture-u-ava"],
+  ]);
+  assert(String(cu.writes()[2].body?.comment_text).includes("Looks good"));
+});
+
+Deno.test("an unreadable connection never falls back to the shared account", async () => {
+  const row = outbox({ changed_by: "u-ava" });
+  const db = setup([row]);
+  db.supabase.rpc = () => Promise.resolve({ data: null, error: { message: "fixture database error" } });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  const counts = await runWriteback(db.supabase, envOf(ON), cu.fetch, NOW);
+  assertEquals(counts.retrying, 1);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(one(db, row.id).last_error, "Could not load the actor's ClickUp connection");
+});
+
+Deno.test("an ambiguous personal comment failure sends no duplicate or shared-account attempt", async () => {
+  const row = outbox({ changed_by: "u-ava", kind: "comment", payload: { thread: "client", body: "Looks good" } });
+  const db = setup([row]);
+  db.supabase.rpc = () => Promise.resolve({ data: [{ token: "fixture-personal" }], error: null });
+  const attempts: Array<string | null> = [];
+  const fetchFailed = (_url: string, init?: RequestInit) => {
+    attempts.push(new Headers(init?.headers).get("authorization"));
+    // ClickUp may already have accepted the comment before a gateway fails.
+    return Promise.resolve(new Response("fixture upstream failure", { status: 502 }));
+  };
+  const counts = await runWriteback(db.supabase, envOf(ON), fetchFailed, NOW);
+  await runWriteback(db.supabase, envOf(ON), fetchFailed, new Date(NOW_MS + 60 * 60_000).toISOString());
+  assertEquals(counts.failed, 1);
+  assertEquals(attempts, ["fixture-personal"]);
+  assertEquals(one(db, row.id).state, "failed");
+});
+
 // ------------------------------------------------------------------ pure rules
 
 Deno.test("decideConflict covers every case", () => {
@@ -772,4 +834,61 @@ Deno.test("echo: description, priority, start date and a custom field with a cha
   const fields = out.clickup_fields as Row[];
   assertEquals(fields.map((f) => f.display), ["My hook", "Second", "kept"]);
   assertEquals(out.hooks, ["My hook", "Second"]);
+});
+
+// ------------------------------------------------------------------ US-023: the project-views rule
+
+const CLIENT_SPACE = "90146671303";
+const PV = { CLICKUP_WRITEBACK_ENABLED: "true", CLICKUP_WRITEBACK_LIST_IDS: "project-views" };
+const pvTasks = (): Row[] => [
+  { id: "app-t1", clickup_task_id: "t1", clickup_list_id: LIST, clickup_space_id: CLIENT_SPACE, clickup_list_name: "Bearaby Project View", read_only: false, status: "client review" },
+  { id: "app-t2", clickup_task_id: "t2", clickup_list_id: OTHER_LIST, clickup_space_id: CLIENT_SPACE, clickup_list_name: "Bearaby Guidelines", read_only: false, status: "editing" },
+];
+
+Deno.test("project-views: a status change on a client Project View list is written to ClickUp", async () => {
+  const db = setup([outbox({})], { tasks: pvTasks() });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  const counts = await runWriteback(db.supabase, envOf(PV), cu.fetch, NOW);
+  assertEquals(counts.sent, 1);
+  assertEquals(cu.calls.filter((c) => c.method === "PUT").map((c) => c.body), [{ status: "client review" }]);
+  const state = db.table("os_clickup_writeback_state")[0];
+  assertEquals(state.allowed_list_ids, ["project-views"]);
+  assertEquals(state.blocked_reason, null);
+});
+
+Deno.test("project-views: other lists in the same space (Guidelines, Meeting Calls) stay held", async () => {
+  const db = setup([outbox({ task_id: "app-t2", clickup_task_id: "t2", clickup_list_id: OTHER_LIST })], { tasks: pvTasks() });
+  const cu = fakeCu({ t2: cuTask("t2", { list: { id: OTHER_LIST } }) });
+  await runWriteback(db.supabase, envOf(PV), cu.fetch, NOW);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(db.table("os_clickup_outbox")[0].last_error, HELD_LIST);
+});
+
+Deno.test("project-views: a Project View-named list outside the Client Operations space stays held", async () => {
+  const tasks = pvTasks();
+  tasks[0].clickup_space_id = "90149054875";
+  const db = setup([outbox({})], { tasks });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await runWriteback(db.supabase, envOf(PV), cu.fetch, NOW);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(db.table("os_clickup_outbox")[0].last_error, HELD_LIST);
+});
+
+Deno.test("project-views plus a named test list: both are allowed, the state lists both", async () => {
+  const tasks = pvTasks();
+  tasks[1].clickup_list_name = "OS write-back test";
+  tasks[1].clickup_space_id = "90149054875";
+  const db = setup([outbox({}), outbox({ task_id: "app-t2", clickup_task_id: "t2", clickup_list_id: OTHER_LIST })], { tasks });
+  const cu = fakeCu({ t1: cuTask("t1"), t2: cuTask("t2", { list: { id: OTHER_LIST } }) });
+  const counts = await runWriteback(db.supabase, envOf({ ...PV, CLICKUP_WRITEBACK_LIST_IDS: `project-views, ${OTHER_LIST}` }), cu.fetch, NOW);
+  assertEquals(counts.sent, 2);
+  assertEquals(db.table("os_clickup_writeback_state")[0].allowed_list_ids, ["project-views", OTHER_LIST]);
+});
+
+Deno.test("project-views: the staging guard still holds the write", async () => {
+  const db = setup([outbox({})], { tasks: pvTasks() });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await runWriteback(db.supabase, envOf({ ...PV, SUPABASE_URL: STAGING_URL }), cu.fetch, NOW);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(db.table("os_clickup_outbox")[0].last_error, HELD_GUARD);
 });

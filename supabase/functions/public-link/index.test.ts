@@ -11,18 +11,36 @@ const { sha256Hex } = await import("../_shared/public-link.ts");
 
 const TOKEN = "A".repeat(48);
 const UUID = "11111111-1111-4111-8111-111111111111";
+const SECOND_SHOT_ID = "22222222-2222-4222-8222-222222222222";
 
 const LOCATIONS = {
   status: "ok", label: "Spring", client_name: "Glow Co", cost: 900, contact_email: "host@example.test",
-  locations: [{ location_id: UUID, name: "Loft", neighborhood: "Mission", rental_type: "house", rooms: ["Kitchen"], attributes: ["Bright"], listing_url: "https://leak.example",
+  locations: [{ location_id: UUID, name: "Loft", neighborhood: "Mission", rental_type: "house", rooms: ["Kitchen"], attributes: ["Bright"], listing_url: "https://www.airbnb.com/rooms/1",
     photos: [{ id: UUID, caption: "Front", path: "loc/1.jpg", storage_path: "loc/1.jpg" }] }],
 };
 const SHEET = {
   status: "ok", call_time: "08:00:00", wrap_time_estimate: "5 pm", general_notes: "Bring ID", shoot_date: "2026-12-01", shoot_location: "Loft", client_name: "Glow Co",
-  talent: [{ name: "Ada", phone: "555-0100", email: "ada@example.test", notes: "private" }],
+  talent: [{ name: "Ada", phone: "555-0100", email: "ada@example.test", notes: "private", rate_note: "RATE-800", internal_note: "INTERNAL-NOTE",
+    person_number: 1, call_time: "09:00:00", wardrobe: "Blue denim", talent_notes: "Bring sneakers", asset_ids: [UUID] }],
+  updated_at: "2026-12-01T10:42:00Z",
+  assets: [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48), clickup_task_id: "private-task" }, { id: UUID, name: null, brief_token: "../x" }],
+  shots: [
+    { id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z", got_it_by: "private-person" },
+    { id: SECOND_SHOT_ID, asset_id: UUID, description: "Dolly reveal", lens: "25mm", support: "dolly", camera_motion: "push in", got_it_by: "private-person" },
+  ],
+  scripts: [{ asset_id: UUID, body: "Line one" }],
+  notes: [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z", author: "private-person" }],
+  roles: { director: "Slow push-ins", production: null, camera: null },
   location: { name: "Loft", wifi_password: "pw", cost: 900, notes: "private" },
   schedule: [{ id: UUID, label: "Setup", start_time: "08:00", end_time: "09:00", talent: [{ name: "Ada", phone: "x" }], crew: [{ id: UUID, name: "Bo", rate_notes: "private" }] }],
   crew: [{ id: UUID, name: "Bo", role: "DP", phone: "555-0101", email: "bo@example.test", rate_notes: "private" }],
+};
+
+// What the database function answers for a brief link, plus fields it must never pass on.
+const BRIEF = {
+  status: "ok", title: "December Asset 1", client_name: "Glow Co", brief: "## Goal / Angle\nMorning routine\n\n## Examples\nhttps://example.test/ref",
+  strategist_id: "private-person", hooks: ["private hook"], qa_checklist: [{ item: "private qa" }], stuck_reason: "private stuck",
+  comments: [{ body: "private comment" }], clickup_fields: { budget: "private field" }, due_date: "2026-12-20",
 };
 
 interface FakeOpts {
@@ -36,6 +54,10 @@ interface FakeOpts {
   media?: Record<string, unknown>;
   /** Answer of the null-argument token probe on public_board_vote. */
   probe?: string;
+  /** Extra keys on the public_asset_brief_get answer. */
+  brief?: Record<string, unknown>;
+  /** Answer of public_call_sheet_shot_tick (default ok; invalid when the shot id is null). */
+  tick?: string;
 }
 
 function fakeDb(opts: FakeOpts = {}) {
@@ -64,9 +86,29 @@ function fakeDb(opts: FakeOpts = {}) {
         if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
         return Promise.resolve({ data: name === "public_call_sheet_get" ? SHEET : LOCATIONS, error: null });
       }
+      if (name === "public_asset_brief_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({ data: { ...BRIEF, ...(opts.brief ?? {}) }, error: null });
+      }
       if (name === "public_board_vote") {
         const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
         return Promise.resolve({ data: answer, error: null });
+      }
+      if (name === "public_call_sheet_props") {
+        return Promise.resolve({ data: { status: "ok", props: [
+          { id: UUID, item: "Notepad", quantity: 2, asset_id: UUID, sourcing: "buy_in_person", have_it: true, prop_id: "private-prop", updated_by: "private-person" },
+          { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: "teleport", have_it: false },
+        ] }, error: null });
+      }
+      if (name === "public_call_sheet_gear") {
+        return Promise.resolve({ data: { status: "ok", reviewed: true, reviewed_by: "Ricky", gear: [
+          { id: UUID, item: "Slider", quantity: 1, category: "support", packed: true, updated_by: "private-person" },
+          { id: UUID, item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+        ] }, error: null });
+      }
+      if (name === "public_call_sheet_shot_tick") {
+        return Promise.resolve({ data: opts.tick ?? (args.p_shot_id === null ? "invalid" : "ok"), error: null });
       }
       if (name === "public_board_media") {
         return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
@@ -253,12 +295,13 @@ Deno.test("a rate limit database error fails closed", async () => {
   assertEquals(res.status, 429);
 });
 
-Deno.test("location board: allowed keys only, photos signed, no storage path or cost", async () => {
+Deno.test("location board: allowed keys only, listing link, photos signed, no storage path or cost", async () => {
   const db = fakeDb();
   const res = await mod.handler(req({ type: "location", action: "get", token: TOKEN }), db);
   assertEquals(res.status, 200);
   const text = await res.text();
-  for (const bad of ["cost", "host@example.test", "leak.example", "storage_path", "\"path\""]) assert(!text.includes(bad), bad);
+  for (const bad of ["cost", "host@example.test", "storage_path", "\"path\""]) assert(!text.includes(bad), bad);
+  assertEquals(JSON.parse(text).locations[0].listing_url, "https://www.airbnb.com/rooms/1");
   assertEquals(JSON.parse(text).locations[0].photos[0].url, "https://signed.example/location-photos/loc/1.jpg");
   assertEquals(db.calls.find((c) => c.name === "public_location_board_get")!.args.p_token_hash, await sha256Hex(TOKEN));
 });
@@ -274,6 +317,94 @@ Deno.test("call sheet: explicit keys only, no private notes or rates", async () 
   // The location is typed on the sheet (20261218060001): exactly these seven keys pass through.
   assertEquals(Object.keys(body.location).sort(), ["address", "contact", "entry_instructions", "name", "nearest_hospital", "parking_instructions", "wifi"]);
   assertEquals(body.location.name, "Loft");
+});
+
+Deno.test("call sheet talent sections: name, email, phone, wardrobe; never rate_note or internal_note (US-013)", async () => {
+  const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb());
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  for (const bad of ["rate_note", "internal_note", "RATE-800", "INTERNAL-NOTE"]) assert(!text.includes(bad), bad);
+  const t = JSON.parse(text).talent[0];
+  assertEquals(Object.keys(t).sort(), ["asset_ids", "call_time", "email", "name", "person_number", "phone", "talent_notes", "wardrobe"]);
+  assertEquals([t.name, t.email, t.phone, t.wardrobe, t.person_number], ["Ada", "ada@example.test", "555-0100", "Blue denim", 1]);
+  assertEquals(t.asset_ids, [UUID]);
+});
+
+Deno.test("call sheet live keys: shots, scripts, notes, roles, assets and updated_at pass with their own keys only", async () => {
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
+  assertEquals(body.shots, [
+    { id: UUID, asset_id: UUID, description: "Wide of kitchen", est_minutes: 10, got_it: true, got_it_at: "2026-12-01T10:00:00Z" },
+    { id: SECOND_SHOT_ID, asset_id: UUID, description: "Dolly reveal", est_minutes: null, got_it: false, got_it_at: null, lens: "25mm", support: "dolly", camera_motion: "push in" },
+  ]);
+  assertEquals(body.scripts, [{ asset_id: UUID, body: "Line one" }]);
+  assertEquals(body.notes, [{ id: UUID, kind: "change", body: "Wi-Fi is now net2", created_at: "2026-12-01T09:00:00Z" }]);
+  assertEquals(body.roles, { director: "Slow push-ins", production: null, camera: null });
+  // A brief token that is not a real token shape is dropped.
+  assertEquals(body.assets, [{ id: UUID, name: "December Asset 1", brief_token: "b".repeat(48) }, { id: UUID, name: "Asset", brief_token: null }]);
+  assertEquals(body.updated_at, "2026-12-01T10:42:00Z");
+  assert(!JSON.stringify(body).includes("got_it_by"));
+});
+
+Deno.test("call sheet prop checklist (US-015): read only, its own keys, unknown sourcing dropped", async () => {
+  const db = fakeDb();
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db)).json();
+  assertEquals(body.props, {
+    generated: true,
+    items: [
+      { id: UUID, item: "Notepad", quantity: 2, asset_id: UUID, sourcing: "buy_in_person", have_it: true },
+      { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: null, have_it: false },
+    ],
+  });
+  assertEquals(db.calls.find((c) => c.name === "public_call_sheet_props")!.args, { p_token_hash: await sha256Hex(TOKEN) });
+  assert(!JSON.stringify(body).includes("private"));
+});
+
+Deno.test("call sheet without a prop list says not generated, and a failed prop read still shows the sheet", async () => {
+  const db = fakeDb();
+  const orig = db.rpc.bind(db);
+  db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_props" ? Promise.resolve({ data: { status: "ok", props: [] }, error: null }) : orig(name, args));
+  assertEquals((await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db)).json()).props, { generated: false, items: [] });
+  const broken = fakeDb();
+  const o2 = broken.rpc.bind(broken);
+  broken.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_props" ? Promise.resolve({ data: null, error: { message: "secret" } }) : o2(name, args));
+  const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), broken);
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).props, { generated: false, items: [] });
+});
+
+Deno.test("call sheet gear checklist (US-016): read only, reviewer's first name, its own keys", async () => {
+  const body = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
+  assertEquals(body.gear, {
+    generated: true,
+    reviewed: true,
+    reviewed_by: "Ricky",
+    items: [
+      { id: UUID, item: "Slider", quantity: 1, category: "support", packed: true },
+      { id: UUID, item: "Camera batteries (charged)", quantity: 7, category: "power", packed: false },
+    ],
+  });
+  assert(!JSON.stringify(body.gear).includes("private"));
+});
+
+Deno.test("call sheet tick: records through the token-checked function as a write", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), db);
+  assertEquals(res.status, 200);
+  const call = db.calls.find((c) => c.name === "public_call_sheet_shot_tick")!;
+  assertEquals(call.args, { p_token_hash: await sha256Hex(TOKEN), p_shot_id: UUID, p_got_it: true });
+  // Writes count against the write limit.
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: false }), fakeDb({ limited: ["write:"] }))).status, 429);
+});
+
+Deno.test("call sheet tick: bad body, shot from another sheet, revoked and unknown token", async () => {
+  const bad = fakeDb();
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: "nope", got_it: true }), bad)).status, 400);
+  assertEquals(bad.calls.find((c) => c.name === "public_call_sheet_shot_tick")!.args.p_shot_id, null);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: "yes" }), fakeDb())).status, 400);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb({ tick: "invalid" }))).status, 400);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb({ tick: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "call-sheet", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb({ tick: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "location", action: "tick", token: TOKEN, shot_id: UUID, got_it: true }), fakeDb())).status, 400);
 });
 
 Deno.test("location and call sheet: unknown, revoked, expired, wrong token shape", async () => {
@@ -309,6 +440,63 @@ Deno.test("a database error is a 500 with no detail", async () => {
   const orig = db.rpc.bind(db);
   db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_get" ? Promise.resolve({ data: null, error: { message: "secret detail" } }) : orig(name, args));
   const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 500);
+  assert(!(await res.text()).includes("secret detail"));
+});
+
+Deno.test("brief link: title, client, brief and upload link only, nothing internal", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  for (const bad of ["private", "strategist", "hooks", "qa_checklist", "stuck", "comments", "clickup_fields", "due_date", "2026-12-20"]) assert(!text.includes(bad), bad);
+  const body = JSON.parse(text);
+  assertEquals(Object.keys(body).sort(), ["brief", "client_name", "title", "upload_link"]);
+  assertEquals(body.upload_link, null);
+  assertEquals(body.title, "December Asset 1");
+  assert(body.brief.includes("Goal / Angle"));
+  const call = db.calls.find((c) => c.name === "public_asset_brief_get")!;
+  assertEquals(call.args.p_token_hash, await sha256Hex(TOKEN));
+  assertEquals(call.args.p_count_open, true);
+});
+
+Deno.test("brief link: the Rolka upload link is passed on (US-017)", async () => {
+  const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ brief: { upload_link: "https://rolka.example/u/abc123" } }));
+  assertEquals((await res.json()).upload_link, "https://rolka.example/u/abc123");
+});
+
+Deno.test("brief link: an upload link that is not a web address is dropped", async () => {
+  for (const bad of ["javascript:alert(1)", "rolka.example/u/abc", "https://x.example/a b", 42, `https://x.example/${"a".repeat(2000)}`]) {
+    const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ brief: { upload_link: bad } }));
+    assertEquals((await res.json()).upload_link, null, String(bad).slice(0, 30));
+  }
+});
+
+Deno.test("brief link: a refresh does not count an open", async () => {
+  const db = fakeDb();
+  await mod.handler(req({ type: "brief", action: "get", token: TOKEN, refresh: true }), db);
+  assertEquals(db.calls.find((c) => c.name === "public_asset_brief_get")!.args.p_count_open, false);
+});
+
+Deno.test("brief link: unknown is 404, revoked is 410, and it is read only", async () => {
+  assertEquals((await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
+  const revoked = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ status: "revoked" }));
+  assertEquals(revoked.status, 410);
+  assertEquals((await revoked.json()).error, "revoked");
+  assertEquals((await mod.handler(req({ type: "brief", action: "get" }), fakeDb())).status, 404);
+  for (const action of ["vote", "photo"]) {
+    const db = fakeDb();
+    assertEquals((await mod.handler(req({ type: "brief", action, token: TOKEN }), db)).status, 400);
+    assert(!db.calls.some((c) => c.name === "public_asset_brief_get"));
+  }
+});
+
+Deno.test("brief link: rate limited, and a database error says nothing", async () => {
+  assertEquals((await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ limited: ["ip:"] }))).status, 429);
+  const db = fakeDb();
+  const orig = db.rpc.bind(db);
+  db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_asset_brief_get" ? Promise.resolve({ data: null, error: { message: "secret detail" } }) : orig(name, args));
+  const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), db);
   assertEquals(res.status, 500);
   assert(!(await res.text()).includes("secret detail"));
 });

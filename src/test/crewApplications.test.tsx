@@ -4,6 +4,8 @@
  * - The public form at /crewapply starts a crew draft, checks the answers before sending, sends
  *   name, email, phone, city, positions (ticked plus typed) and rates, and thanks the applicant.
  * - A field the server refuses is named in plain words.
+ * - An optional resume (PDF or Word, up to 10 MB) is checked before upload, sent to its signed
+ *   address, and its path goes with the answers (US-027). Staff download it from the list.
  * - The staff page lists applications newest first, filters by position and search, shows the
  *   link to send out, flags applicants already on the crew list, and adds the rest to it.
  * The row rules and the database function are in supabase/tests/crew_applications_test.sql; the
@@ -15,14 +17,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CrewApplication } from "@/features/dashboard/crewApplicationsModel";
 
 const callApply = vi.fn();
+const prepareUpload = vi.fn();
+const resumeDownloadLink = vi.fn();
 const loadCrewApplications = vi.fn();
 const createCrewMember = vi.fn();
 
-vi.mock("@/features/public-links/applyApi", () => ({
-  HONEYPOT_FIELD: "company_website",
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/features/public-links/applyApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/public-links/applyApi")>()),
   callApply: (...a: unknown[]) => callApply(...a),
+  prepareUpload: (...a: unknown[]) => prepareUpload(...a),
 }));
-vi.mock("@/features/dashboard/crewApplicationsApi", () => ({ loadCrewApplications: () => loadCrewApplications() }));
+vi.mock("@/features/dashboard/crewApplicationsApi", () => ({
+  loadCrewApplications: () => loadCrewApplications(),
+  resumeDownloadLink: (...a: unknown[]) => resumeDownloadLink(...a),
+}));
 vi.mock("@/features/dashboard/crewApi", () => ({ createCrewMember: (...a: unknown[]) => createCrewMember(...a) }));
 vi.mock("@/features/dashboard/api", () => ({ DashboardError: class extends Error {} }));
 
@@ -39,11 +48,13 @@ import {
 
 const app = (id: string, name: string, extra: Partial<CrewApplication> = {}): CrewApplication => ({
   id, name, email: `${id}@example.test`, phone: "555-010-2000", city: "Austin, TX", positions: ["Gaffer"], rates: "$650/day",
-  notes: null, gear: null, experience: null, experience_link: null, submitted_at: "2026-12-01T00:00:00Z", ...extra,
+  notes: null, gear: null, experience: null, experience_link: null, resume_path: null, resume_name: null, submitted_at: "2026-12-01T00:00:00Z", ...extra,
 });
 
 beforeEach(() => {
   callApply.mockReset();
+  prepareUpload.mockReset();
+  resumeDownloadLink.mockReset();
   loadCrewApplications.mockReset();
   createCrewMember.mockReset();
 });
@@ -119,7 +130,7 @@ describe("the public crew form", () => {
     expect(sent.payload).toEqual({
       name: "Casey Crew", email: "casey@example.test", phone: "555 010 2000", city: "Austin, TX",
       positions: ["Gaffer", "Hair and makeup (MUA)", "Drone pilot"], rates: "$650 / 10 hr day",
-      gear: null, experience: null, experience_link: null, notes: null,
+      gear: null, experience: null, experience_link: null, notes: null, resume_path: null, resume_name: null,
     });
   });
 
@@ -223,5 +234,67 @@ describe("the staff crew applications page", () => {
     loadCrewApplications.mockResolvedValue({ rows: [], crew: [] });
     render(<MemoryRouter><CrewApplicationsPage /></MemoryRouter>);
     expect(await screen.findByText("No crew applications yet.")).toBeInTheDocument();
+  });
+});
+
+describe("crew resume (US-027)", () => {
+  const DRAFT = "11111111-1111-4111-8111-111111111111";
+  const pdf = (name: string, type: string, size = 2048) => {
+    const file = new File(["%PDF"], name, { type });
+    Object.defineProperty(file, "size", { value: size });
+    return file;
+  };
+  const fillCrew = () => {
+    for (const [label, value] of [["Your name", "Casey"], ["Email", "casey@example.test"], ["Phone", "555 010 2000"], ["City", "Austin"]] as const) {
+      fireEvent.change(screen.getByLabelText(label, { exact: false }), { target: { value } });
+    }
+    fireEvent.click(screen.getByLabelText("Gaffer"));
+    fireEvent.change(screen.getByLabelText("Rates", { exact: false }), { target: { value: "$650" } });
+  };
+
+  it("checks the file first, uploads a PDF to its signed address, and sends its path and name", async () => {
+    callApply.mockImplementation((b: { action: string }) => Promise.resolve(b.action === "begin" ? { ok: true, data: { draft_id: DRAFT } } : { ok: true, data: { ok: true } }));
+    const path = `applications/${DRAFT}/resume/abc.pdf`;
+    const sendFile = vi.fn((onProgress?: (f: number) => void) => { onProgress?.(1); return Promise.resolve(true); });
+    prepareUpload.mockResolvedValue({ ok: true, data: { file: { path, name: "Casey CV.pdf", size: 2048, mime: "application/pdf" }, send: sendFile, abort: vi.fn() } });
+    render(<PublicCrewApplyPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send my application" })).toBeEnabled());
+    const input = screen.getByLabelText(/^Resume/);
+    fireEvent.change(input, { target: { files: [pdf("cv.png", "image/png")] } });
+    expect((await screen.findByRole("alert")).textContent).toBe("Please use a PDF or Word file for your resume.");
+    fireEvent.change(input, { target: { files: [pdf("big.pdf", "application/pdf", 11 * 1024 * 1024)] } });
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("That resume is over 10 MB. Please use a smaller file."));
+    expect(prepareUpload).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { files: [pdf("Casey CV.pdf", "application/pdf")] } });
+    expect(await screen.findByText("Uploaded")).toBeTruthy();
+    expect(prepareUpload).toHaveBeenCalledWith("crew", DRAFT, "resume", expect.any(File));
+    expect(screen.getByLabelText(/^Resume: Casey CV.pdf/)).toBeTruthy();
+    fillCrew();
+    fireEvent.click(screen.getByRole("button", { name: "Send my application" }));
+    expect(await screen.findByText(/We got your application/)).toBeTruthy();
+    const submit = callApply.mock.calls.map((c) => c[0]).find((b) => b.action === "submit");
+    expect(submit.payload.resume_path).toBe(path);
+    expect(submit.payload.resume_name).toBe("Casey CV.pdf");
+  });
+
+  it("sends no resume when none was added, and names a resume the server could not find", async () => {
+    callApply.mockImplementation((b: { action: string }) => Promise.resolve(b.action === "begin" ? { ok: true, data: { draft_id: DRAFT } } : { ok: false, reason: "invalid", field: "resume" }));
+    render(<PublicCrewApplyPage />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send my application" })).toBeEnabled());
+    fillCrew();
+    fireEvent.click(screen.getByRole("button", { name: "Send my application" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Your resume did not arrive. Please add it again.");
+    const submit = callApply.mock.calls.map((c) => c[0]).find((b) => b.action === "submit");
+    expect(submit.payload.resume_path).toBeNull();
+  });
+
+  it("gives staff a download for an application with a resume", async () => {
+    loadCrewApplications.mockResolvedValue({ rows: [app("a1", "Casey", { resume_path: "applications/a1/resume/abc.pdf", resume_name: "Casey CV.pdf" }), app("a2", "Drew")], crew: [] });
+    resumeDownloadLink.mockResolvedValue("https://signed.example/cv");
+    render(<MemoryRouter><CrewApplicationsPage /></MemoryRouter>);
+    const button = await screen.findByRole("button", { name: "Download resume (Casey CV.pdf)" });
+    expect(screen.getAllByRole("button", { name: /Download resume/ })).toHaveLength(1);
+    fireEvent.click(button);
+    await waitFor(() => expect(resumeDownloadLink).toHaveBeenCalledWith("applications/a1/resume/abc.pdf", "Casey CV.pdf"));
   });
 });

@@ -74,3 +74,38 @@ Deno.test("only POST is accepted", async () => {
   );
   assertEquals(res.status, 405);
 });
+
+Deno.test("US-023: the run also re-reads a task whose webhook event failed, write-back off", async () => {
+  const task = {
+    id: "t7",
+    name: "December Asset 7",
+    status: { status: "editing" },
+    space: { id: "90146671303" },
+    folder: { id: "f-bearaby", name: "Bearaby", hidden: false },
+    list: { id: "901400000001", name: "Bearaby Project View" },
+    date_updated: String(Date.parse("2026-11-30T11:59:00.000Z")),
+    custom_fields: [],
+  };
+  const db = fakeDb({
+    tables: {
+      os_clickup_outbox: [],
+      clients: [{ slug: "bearaby", name: "Bearaby", active: true }],
+      client_ad_accounts: [],
+      ad_accounts: [],
+      source_mappings: [],
+      os_task_statuses: [{ status: "shooting client" }, { status: "editing" }],
+      os_tasks: [{ id: "app-t7", clickup_task_id: "t7", status: "shooting client", client_slug: "bearaby", read_only: false }],
+      os_sync_runs: [{ id: "r1", kind: "webhook", started_at: "2026-11-30T11:58:00.000Z", ok: false, counts: { event: "taskStatusUpdated", task: "t7" } }],
+    },
+  });
+  const cu = fakeClickUp({ "/task/t7": task });
+  const res = await mod.handler(
+    new Request("https://fn.local/clickup-writeback", { method: "POST", headers: { Authorization: "Bearer fake-service-role" }, body: "{}" }),
+    { supabase: db.supabase, fetch: cu.fetch, now: () => "2026-11-30T12:00:00.000Z" },
+  );
+  const body = await res.json();
+  assertEquals(body.enabled, false);
+  assertEquals(body.refresh, { candidates: 1, refreshed: 1, failed: 0, rateLimited: false });
+  assertEquals(db.table("os_tasks")[0].status, "editing");
+  assert(cu.calls.every((c) => c.method === "GET"));
+});
