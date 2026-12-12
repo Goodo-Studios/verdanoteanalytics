@@ -77,8 +77,9 @@ export function decideErrorMessage(code: string | undefined): string {
 export function useClientDecide() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { taskId: string; decision: ClientDecisionKind; note?: string }) => {
-      const { data, error } = await db().rpc("os_client_decide", {
+    mutationFn: async (input: { taskId: string; decision: ClientDecisionKind; note?: string; versionId?: string }) => {
+      const { data, error } = await db().rpc(input.versionId ? "os_client_decide_version" : "os_client_decide", {
+        ...(input.versionId ? { p_version_id: input.versionId } : {}),
         p_task_id: input.taskId,
         p_decision: input.decision,
         p_note: input.note ?? null,

@@ -1,26 +1,22 @@
 # Verdanote User Guide
-_Last updated: February 27, 2026_
 
----
+_Staff workflow reviewed December 12, 2026. Analytics reference originally written February 27, 2026._
 
-## What Is Verdanote?
+Verdanote is where Goodo staff plan shoots, track creator work and check how ads perform. Meta provides ad results. The team updates production details in Verdanote, and linked tasks carry their ClickUp status.
 
-Verdanote is Goodo Studios' creative analytics dashboard. It pulls ad performance data directly from Meta (Facebook/Instagram) and shows you which creatives are working, which aren't, and why.
+## Track a creator after client approval
 
-**Every number in Verdanote comes from real Meta ad data.** It syncs automatically. You don't have to log into Ads Manager.
+1. Open **Creators → Tracking → Production**. Select the client and **Month**. Choose **All statuses**, clear **Not green only** and select **Show every creator** if you arrived from a single creator’s page.
+2. Find the creator and asset together. A creator with two assets needs two rows. Approval can start a row automatically. Check the month and filters before using **Add row**. During the transition, check the source sheet for history that has yet to move over.
+3. Under **Asset Name**, click the linked title. It opens the task panel, or ClickUp directly if the task has yet to sync to Verdanote. If you see **No asset linked**, use **link** and choose the existing ClickUp task for that client. Verify the task against the brief before proceeding. If two titles look alike, confirm the task ID first.
+4. Use **Not green only** to find rows with an unfinished step. Check which cell needs attention. For example, a creator can have approved footage and still be waiting for payment. Edit the relevant cell in place. Reload the same client and month to confirm it saved.
+5. Check the badge beside the asset for the ClickUp stage. The row’s **Status** tracks creator progress separately. A stage change in the task panel writes to ClickUp. If the badge says **status not synced yet** or **stuck**, check the original task before changing it again.
 
----
+**Check a month before switching over.** Compare the unfiltered client and month against the sheet. Account for each creator and asset pair, including any missing or repeated entries. Open one linked asset and compare its task ID and stage with ClickUp. Switch to another month, then return. The original row and task should still match. Record differences before adding rows or changing stages.
 
-## Roles
+## Who sees what
 
-There are four roles in Verdanote. What you see depends on your role.
-
-| Role | Who | Access |
-|---|---|---|
-| **Builder** | Matthew (admin) | Everything — settings, all accounts, sync controls, user management |
-| **Employee** | Creative strategists, account leads | All analytics, all accounts, tagging, reports |
-| **Editor** | Video editors | Their accounts only — creative grid with performance, no strategy tools |
-| **Client** | Brand clients | Their account only — simplified overview and creative view |
+Builders and employees use the staff pages. Builders also manage users and system settings. Clients see their own account’s shared work and reports. If you’re previewing the client view, exit the preview to return to staff tools.
 
 ---
 
@@ -36,34 +32,11 @@ There are four roles in Verdanote. What you see depends on your role.
 
 ---
 
-## For Editors — Your Dashboard
+## For editors reviewing ad results
 
-When you log in as an editor, you'll see **Your Creatives** — a grid of every ad your work has appeared in, sorted by performance.
+Open **Creative → Creatives** and check the account and date range. Search for the ad name and confirm the preview matches the cut you delivered.
 
-### What You're Looking At
-
-Each card shows:
-- **Thumbnail or video preview** — click to play the video
-- **Ad name** — the internal name used in Meta
-- **ROAS** — Return on Ad Spend. How much revenue was made for every $1 spent
-  - 🟢 Green = 2x or above (winning)
-  - 🟡 Yellow = 1–2x (monitoring)
-  - 🔴 Red = below 1x (not converting)
-- **Spend** — how much has been spent on this ad
-- **CTR** — Click-through rate. What % of people who saw the ad clicked it
-
-### Filters
-
-- **Search** — type any part of an ad name to find it
-- **Status filter** — show All / Winning (≥2x ROAS) / Needs Work (<1x ROAS)
-
-### What This Means for Your Work
-
-A 2x+ ROAS means the edit is converting. The creative is working.
-
-If you see a lot of red, it's not necessarily the edit — it could be the hook, the offer, the audience, or the copy. Talk to your creative strategist. They can see the full picture.
-
-Metrics update daily. Everything reflects the last 14 days.
+ROAS measures attributed revenue per dollar of ad spend. A 2× return means $2 in attributed revenue for each $1 spent. Compare it with the client’s goal and check spend before drawing conclusions. If two cuts ran with different offers or audiences, the results alone cannot tell you which edit worked better.
 
 ---
 
@@ -147,7 +120,7 @@ Examples:
 
 ## Content Pipeline
 
-The **Content Pipeline** (`/pipeline`) shows the live status of creative briefs and their tasks — Planning, Production, Review, Your Review, Complete — synced automatically from ClickUp every few hours, so you don't need a ClickUp login. Clients see a read-only view of their own account; strategists and builders use the account selector to view any client's pipeline.
+Staff can open an asset from **Work** or from a linked creator row. Clients can follow their own pipeline. Use the linked ClickUp task to confirm the current handoff if views disagree.
 
 ---
 

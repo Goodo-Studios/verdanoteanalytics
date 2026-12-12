@@ -13,14 +13,17 @@
  * Row rules (staff only, client logins and signed-out visitors get nothing) are in
  * supabase/tests/creator_productions_test.sql.
  */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 
-const api = vi.hoisted(() => ({ loadTracking: vi.fn(), saveCell: vi.fn(), addRow: vi.fn(), deleteRow: vi.fn(), loadClientAssets: vi.fn() }));
-const selected = vi.hoisted(() => ({ slug: "bearaby" }));
+const api = vi.hoisted(() => ({ loadTracking: vi.fn(), saveCell: vi.fn(), addRow: vi.fn(), deleteRow: vi.fn(), loadClientAssets: vi.fn(), loadProductHistory: vi.fn() }));
+const selected = vi.hoisted(() => ({ slug: "brandA" }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/features/dashboard/creatorTrackingApi", () => api);
+const inventory = vi.hoisted(() => ({ loadClientProducts: vi.fn(), saveClientProduct: vi.fn() }));
+vi.mock("@/features/dashboard/inventoryApi", () => inventory);
 const briefApi = vi.hoisted(() => ({
   ensureRowBriefLink: vi.fn(), ensureBriefLink: vi.fn(), loadBriefLink: vi.fn(), revokeBriefLink: vi.fn(),
   loadAssetUploadLink: vi.fn(), saveAssetUploadLink: vi.fn(), cleanUploadLink: (s: string) => s.trim() || null,
@@ -46,7 +49,7 @@ const TODAY = isoDay(new Date());
 const MONTH = currentMonth(new Date());
 
 const row = (id: string, extra: Partial<TrackingRow> = {}): TrackingRow => ({
-  id, month: MONTH, client_slug: "bearaby", clickup_task_id: null, asset_name: `Asset ${id}`, creator_id: null, creator_name: `Creator ${id}`,
+  id, month: MONTH, client_slug: "brandA", clickup_task_id: null, asset_name: `Asset ${id}`, creator_id: null, creator_name: `Creator ${id}`,
   creator_email: null, shipping_address: null, contract_link: null, contract_start: null, contract_stage: null, gusto_status: null, theme: null,
   product: null, product_tracking: null, product_eta: null, product_stage: null, prop: null, prop_tracking: null, brief_sent: false,
   upload_link: null, upload_link_sent: false, upload_link_sent_at: null, brief_opened_at: null, footage_due: null, footage_received: null, reminder_3d: null, reminder_1d: null, reminder_today: null, status: null,
@@ -123,14 +126,16 @@ describe("Creator tracking page", () => {
   const GREEN = row("green", { ...ALL_GREEN, creator_name: "Done Creator", asset_name: "December Asset 2" });
 
   beforeEach(() => {
-    selected.slug = "bearaby";
+    selected.slug = "brandA";
+    inventory.loadClientProducts.mockResolvedValue([]);
+    inventory.saveClientProduct.mockReset();
     for (const f of [...Object.values(api), loadBrandsAndTeam]) f.mockReset();
     api.loadTracking.mockResolvedValue([LATE, GREEN]);
     api.saveCell.mockResolvedValue(undefined);
     api.addRow.mockResolvedValue(undefined);
     api.deleteRow.mockResolvedValue(undefined);
     api.loadClientAssets.mockResolvedValue([{ clickup_task_id: "cu-9", task_name: "December Asset 2" }]);
-    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "bearaby", name: "Bearaby", active: true }], users: [] });
+    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "brandA", name: "Brand A", active: true }], users: [] });
   });
 
   const renderAt = (q = "") => render(<MemoryRouter initialEntries={[`/x${q}`]}><Routes><Route path="/x" element={<CreatorTrackingPage />} /></Routes></MemoryRouter>);
@@ -138,11 +143,11 @@ describe("Creator tracking page", () => {
   it("loads this month for the picked client, shows the late footage cell in red and lists it under Not green", async () => {
     renderAt();
     await screen.findByTestId("tracking-row-late");
-    expect(api.loadTracking).toHaveBeenCalledWith(MONTH, "bearaby");
+    expect(api.loadTracking).toHaveBeenCalledWith(MONTH, "brandA");
     expect(screen.getByTestId("cell-late-footage_due").getAttribute("data-tone")).toBe("late");
     expect(screen.getByTestId("cell-late-footage_due").className).toMatch(/bg-red/);
     expect(screen.getByTestId("cell-green-footage_due").getAttribute("data-tone")).toBe("done");
-    expect(within(screen.getByTestId("cell-late-client_slug")).getByText("Bearaby")).toBeTruthy();
+    expect(within(screen.getByTestId("cell-late-client_slug")).getByText("Brand A")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Not green only"));
     await waitFor(() => expect(screen.queryByTestId("tracking-row-green")).toBeNull());
     expect(screen.getByTestId("tracking-row-late")).toBeTruthy();
@@ -160,11 +165,91 @@ describe("Creator tracking page", () => {
     api.loadTracking.mockResolvedValue([{ ...LATE, creator_id: "c-late" }, { ...GREEN, creator_id: "c-green" }]);
     renderAt("?creator=c-late&month=2026-11");
     await screen.findByTestId("tracking-row-late");
-    expect(api.loadTracking).toHaveBeenCalledWith("2026-11", "bearaby");
+    expect(api.loadTracking).toHaveBeenCalledWith("2026-11", "brandA");
     expect(screen.queryByTestId("tracking-row-green")).toBeNull();
     expect(screen.getByTestId("tracking-creator-filter")).toHaveTextContent("Showing Late Creator");
     fireEvent.click(screen.getByRole("button", { name: "Show every creator" }));
     expect(await screen.findByTestId("tracking-row-green")).toBeTruthy();
+  });
+
+  it("keeps the selected month editable when the prior request finishes last", async () => {
+    let finishNovember!: (rows: TrackingRow[]) => void;
+    const november = new Promise<TrackingRow[]>((resolve) => { finishNovember = resolve; });
+    api.loadTracking.mockReturnValueOnce(november).mockResolvedValueOnce([GREEN]);
+    renderAt("?month=2026-11");
+    expect(api.loadTracking).toHaveBeenCalledWith("2026-11", "brandA");
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-12" } });
+    await screen.findByTestId("tracking-row-green");
+    await act(async () => { finishNovember([LATE]); await november; });
+    expect(screen.queryByTestId("tracking-row-late")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Completed for Done Creator"));
+    expect(api.saveCell).toHaveBeenCalledWith("green", "completed", true, {});
+  });
+
+  it("reports a failed save after switching months without replacing the new rows", async () => {
+    const notify = vi.spyOn(toast, "error");
+    let failSave!: (error: Error) => void;
+    api.saveCell.mockReturnValueOnce(new Promise((_, reject) => { failSave = reject; }));
+    api.loadTracking.mockResolvedValueOnce([LATE]).mockResolvedValueOnce([GREEN]);
+    renderAt("?month=2026-11");
+    fireEvent.click(await screen.findByLabelText("Completed for Late Creator"));
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-12" } });
+    await screen.findByTestId("tracking-row-green");
+    await act(async () => { failSave(new Error("Offline")); });
+    expect(notify).toHaveBeenCalledWith("Change failed for Brand A, November 2026", expect.objectContaining({ description: "Offline" }));
+    expect(screen.queryByTestId("tracking-row-late")).toBeNull();
+    notify.mockRestore();
+  });
+
+  it("retains unrecognized names and lists only this client's active products for selection", async () => {
+    inventory.loadClientProducts.mockResolvedValue([
+      { id: "p1", client_slug: "brandA", name: "Velvet", active: true },
+      { id: "p2", client_slug: "brandA", name: "Cotton", active: false },
+      { id: "p3", client_slug: "other", name: "Sample", active: true },
+    ]);
+    api.loadTracking.mockResolvedValue([{ ...LATE, product: "Original" }, { ...GREEN, product: " velvet " }]);
+    api.loadProductHistory.mockResolvedValue([{ ...LATE, product: "Original" }, { ...GREEN, product: " velvet " }]);
+    renderAt();
+    const picker = await screen.findByLabelText("Product for Late Creator");
+    expect(picker).toHaveValue("Original");
+    expect(screen.getByLabelText("Product for Done Creator")).toHaveValue("Velvet");
+    expect(within(picker).queryByText("Sample")).toBeNull();
+    expect(within(picker).queryByText("Cotton")).toBeNull();
+    expect(api.saveCell).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Review unmatched products"));
+    expect(await screen.findByText(/1 unmatched row across/)).toBeTruthy();
+    fireEvent.change(picker, { target: { value: "Velvet" } });
+    expect(api.saveCell).toHaveBeenCalledWith("late", "product", "Velvet", {});
+  });
+
+  it("adds, renames and deactivates a shared inventory product", async () => {
+    inventory.saveClientProduct.mockImplementation(async (_id, client_slug, name, active) => ({ id: "p1", name, client_slug, active }));
+    renderAt();
+    fireEvent.click(await screen.findByText("Manage products"));
+    const input = screen.getByLabelText("Product name");
+    const picker = screen.getByLabelText("Product for Late Creator");
+    fireEvent.change(input, { target: { value: "Velvet" } });
+    fireEvent.click(screen.getByText("Add product"));
+    await within(picker).findByText("Velvet");
+    fireEvent.change(screen.getByLabelText("Product to manage"), { target: { value: "p1" } });
+    fireEvent.change(input, { target: { value: "Throw" } });
+    fireEvent.click(screen.getByText("Rename product"));
+    await within(picker).findByText("Throw");
+    fireEvent.change(screen.getByLabelText("Product to manage"), { target: { value: "p1" } });
+    fireEvent.click(screen.getByText("Deactivate"));
+    await waitFor(() => expect(within(picker).queryByText("Throw")).toBeNull());
+    expect(inventory.saveClientProduct).toHaveBeenLastCalledWith("p1", "brandA", "Throw", false);
+  });
+
+  it("finds a client's product across months and jumps to the matching creator", async () => {
+    api.loadProductHistory.mockResolvedValue([{ ...LATE, month: "2026-09", product: "Velvet blanket" }, { ...GREEN, product: "Cotton throw" }]);
+    renderAt("?month=2026-12&status=Shooting");
+    fireEvent.change(screen.getByLabelText("Product across all months"), { target: { value: "velvet" } });
+    fireEvent.click(screen.getByText("Search products"));
+    fireEvent.click(await screen.findByText(/September 2026 · Late Creator/));
+    expect(api.loadProductHistory).toHaveBeenCalledWith("brandA");
+    expect(api.loadTracking).toHaveBeenCalledWith("2026-09", "brandA");
+    expect(await screen.findByTestId("tracking-row-late")).toHaveAttribute("data-focused", "true");
   });
 
   it("filters by status", async () => {
@@ -214,7 +299,7 @@ describe("Creator tracking page", () => {
     const cell = screen.getByTestId("cell-green-asset_name");
     expect(within(cell).getByText(/No asset linked/)).toBeTruthy();
     fireEvent.click(within(cell).getByText("link"));
-    await waitFor(() => expect(api.loadClientAssets).toHaveBeenCalledWith("bearaby"));
+    await waitFor(() => expect(api.loadClientAssets).toHaveBeenCalledWith("brandA"));
     const pick = await within(cell).findByLabelText("Link an asset for Done Creator");
     await within(pick).findByText("December Asset 2");
     fireEvent.change(pick, { target: { value: "cu-9" } });
@@ -272,10 +357,10 @@ describe("Creator tracking page", () => {
   it("adds a row for the picked client and month, and asks for a client first", async () => {
     renderAt("?month=2026-11");
     await screen.findByTestId("tracking-row-late");
-    expect(api.loadTracking).toHaveBeenCalledWith("2026-11", "bearaby");
+    expect(api.loadTracking).toHaveBeenCalledWith("2026-11", "brandA");
     expect(screen.getByTestId("tracking-month").textContent).toBe("November 2026");
     fireEvent.click(screen.getByText("Add row"));
-    await waitFor(() => expect(api.addRow).toHaveBeenCalledWith("2026-11", "bearaby"));
+    await waitFor(() => expect(api.addRow).toHaveBeenCalledWith("2026-11", "brandA"));
   });
 
   it("needs a client to add a row and loads every client without one", async () => {
@@ -319,6 +404,6 @@ describe("Creator tracking page", () => {
   it("shows an empty month plainly", async () => {
     api.loadTracking.mockResolvedValue([]);
     renderAt("?month=2026-04");
-    expect(await screen.findByText("No creator rows in April 2026 for Bearaby.")).toBeTruthy();
+    expect(await screen.findByText("No creator rows in April 2026 for Brand A.")).toBeTruthy();
   });
 });

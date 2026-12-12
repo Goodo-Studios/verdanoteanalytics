@@ -104,6 +104,10 @@ verify_jwt = false
 [functions.api]
 verify_jwt = false
 
+# Uses withApiAuth and verifies the key owner's current staff role.
+[functions.gusto-pending]
+verify_jwt = false
+
 [functions.scheduled-sync]
 verify_jwt = false
 

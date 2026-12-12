@@ -8,16 +8,17 @@
  * Row rules (staff only) are in supabase/tests/creator_whitelisting_test.sql; the import is tested
  * in scripts/import-creator-tracking.test.mjs.
  */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const wl = vi.hoisted(() => ({ loadWhitelisting: vi.fn(), saveWhitelistCell: vi.fn(), addWhitelistRow: vi.fn(), deleteWhitelistRow: vi.fn() }));
 const tracking = vi.hoisted(() => ({ loadTracking: vi.fn(), saveCell: vi.fn(), addRow: vi.fn(), deleteRow: vi.fn(), loadClientAssets: vi.fn() }));
-const selected = vi.hoisted(() => ({ slug: "osmo" }));
+const selected = vi.hoisted(() => ({ slug: "brandB" }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/features/dashboard/creatorWhitelistingApi", () => wl);
 vi.mock("@/features/dashboard/creatorTrackingApi", () => tracking);
+vi.mock("@/features/dashboard/inventoryApi", () => ({ loadClientProducts: () => Promise.resolve([]) }));
 vi.mock("@/features/dashboard/api", () => ({ loadBrandsAndTeam: () => loadBrandsAndTeam() }));
 vi.mock("@/contexts/ClientSelectionContext", () => ({ useSelectedClientSlug: () => selected.slug }));
 vi.mock("@/features/home/OpenAssetPanel", () => ({ OpenAssetPanel: () => null }));
@@ -33,7 +34,7 @@ const dayOffset = (n: number) => { const d = new Date(); d.setDate(d.getDate() +
 const TODAY = isoDay(new Date());
 
 const row = (id: string, extra: Partial<WhitelistRow> = {}): WhitelistRow => ({
-  id, client_slug: "osmo", creator_id: null, creator_name: `Creator ${id}`, creator_email: null, contract_link: null, content_link: null,
+  id, client_slug: "brandB", creator_id: null, creator_name: `Creator ${id}`, creator_email: null, contract_link: null, content_link: null,
   ad_code: null, whitelist_start: null, whitelist_end: null, follow_up_on: null, contract_start: null, contract_stage: null, gusto_status: null,
   payment_terms: "$150/month", payment: null, renewal_notes: null, created_at: "2026-12-01T00:00:00Z", ...extra,
 });
@@ -75,24 +76,40 @@ describe("Whitelisting view", () => {
   const LATER = row("later", { creator_name: "Later Creator", whitelist_end: dayOffset(60) });
 
   beforeEach(() => {
-    selected.slug = "osmo";
+    selected.slug = "brandB";
     for (const f of [...Object.values(wl), ...Object.values(tracking), loadBrandsAndTeam]) f.mockReset();
     wl.loadWhitelisting.mockResolvedValue([LATER, ENDING, FOLLOW]);
     wl.saveWhitelistCell.mockResolvedValue(undefined);
     wl.addWhitelistRow.mockResolvedValue(undefined);
     wl.deleteWhitelistRow.mockResolvedValue(undefined);
     tracking.loadTracking.mockResolvedValue([]);
-    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "osmo", name: "Osmo", active: true }], users: [] });
+    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "brandB", name: "BrandB", active: true }], users: [] });
   });
 
   const renderAt = (q = "?view=whitelisting") => render(<MemoryRouter initialEntries={[`/x${q}`]}><Routes><Route path="/x" element={<CreatorTrackingPage />} /></Routes></MemoryRouter>);
+
+  it("keeps the selected client's contracts when a prior client loads late", async () => {
+    let finishBrandB!: (rows: WhitelistRow[]) => void;
+    const brandB = new Promise<WhitelistRow[]>((resolve) => { finishBrandB = resolve; });
+    wl.loadWhitelisting.mockReturnValueOnce(brandB).mockResolvedValueOnce([{ ...LATER, client_slug: "brandA" }]);
+    const page = () => <MemoryRouter initialEntries={["/x?view=whitelisting"]}><CreatorTrackingPage /></MemoryRouter>;
+    const { rerender } = render(page());
+    expect(wl.loadWhitelisting).toHaveBeenCalledWith("brandB");
+    selected.slug = "brandA";
+    rerender(page());
+    await screen.findByTestId("whitelist-row-later");
+    expect(wl.loadWhitelisting).toHaveBeenCalledWith("brandA");
+    await act(async () => { finishBrandB([ENDING]); await brandB; });
+    expect(screen.queryByTestId("whitelist-row-ending")).toBeNull();
+    expect(screen.getByTestId("wl-cell-later-client_slug")).toHaveTextContent("brandA");
+  });
 
   it("opens from the Production view's Whitelisting tab", async () => {
     renderAt("");
     await screen.findByTestId("creator-tracking-page");
     fireEvent.click(screen.getByRole("tab", { name: "Whitelisting" }));
     await screen.findByTestId("whitelist-row-ending");
-    expect(wl.loadWhitelisting).toHaveBeenCalledWith("osmo");
+    expect(wl.loadWhitelisting).toHaveBeenCalledWith("brandB");
     expect(screen.getByRole("tab", { name: "Whitelisting" }).getAttribute("aria-selected")).toBe("true");
   });
 
@@ -106,7 +123,7 @@ describe("Whitelisting view", () => {
     expect(order).toEqual(["whitelist-row-follow", "whitelist-row-ending", "whitelist-row-later"]);
     expect(screen.getByTestId("whitelist-row-follow").getAttribute("data-followup")).toBe("due");
     expect(screen.getByText("1 to follow up on today or earlier.")).toBeTruthy();
-    expect(within(screen.getByTestId("wl-cell-ending-client_slug")).getByText("Osmo")).toBeTruthy();
+    expect(within(screen.getByTestId("wl-cell-ending-client_slug")).getByText("BrandB")).toBeTruthy();
     expect((screen.getByLabelText("Payment Terms for Ending Creator") as HTMLInputElement).value).toBe("$150/month");
     expect(within(screen.getByTestId("wl-cell-ending-contract_link")).getByText("open").getAttribute("href")).toBe("https://drive.example.test/c1");
   });
@@ -139,7 +156,7 @@ describe("Whitelisting view", () => {
     renderAt();
     await screen.findByTestId("whitelist-row-ending");
     fireEvent.click(screen.getByText("Add whitelisting row"));
-    await waitFor(() => expect(wl.addWhitelistRow).toHaveBeenCalledWith("osmo"));
+    await waitFor(() => expect(wl.addWhitelistRow).toHaveBeenCalledWith("brandB"));
     fireEvent.click(screen.getByLabelText("Delete the whitelisting row for Later Creator"));
     await answerConfirm("Delete");
     await waitFor(() => expect(wl.deleteWhitelistRow).toHaveBeenCalledWith("later"));
@@ -156,6 +173,6 @@ describe("Whitelisting view", () => {
   it("shows an empty table plainly", async () => {
     wl.loadWhitelisting.mockResolvedValue([]);
     renderAt();
-    expect(await screen.findByText("No whitelisted creators for Osmo.")).toBeTruthy();
+    expect(await screen.findByText("No whitelisted creators for BrandB.")).toBeTruthy();
   });
 });

@@ -38,6 +38,11 @@ vi.mock("@/integrations/supabase/client", () => {
     supabase: {
       rpc: (fn: string, args: Record<string, unknown>) => {
         h.rpcs.push({ fn, args });
+        if (fn === "os_version_ad_review") {
+          const matches = args.p_search === "GS12"
+            ? ["123", "456"].map((id) => ({ id, name: "Same name", account: "act_1" })) : [];
+          return Promise.resolve({ data: { decision: "approval1", approvedAt: "2026-12-01", links: [], matches }, error: null });
+        }
         if (fn === "os_client_task_versions") return Promise.resolve({ data: h.versions, error: null });
         if (fn === "list_task_version_comments") return Promise.resolve({ data: h.comments[String(args.p_version_id)] ?? [], error: null });
         return Promise.resolve({ data: { version_no: 3 }, error: null });
@@ -244,6 +249,20 @@ describe("client view", () => {
 });
 
 describe("staff panel view", () => {
+  it("never chooses between two ads automatically and confirms the selected ID only", async () => {
+    h.versions = [v("v1", 1)];
+    renderIt(<CutReview taskId="t9" viewer="staff" canAdd />);
+    await screen.findByText("No linked ad");
+    fireEvent.change(screen.getByLabelText("Ad ID or exact code"), { target: { value: "GS12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Find ad" }));
+    const choices = await screen.findAllByRole("button", { name: /Confirm version 1 for ad/ });
+    expect(choices).toHaveLength(2);
+    expect(h.rpcs.some((call) => call.fn === "os_confirm_version_ad")).toBe(false);
+    fireEvent.click(choices[1]);
+    await waitFor(() => expect(h.rpcs.filter((call) => call.fn === "os_confirm_version_ad")).toEqual([
+      { fn: "os_confirm_version_ad", args: { p_version_id: "v1", p_decision_id: "approval1", p_ad_id: "456" } },
+    ]));
+  });
   it("lists versions from the table and shows both threads with Internal labelled", async () => {
     h.versions = [v("v1", 1), v("v2", 2, "https://drive.google.com/file/d/x/view", "Shorter")];
     h.comments = { v2: [c(1, "internal", "Tighten the hook", 3_000), c(2, "client", "Love it", null)] };

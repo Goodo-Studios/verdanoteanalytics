@@ -20,6 +20,7 @@ const MonthGroup = memo(function MonthGroup({ month }: { month: AssetMonth }) {
         {month.cards.map((c) => (
           <li key={c.id} className="flex items-center gap-3 px-5 py-3" data-testid="client-asset-row">
             <span className="min-w-0 flex-1 truncate text-sm font-medium" data-testid="client-card-title">{c.title}</span>
+            {c.decision?.approved_version_no && <span className="text-xs">Approved version {c.decision.approved_version_no}</span>}
             <span className="text-xs text-muted-foreground">{c.due_date ? shortDate(c.due_date) : ""}</span>
             {c.asset_url ? <AssetLink href={c.asset_url}>Download</AssetLink> : null}
           </li>

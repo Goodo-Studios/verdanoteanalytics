@@ -13,6 +13,7 @@ import { cardTitle, stageOf, DELIVERED_STAGE as PIPELINE_DELIVERED, type CycleTa
 export type ClientDecisionKind = "approved" | "changes_requested";
 
 export interface ClientCardDecision {
+  approved_version_no?: number;
   decision: ClientDecisionKind;
   note: string | null;
   decided_by_label: string;
@@ -60,6 +61,8 @@ export function toClientCards(rows: unknown): ClientCard[] {
         d && (d.decision === "approved" || d.decision === "changes_requested")
           ? {
               decision: d.decision,
+              ...(d.decision === "approved" && typeof d.approved_version_no === "number"
+                ? { approved_version_no: d.approved_version_no } : {}),
               note: str(d.note),
               decided_by_label: str(d.decided_by_label) ?? "You",
               decided_at: String(d.decided_at ?? ""),

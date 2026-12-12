@@ -446,7 +446,11 @@ export async function upsertComments(db: SupabaseLike, rows: CommentRow[]): Prom
     // OS-017: comments the app wrote to ClickUp are already in the app; never import them again.
     const { data: own, error: ownError } = await db.from("os_clickup_outbox").select("clickup_ref")
       .in("clickup_ref", chunk.map((c) => c.clickup_comment_id));
-    if (ownError) console.error(`os_clickup_outbox read failed: ${ownError.message}`);
+    if (ownError) {
+      console.error(`os_clickup_outbox read failed: ${ownError.message}`);
+      failed = true;
+      continue;
+    }
     const ownIds = new Set((own ?? []).map((r) => String(r.clickup_ref)));
     chunk = chunk.filter((c) => !ownIds.has(c.clickup_comment_id));
     if (chunk.length === 0) continue;

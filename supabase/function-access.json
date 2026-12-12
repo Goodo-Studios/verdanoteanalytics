@@ -1,6 +1,10 @@
 {
   "_comment": "Access class of every edge function in supabase/functions. A new function must be added here; src/test/functionAccessManifest.test.ts and scripts/staging-client-wall-functions.mjs both read this file. staff = refuses client accounts (JWT plus staff role). service = only the service-role key. secret = shared secret, signature or API key. account-scoped = clients may call it, limited to accounts linked to them. public = no login by design.",
   "functions": {
+    "gusto-pending": {
+      "class": "secret",
+      "note": "API key with read scope plus a current employee or builder role for the owner."
+    },
     "account-taxonomy": {
       "class": "staff"
     },

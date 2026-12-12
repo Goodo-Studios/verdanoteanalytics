@@ -23,6 +23,7 @@ FUNCTIONS=(
   ai-chat
   analyze-creative
   api
+  gusto-pending
   apify-debug
   preview-capture
   preview-capture-drain

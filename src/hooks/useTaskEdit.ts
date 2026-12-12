@@ -101,6 +101,7 @@ export function usePostTaskComment(taskId: string) {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["my-task-detail", taskId] });
+      void qc.invalidateQueries({ queryKey: ["clickup-delivery", taskId] });
     },
   });
 }

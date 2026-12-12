@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// US-003: import Ellie's "Whitelisted Creators" tab (Google Sheet "Creator Production Tracking -
-// 2026", 1xF6EHYlCJiRoSgdBewushUxLWjZ8nrYVcJoUhUdjCno) into creator_whitelisting.
+// Import the Whitelisted Creators tab into creator_whitelisting.
 //
 // The script never touches the sheet. Export the tab first (read only) to a JSON file:
 //   { "values": [[...header...], [...row...], ...], "links": [[...], ...] }
@@ -27,7 +26,12 @@ const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1
 const fail = (msg) => { console.error(msg); process.exit(2); };
 
 const tab = opt("--tab") ?? "whitelisting";
-if (tab !== "whitelisting") fail(`Only --tab whitelisting is supported (the monthly history import, US-002, waits for Ellie's sign-off).`);
+if (tab === "history") {
+  const { runHistory } = await import("./creator-history-run.mjs");
+  await runHistory(args);
+  process.exit(0);
+}
+if (tab !== "whitelisting") fail("Choose --tab history or --tab whitelisting.");
 const file = opt("--file");
 if (!file) fail("Pass --file <export.json>.");
 const apply = args.includes("--apply");
