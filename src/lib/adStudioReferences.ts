@@ -147,14 +147,18 @@ export async function describeReference(id: string): Promise<{ description: stri
   return data as { description: string; tags: string[] };
 }
 
+/** One call of ad-studio-reference-import: a bounded slice of the store import. */
 export interface ImportResult {
   imported: number;
   skipped: number;
   failed: number;
-  described: number;
-  stopped_early?: boolean;
+  stopped_early: boolean;
+  /** Images in the store feed (after the 60 image cap). */
+  found: number;
+  new_ids: string[];
 }
 
+/** One import call. The server stops early after about 40 s or 20 images; call again to continue. */
 export async function importStoreReferences(accountId: string, storeUrl: string): Promise<ImportResult> {
   const { data, error } = await supabase.functions.invoke("ad-studio-reference-import", { body: { account_id: accountId, store_url: storeUrl } });
   if (error) throw await functionError(error, "The import failed");

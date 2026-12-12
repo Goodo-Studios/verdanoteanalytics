@@ -48,6 +48,12 @@ vi.mock("@/features/ad-studio/useBrandKit", () => ({
 vi.mock("@/features/ad-studio/AdCanvas", () => ({ AdCanvas: () => <div data-testid="ad-canvas" /> }));
 
 const ACCOUNT = "act_staging_bearaby";
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => (resolve = r));
+  return { promise, resolve };
+}
 const row = (over: Partial<ReferenceRow>): ReferenceRow => ({
   id: "r1",
   account_id: ACCOUNT,
@@ -147,14 +153,103 @@ describe("References section in Brand settings", () => {
     expect(screen.queryByLabelText("Label of Cloud blanket")).toBeNull();
   });
 
-  it("imports from the store address and reports the counts", async () => {
-    h.importStore.mockResolvedValue({ imported: 4, skipped: 2, failed: 1, described: 4 });
+  it("imports in rounds while the server stops early, then describes the rows with no description", async () => {
+    // Round 1 saves 20 of 45 new images, round 2 another 20, round 3 the last 5 (1 fails).
+    const rounds = [
+      { imported: 20, skipped: 2, failed: 0, stopped_early: true, found: 47, new_ids: [] },
+      { imported: 20, skipped: 22, failed: 0, stopped_early: true, found: 47, new_ids: [] },
+      { imported: 5, skipped: 42, failed: 1, stopped_early: false, found: 47, new_ids: [] },
+    ];
+    const gates = rounds.map(() => deferred());
+    let call = 0;
+    h.importStore.mockImplementation(async () => {
+      const i = call++;
+      await gates[i].promise;
+      return rounds[i];
+    });
+    const imported = [row({ id: "n1", storage_path: `${ACCOUNT}/references/n1.jpg`, label: "Napper", description: null, tags: [] }), ...ROWS];
+    const describeGate = deferred();
+    h.describe.mockImplementation(async (id: string) => {
+      await describeGate.promise;
+      return { description: `Described ${id}.`, tags: ["napper"] };
+    });
     await renderSection();
+    h.list.mockResolvedValue(imported);
     fireEvent.change(screen.getByLabelText("Store address"), { target: { value: "bearaby.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Import from store" }));
-    expect(await screen.findByTestId("references-import-note")).toHaveTextContent("Imported 4, skipped 2 already saved, 1 failed.");
+
+    gates[0].resolve();
+    expect(await screen.findByTestId("references-progress")).toHaveTextContent("Imported 20 of 45");
+    gates[1].resolve();
+    await waitFor(() => expect(screen.getByTestId("references-progress")).toHaveTextContent("Imported 40 of 45"));
+    gates[2].resolve();
+    // Then the two rows with no description (n1 and r2) are described; r1 already has one.
+    await waitFor(() => expect(screen.getByTestId("references-progress")).toHaveTextContent("Describing 0 of 2"));
+    describeGate.resolve();
+    const note = await screen.findByTestId("references-import-note");
+    expect(note).toHaveTextContent("Imported 45 of 45, 2 already saved, 1 failed.");
+    expect(note).toHaveTextContent("Described 2 of 2.");
+    expect(h.importStore).toHaveBeenCalledTimes(3);
     expect(h.importStore).toHaveBeenCalledWith(ACCOUNT, "bearaby.com");
-    expect(h.list).toHaveBeenCalledTimes(2);
+    expect(h.describe.mock.calls.map((c) => c[0]).sort()).toEqual(["n1", "r2"]);
+    expect(screen.getByText("Described n1.")).toBeInTheDocument();
+    expect(screen.queryByTestId("references-progress")).toBeNull();
+  });
+
+  it("Describe missing describes only rows with no description, two at a time", async () => {
+    const many = [row({}), ...["a", "b", "c", "d", "e"].map((id) => row({ id, storage_path: `${ACCOUNT}/references/${id}.png`, label: `img ${id}`, description: null, tags: [] }))];
+    h.list.mockResolvedValue(many);
+    let active = 0;
+    let maxActive = 0;
+    h.describe.mockImplementation(async (id: string) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      if (id === "c") throw new Error("Could not describe the image: Gemini answered 429");
+      return { description: `About ${id}.`, tags: [] };
+    });
+    const { ReferenceLibrarySettings } = await import("@/features/ad-studio/ReferenceLibrarySettings");
+    render(<ReferenceLibrarySettings accountId={ACCOUNT} />);
+    await waitFor(() => expect(screen.getAllByTestId("reference-item")).toHaveLength(6));
+    fireEvent.click(screen.getByRole("button", { name: "Describe missing" }));
+    const note = await screen.findByTestId("references-import-note");
+    expect(note).toHaveTextContent("Described 4 of 5. 1 could not be described: Could not describe the image: Gemini answered 429");
+    expect(h.describe).toHaveBeenCalledTimes(5);
+    expect(h.describe).not.toHaveBeenCalledWith("r1");
+    expect(maxActive).toBe(2);
+    expect(screen.getByText("About a.")).toBeInTheDocument();
+    expect(h.importStore).not.toHaveBeenCalled();
+  });
+
+  it("Describe missing is off when every image has a description", async () => {
+    h.list.mockResolvedValue([row({})]);
+    const { ReferenceLibrarySettings } = await import("@/features/ad-studio/ReferenceLibrarySettings");
+    render(<ReferenceLibrarySettings accountId={ACCOUNT} />);
+    await waitFor(() => expect(screen.getAllByTestId("reference-item")).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "Describe missing" })).toBeDisabled();
+  });
+});
+
+describe("import rounds", () => {
+  it("stops after 10 rounds, and after a round that saved nothing", async () => {
+    const { importInRounds, MAX_IMPORT_ROUNDS } = await import("@/features/ad-studio/referenceLoops");
+    expect(MAX_IMPORT_ROUNDS).toBe(10);
+    h.importStore.mockResolvedValue({ imported: 1, skipped: 0, failed: 0, stopped_early: true, found: 60, new_ids: ["x"] });
+    const progress: string[] = [];
+    const capped = await importInRounds(ACCOUNT, "bearaby.com", (n, m) => progress.push(`${n}/${m}`));
+    expect(h.importStore).toHaveBeenCalledTimes(10);
+    expect(capped).toMatchObject({ imported: 10, total: 60, rounds: 10, finished: false });
+    expect(capped.newIds).toHaveLength(10);
+    expect(progress.at(-1)).toBe("10/60");
+
+    h.importStore.mockReset();
+    h.importStore
+      .mockResolvedValueOnce({ imported: 3, skipped: 0, failed: 20, stopped_early: true, found: 40, new_ids: [] })
+      .mockResolvedValueOnce({ imported: 0, skipped: 3, failed: 20, stopped_early: true, found: 40, new_ids: [] });
+    const stuck = await importInRounds(ACCOUNT, "bearaby.com");
+    expect(h.importStore).toHaveBeenCalledTimes(2);
+    expect(stuck).toMatchObject({ imported: 3, total: 40, failed: 20, finished: false });
   });
 });
 
