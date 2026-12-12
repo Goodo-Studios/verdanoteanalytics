@@ -241,6 +241,25 @@
         }
       }
     },
+    "ad-studio-reference-describe": {
+      "class": "staff",
+      "note": "Ad Studio US-010. Builder or employee login only. Reads one ad_studio_references image from the private brand-assets bucket with the service role, asks Gemini flash (GEMINI_API_KEY, never returned or logged) for a short description and tags, and saves them on the row.",
+      "probe": {
+        "body": {
+          "reference_id": "00000000-0000-4000-8000-000000000000"
+        }
+      }
+    },
+    "ad-studio-reference-import": {
+      "class": "staff",
+      "note": "Ad Studio US-010. Builder or employee login only. Fetches a store's public Shopify products.json feed (https, public DNS names only, fixed path, images only from the store or cdn.shopify.com, size and time caps), saves up to 60 product images to brand-assets and ad_studio_references with the service role, and describes each with Gemini flash.",
+      "probe": {
+        "body": {
+          "account_id": "wall_probe",
+          "store_url": "https://example.com"
+        }
+      }
+    },
     "meeting-recaps": {
       "class": "staff",
       "note": "Goodo OS meeting recaps. Builder or employee login only. Reads one named Fireflies transcript, sends only clean excerpts to the model and records the grounded items in meeting_recaps. Answers 503 with no request when FIREFLIES_API_KEY or ANTHROPIC_API_KEY is not set (staging has neither).",

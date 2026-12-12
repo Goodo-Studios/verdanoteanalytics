@@ -1,0 +1,203 @@
+/**
+ * Ad Studio reference library (US-010).
+ *
+ * - References section (Settings > Brand): thumbnails come from one batch of signed URLs; an
+ *   upload of the wrong type or over 10 MB is refused with a message and nothing is uploaded; a
+ *   good upload is saved, described and shown; kind edits save; delete removes the item.
+ * - Ad Studio: with a client picked, the library strip shows its images; one click adds an image
+ *   to the references (named by its label), and a second click adds nothing.
+ * - helpers: tags and labels are cleaned, files are checked. The storage and row calls of the lib
+ *   are covered in adStudioReferencesLib.test.ts.
+ * The row and storage rules are covered by supabase/tests/ad_studio_references_test.sql and the
+ * server functions by their Deno tests.
+ */
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReferenceRow } from "@/lib/adStudioReferences";
+
+const h = vi.hoisted(() => ({
+  list: vi.fn(),
+  signed: vi.fn(),
+  upload: vi.fn(),
+  update: vi.fn(),
+  remove: vi.fn(),
+  describe: vi.fn(),
+  importStore: vi.fn(),
+  dataUrl: vi.fn(),
+}));
+
+vi.mock("@/lib/adStudioReferences", async (orig) => {
+  const actual = await orig<typeof import("@/lib/adStudioReferences")>();
+  return {
+    ...actual,
+    listReferences: h.list,
+    signedReferenceUrls: h.signed,
+    uploadReference: h.upload,
+    updateReference: h.update,
+    deleteReference: h.remove,
+    describeReference: h.describe,
+    importStoreReferences: h.importStore,
+    referenceDataUrl: h.dataUrl,
+  };
+});
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@/features/ad-studio/useBrandKit", () => ({
+  useBrandKitAccounts: () => ({ accounts: [{ account_id: "act_staging_bearaby", name: "Bearaby" }], error: null }),
+  useBrandKit: () => ({ brand: null, loading: false, error: null, failedFonts: [] }),
+}));
+vi.mock("@/features/ad-studio/AdCanvas", () => ({ AdCanvas: () => <div data-testid="ad-canvas" /> }));
+
+const ACCOUNT = "act_staging_bearaby";
+const row = (over: Partial<ReferenceRow>): ReferenceRow => ({
+  id: "r1",
+  account_id: ACCOUNT,
+  storage_path: `${ACCOUNT}/references/r1.png`,
+  label: "Cloud blanket",
+  kind: "product",
+  tags: ["blanket"],
+  description: "A sage knit blanket on a bed.",
+  source_url: null,
+  created_at: "2026-12-10T10:00:00Z",
+  ...over,
+});
+const ROWS = [row({}), row({ id: "r2", storage_path: `${ACCOUNT}/references/r2.jpg`, label: "Tree Napper", kind: "lifestyle", tags: [], description: null })];
+const URLS = Object.fromEntries(ROWS.map((r) => [r.storage_path, `https://example.supabase.co/storage/v1/object/sign/brand-assets/${r.storage_path}?token=t`]));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.list.mockResolvedValue(ROWS);
+  h.signed.mockImplementation(async (paths: string[]) => Object.fromEntries(paths.map((p) => [p, URLS[p] ?? `https://signed.test/${p}`])));
+});
+
+describe("References section in Brand settings", () => {
+  async function renderSection() {
+    const { ReferenceLibrarySettings } = await import("@/features/ad-studio/ReferenceLibrarySettings");
+    render(<ReferenceLibrarySettings accountId={ACCOUNT} />);
+    await waitFor(() => expect(screen.getAllByTestId("reference-thumb")).toHaveLength(2));
+  }
+
+  it("shows thumbnails from one batch of signed URLs, with labels and descriptions", async () => {
+    await renderSection();
+    expect(h.list).toHaveBeenCalledWith(ACCOUNT);
+    expect(h.signed).toHaveBeenCalledTimes(1);
+    expect(h.signed).toHaveBeenCalledWith(ROWS.map((r) => r.storage_path));
+    const thumbs = screen.getAllByTestId("reference-thumb");
+    expect(thumbs[0]).toHaveAttribute("src", URLS[ROWS[0].storage_path]);
+    expect(thumbs[0]).toHaveAttribute("alt", "Cloud blanket");
+    expect(screen.getByText("A sage knit blanket on a bed.")).toBeInTheDocument();
+    expect(screen.getByText("No description yet.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Kind of Tree Napper")).toHaveValue("lifestyle");
+  });
+
+  it("refuses a file of the wrong type or over 10 MB and uploads nothing", async () => {
+    await renderSection();
+    const input = screen.getByTestId("reference-input");
+    fireEvent.change(input, { target: { files: [new File(["GIF89a"], "anim.gif", { type: "image/gif" })] } });
+    expect(await screen.findByTestId("references-problem")).toHaveTextContent("anim.gif is not a png, jpeg or webp image.");
+    const big = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "huge.png", { type: "image/png" });
+    fireEvent.change(input, { target: { files: [big] } });
+    await waitFor(() => expect(screen.getByTestId("references-problem")).toHaveTextContent("huge.png is larger than 10 MB."));
+    fireEvent.change(input, { target: { files: [new File(["x"], "notes.pdf", { type: "application/pdf" })] } });
+    await waitFor(() => expect(screen.getByTestId("references-problem")).toHaveTextContent("notes.pdf is not a png"));
+    expect(h.upload).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("reference-item")).toHaveLength(2);
+  });
+
+  it("uploads a good image, describes it on the server and shows it", async () => {
+    const added = row({ id: "r3", storage_path: `${ACCOUNT}/references/r3.webp`, label: "box shot", kind: "other", tags: [], description: null });
+    h.upload.mockResolvedValue(added);
+    h.describe.mockResolvedValue({ description: "A green box on a table.", tags: ["box", "green"] });
+    await renderSection();
+    const file = new File([new Uint8Array([1, 2, 3])], "box_shot.webp", { type: "image/webp" });
+    fireEvent.change(screen.getByTestId("reference-input"), { target: { files: [file] } });
+    await waitFor(() => expect(screen.getAllByTestId("reference-thumb")).toHaveLength(3));
+    expect(h.upload).toHaveBeenCalledWith(ACCOUNT, file);
+    expect(h.describe).toHaveBeenCalledWith("r3");
+    expect(await screen.findByText("A green box on a table.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Tags of box shot")).toHaveValue("box, green");
+    expect(screen.queryByTestId("references-problem")).toBeNull();
+  });
+
+  it("keeps an upload when describing fails", async () => {
+    h.upload.mockResolvedValue(row({ id: "r4", storage_path: `${ACCOUNT}/references/r4.png`, label: "mug", description: null, tags: [] }));
+    h.describe.mockRejectedValue(new Error("Could not describe the image: Gemini answered 429"));
+    await renderSection();
+    fireEvent.change(screen.getByTestId("reference-input"), { target: { files: [new File(["x"], "mug.png", { type: "image/png" })] } });
+    await waitFor(() => expect(screen.getAllByTestId("reference-item")).toHaveLength(3));
+    await waitFor(() => expect(within(screen.getAllByTestId("reference-item")[0]).getByText("No description yet.")).toBeInTheDocument());
+  });
+
+  it("saves a kind change and a label edit", async () => {
+    h.update.mockImplementation(async (id: string, patch: Partial<ReferenceRow>) => ({ ...ROWS.find((r) => r.id === id)!, ...patch }));
+    await renderSection();
+    fireEvent.change(screen.getByLabelText("Kind of Cloud blanket"), { target: { value: "packaging" } });
+    await waitFor(() => expect(h.update).toHaveBeenCalledWith("r1", { kind: "packaging" }));
+    fireEvent.change(screen.getByLabelText("Label of Tree Napper"), { target: { value: "Tree Napper, moss" } });
+    fireEvent.change(screen.getByLabelText("Tags of Tree Napper"), { target: { value: "Moss, knit, moss" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.update).toHaveBeenCalledWith("r2", { label: "Tree Napper, moss", tags: ["moss", "knit"] }));
+  });
+
+  it("deletes an image (file and row) and removes it from the list", async () => {
+    h.remove.mockResolvedValue(undefined);
+    await renderSection();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Cloud blanket" }));
+    await waitFor(() => expect(screen.getAllByTestId("reference-item")).toHaveLength(1));
+    expect(h.remove).toHaveBeenCalledWith(ROWS[0]);
+    expect(screen.queryByLabelText("Label of Cloud blanket")).toBeNull();
+  });
+
+  it("imports from the store address and reports the counts", async () => {
+    h.importStore.mockResolvedValue({ imported: 4, skipped: 2, failed: 1, described: 4 });
+    await renderSection();
+    fireEvent.change(screen.getByLabelText("Store address"), { target: { value: "bearaby.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import from store" }));
+    expect(await screen.findByTestId("references-import-note")).toHaveTextContent("Imported 4, skipped 2 already saved, 1 failed.");
+    expect(h.importStore).toHaveBeenCalledWith(ACCOUNT, "bearaby.com");
+    expect(h.list).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Ad Studio library strip", () => {
+  it("adds a library image to the references once", async () => {
+    h.dataUrl.mockResolvedValue({ dataUrl: "data:image/png;base64,iVBORw0KGgo=", mimeType: "image/png" });
+    const { default: AdStudioPage } = await import("@/features/ad-studio/AdStudioPage");
+    render(<AdStudioPage />);
+    expect(screen.queryByTestId("ad-studio-library")).toBeNull();
+    fireEvent.change(screen.getByTestId("ad-studio-client"), { target: { value: ACCOUNT } });
+    const add = await screen.findByRole("button", { name: "Add Cloud blanket" });
+    expect(h.list).toHaveBeenCalledWith(ACCOUNT);
+    expect(screen.getAllByTestId("ad-studio-library-item")).toHaveLength(2);
+
+    fireEvent.click(add);
+    await waitFor(() => expect(screen.getAllByTestId("ad-studio-ref")).toHaveLength(1));
+    const ref = screen.getAllByTestId("ad-studio-ref")[0];
+    expect(within(ref).getByRole("img")).toHaveAttribute("alt", "Cloud blanket");
+    expect(within(ref).getByRole("img")).toHaveAttribute("src", "data:image/png;base64,iVBORw0KGgo=");
+    expect(h.dataUrl).toHaveBeenCalledWith(ROWS[0]);
+
+    // The same image again: the button is marked added and a click adds nothing.
+    const again = screen.getByRole("button", { name: "Cloud blanket (added)" });
+    expect(again).toBeDisabled();
+    fireEvent.click(again);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getAllByTestId("ad-studio-ref")).toHaveLength(1);
+    expect(h.dataUrl).toHaveBeenCalledTimes(1);
+
+    // Removing it makes it addable again.
+    fireEvent.click(screen.getByRole("button", { name: "Remove Cloud blanket" }));
+    expect(await screen.findByRole("button", { name: "Add Cloud blanket" })).toBeEnabled();
+  });
+});
+
+describe("reference library helpers", () => {
+  it("cleans tags and labels and checks files", async () => {
+    const { parseTags, labelFromFileName, referenceFileProblem } = await vi.importActual<typeof import("@/lib/adStudioReferences")>("@/lib/adStudioReferences");
+    expect(parseTags(" Sage, knit ,, SAGE, bed ")).toEqual(["sage", "knit", "bed"]);
+    expect(labelFromFileName("cloud_blanket-sage.JPG")).toBe("cloud blanket sage");
+    expect(referenceFileProblem({ name: "a.png", type: "image/png", size: 10 })).toBeNull();
+    expect(referenceFileProblem({ name: "a.jpeg", type: "", size: 10 })).toBeNull();
+    expect(referenceFileProblem({ name: "a.svg", type: "image/svg+xml", size: 10 })).toBe("a.svg is not a png, jpeg or webp image.");
+    expect(referenceFileProblem({ name: "a.webp", type: "image/webp", size: 10 * 1024 * 1024 + 1 })).toBe("a.webp is larger than 10 MB.");
+  });
+});

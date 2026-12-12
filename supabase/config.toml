@@ -441,3 +441,11 @@ verify_jwt = true
 # Ad Studio US-004: Gemini generation with the company key. Staff only; validates the user JWT and roles internally via resolveCaller.
 [functions.ad-studio-generate]
 verify_jwt = true
+
+# Ad Studio US-010: describe a saved reference image with Gemini. Staff only; validates the user JWT and roles internally via resolveCaller.
+[functions.ad-studio-reference-describe]
+verify_jwt = true
+
+# Ad Studio US-010: import product photos from a client's public Shopify feed. Staff only; validates the user JWT and roles internally via resolveCaller.
+[functions.ad-studio-reference-import]
+verify_jwt = true

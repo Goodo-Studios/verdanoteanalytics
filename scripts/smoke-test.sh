@@ -94,6 +94,8 @@ OTHER_FUNCTIONS=(
   meeting-recaps
   brain-ask
   ad-studio-generate
+  ad-studio-reference-describe
+  ad-studio-reference-import
   agent-evaluations
   integration-health
   system-health-check

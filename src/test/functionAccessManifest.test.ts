@@ -45,11 +45,18 @@ describe("function access manifest", () => {
     expect(Object.keys(manifest).sort()).toEqual(deployed);
   });
 
-  it("covers all 85 functions today (Slack import, vault-ads and quick-save removed 2026-11-15; ad-studio-generate added)", () => {
+  it("covers all 87 functions today (Slack import, vault-ads and quick-save removed 2026-11-15; Ad Studio functions added)", () => {
     // 83 + clickup-os-sync and clickup-webhook (OS-007) + clickup-writeback (OS-017) + client-invite (OS-021)
     // + cleanup-application-uploads (security close-out) - the 3 Slack import functions (audit 0.3)
-    // - vault-ads (audit 2.3) - quick-save (retired, audit 4.1) + ad-studio-generate (Ad Studio US-004).
-    expect(deployed).toHaveLength(85);
+    // - vault-ads (audit 2.3) - quick-save (retired, audit 4.1) + ad-studio-generate (Ad Studio US-004)
+    // + ad-studio-reference-describe and ad-studio-reference-import (Ad Studio US-010).
+    expect(deployed).toHaveLength(87);
+  });
+
+  it("the Ad Studio functions that spend Gemini budget or fetch other sites are staff-only", () => {
+    for (const name of ["ad-studio-generate", "ad-studio-reference-describe", "ad-studio-reference-import"]) {
+      expect(manifest[name]?.class, name).toBe("staff");
+    }
   });
 
   it("vault-ads is removed (audit 2.3: nothing in the app called it)", () => {
