@@ -181,9 +181,8 @@ function BinsList({ data, reload }: { data: InventoryData; reload: () => Promise
         </form>
       )}
 
-      {data.bins.length === 0 ? (
-        <EmptyState title="No bins yet." description="Add the first bin or shelf, then print its label." />
-      ) : (
+      {data.bins.length === 0 && <EmptyState title="No bins yet." description="Add the first bin or shelf, then print its label." />}
+      {(data.bins.length > 0 || noBin > 0) && (
         <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="Bins">
           {summaries.map((s) => (
             <li key={s.bin.id}>
@@ -240,7 +239,7 @@ function BinView({ data, code, reload }: { data: InventoryData; code: string; re
   const nameRef = useRef<HTMLInputElement>(null);
   const photoRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLInputElement>(null);
-  const [replaceFor, setReplaceFor] = useState<InventoryEntry | null>(null);
+  const replaceFor = useRef<InventoryEntry | null>(null);
 
   const photoKey = [...here, ...gone].map((e) => e.photo_path).filter(Boolean).join("|");
   useEffect(() => {
@@ -337,7 +336,7 @@ function BinView({ data, code, reload }: { data: InventoryData; code: string; re
   };
 
   const onReplacePhoto = (file: File | undefined) => {
-    const target = replaceFor;
+    const target = replaceFor.current;
     if (!file || !target) return;
     void run(async () => {
       const path = await uploadPhoto(target.kind, target.id, file);
@@ -434,7 +433,7 @@ function BinView({ data, code, reload }: { data: InventoryData; code: string; re
               entry={e}
               photoUrl={e.photo_path ? photos[e.photo_path] : undefined}
               busy={busy}
-              onPhoto={() => { setReplaceFor(e); replaceRef.current?.click(); }}
+              onPhoto={() => { replaceFor.current = e; replaceRef.current?.click(); }}
               onQuantity={(n) => void run(async () => { await saveDetails(e, { quantity: n }); return `${e.name}: ${n}.`; })}
               onCondition={(c) => void run(async () => { await saveDetails(e, { condition: c }); return `${e.name}: ${c ?? "condition cleared"}.`; })}
               onHere={() => void run(async () => { await markItem(e.kind, e.id, "here"); return `${e.name} checked.`; })}
