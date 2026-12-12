@@ -537,6 +537,7 @@ Deno.test("time budget: the walk stops, is recorded as partial, deletes nothing,
   // The next run (no body cursor) resumes after l-bpv on its own and finishes the walk.
   const second = await runOn(db, cu, { nowMs: NOW + 3_600_000 });
   assertEquals(second.body.resumedAfterListId, "l-bpv");
+  assert(db.table("os_task_comments").some((row) => row.clickup_comment_id === "cm1"), "earlier list comments also finish");
   assert(second.tasks.has("t4"), "the list the first run did not reach is read");
   assertEquals(second.body.partial, false);
   assertEquals(second.body.success, true);
@@ -565,6 +566,37 @@ Deno.test("time budget: a resume point named in the body is used, and one that n
   assertEquals(lost.body.resumeLost, true);
   assertEquals(lost.body.nextListId, null, "the next run starts from the beginning");
   assertEquals(lost.body.deleteSkipped, true);
+});
+
+Deno.test("comment retries skip saved revisions until all four tasks finish", async () => {
+  const db = fakeDb({ tables: seed() });
+  const cu = fakeClickUp(routes());
+  let t = 0;
+  const slow: Fetch = (url, init) => {
+    if (url.includes("/comment")) t += 10_000;
+    return cu.fetch(url, init);
+  };
+  for (let i = 0; i < 4; i++) {
+    const { body } = await runOn(db, cu, { nowMs: NOW + i * 60_000, clock: () => t, budgetMs: 5000, fetch: slow });
+    assertEquals(body.success, i === 3);
+    assertEquals(body.commentTasks, 4 - i);
+  }
+  assertEquals(new Set(cu.calls.filter((c) => c.url.includes("/comment")).map((c) => c.url)).size, 4);
+});
+
+Deno.test("failed comment reads block deletion and retry without repeating saved reads", async () => {
+  const db = fakeDb({ tables: seed() });
+  const cu = fakeClickUp(routes());
+  const fetch: Fetch = (url, init) => url.includes("/task/t2/comment")
+    ? Promise.resolve(new Response("error", { status: 500 }))
+    : cu.fetch(url, init);
+  const first = await runOn(db, cu, { fetch });
+  assertEquals(first.body.success, false);
+  assertEquals(first.body.deleted, 0);
+  const retry = await runOn(db, cu, { nowMs: NOW + 60_000 });
+  assertEquals(retry.body.commentTasks, 1);
+  assertEquals(retry.body.success, true);
+  assert(cu.calls.at(-1)?.url.includes("/task/t2/comment"));
 });
 
 Deno.test("time budget: comments stop at the budget, are recorded as deferred, and nothing is deleted", async () => {

@@ -19,11 +19,16 @@ async function run() {
 }
 
 let res = await run();
-// A rate-limited walk reports failed spaces; wait for ClickUp's window and try once more.
-if (!res.body.success) {
+// Allow up to four 110-second walks with rate-limit cooldowns inside the 15-minute job.
+// Keep differences found before repairs visible even if a later pass finishes cleanly.
+let earlierDifferences = 0;
+for (let attempt = 1; !res.body.success && attempt < 4; attempt++) {
+  if (attempt > 1 && !res.body.partial) break;
+  earlierDifferences += Number(res.body.discrepancies ?? 0);
   await new Promise((s) => setTimeout(s, 90_000));
   res = await run();
 }
 const summary = summarize(res);
+if (typeof summary.discrepancies === "number") summary.discrepancies += earlierDifferences;
 console.log(JSON.stringify(summary));
 process.exitCode = exitCodeFor(summary);
