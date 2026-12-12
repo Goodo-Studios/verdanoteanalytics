@@ -8,6 +8,8 @@
  *   delivered never wipes them.
  * - Studio shipments are added, edited, marked delivered and deleted through
  *   the checked functions.
+ * - US-035: the Calendar view shows ETAs, delivered dates and footage due
+ *   dates by day for both lanes.
  * The row rules and functions are in supabase/tests/dashboard_shipments_page_test.sql.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -48,7 +50,7 @@ vi.mock("@/features/dashboard/shipmentsApi", () => ({
 
 import { answerConfirm } from "@/test/productionConfirm";
 import ShipmentsPage from "@/features/dashboard/ShipmentsPage";
-import { EMPTY_STUDIO_FORM, filterShipments, formToStudioArgs, fromCreator, fromStudio, isCreatorShipment, shipmentStatus, trackingUrl, DEFAULT_SHIPMENT_FILTERS } from "@/features/dashboard/shipmentsModel";
+import { EMPTY_STUDIO_FORM, filterShipments, formToStudioArgs, fromCreator, fromStudio, isCreatorShipment, shipmentEventsByDay, shipmentStatus, trackingUrl, DEFAULT_SHIPMENT_FILTERS } from "@/features/dashboard/shipmentsModel";
 import { todayValue } from "@/features/dashboard/model";
 
 const TODAY = todayValue(new Date());
@@ -94,6 +96,20 @@ describe("shipments model", () => {
     expect(filterShipments(rows, DEFAULT_SHIPMENT_FILTERS, TODAY, name).map((r) => r.sourceId)).toEqual(["a2", "a1"]);
     expect(filterShipments(rows, { ...DEFAULT_SHIPMENT_FILTERS, show: "attention" }, TODAY, name).map((r) => r.sourceId)).toEqual(["a2"]);
     expect(filterShipments(rows, { ...DEFAULT_SHIPMENT_FILTERS, lane: "studio", search: "candle" }, TODAY, name).map((r) => r.sourceId)).toEqual(["s1"]);
+  });
+
+  it("puts ETAs, delivered dates and footage due dates on their days for both lanes", () => {
+    const rows = [
+      fromStudio(studio("e1", "Rug", { expected_delivery_at: "2026-12-15" })),
+      fromStudio(studio("e2", "Lamp", { expected_delivery_at: "2026-12-14", delivered_at: "2026-12-15" })),
+      fromCreator(creator("c1", "Avery Stone", { product_delivered_at: "2026-12-15", next_follow_up_at: "2026-12-20" })),
+      fromCreator(creator("c2", "Blake Rivers", { tracking_number: "1Z" })),
+    ];
+    const by = shipmentEventsByDay(rows);
+    expect(by.get("2026-12-15")?.map((e) => `${e.kind}:${e.row.key}`)).toEqual(["expected:studio:e1", "delivered:creators:c1", "delivered:studio:e2"]);
+    expect(by.get("2026-12-14")).toBeUndefined();
+    expect(by.get("2026-12-20")?.map((e) => `${e.kind}:${e.row.key}`)).toEqual(["footage_due:creators:c1"]);
+    expect([...by.keys()]).toEqual(["2026-12-15", "2026-12-20"]);
   });
 
   it("checks the studio form before any call", () => {
@@ -164,6 +180,23 @@ describe("Shipments page", () => {
     fireEvent.click(within(screen.getByTestId("shipment-studio:s1")).getByText("Delete"));
     await answerConfirm("Delete");
     await waitFor(() => expect(api.deleteStudioShipment).toHaveBeenCalledWith("s1"));
+  });
+
+  it("shows ETAs and delivered dates for both lanes on the Calendar view", async () => {
+    api.loadShipments.mockResolvedValue({
+      creators: [creator("c1", "Avery Stone", { product_delivered_at: TODAY, next_follow_up_at: day(5) })],
+      studio: [studio("e1", "Six candles", { expected_delivery_at: TODAY })],
+      shoots: [],
+    });
+    renderPage();
+    await screen.findByTestId("shipment-creators:c1");
+    fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
+    const cell = await screen.findByTestId(`ship-day-${TODAY}`);
+    expect(within(cell).getByTestId("ship-event-expected-studio:e1").textContent).toMatch(/Expected Six candles.*Harbor Home · Studio/);
+    expect(within(cell).getByTestId("ship-event-delivered-creators:c1").textContent).toMatch(/Delivered Avery Stone.*Glow Co · Creator/);
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
+    expect(await screen.findByTestId("shipment-creators:c1")).toBeTruthy();
   });
 
   it("shows a refusal in plain words", async () => {

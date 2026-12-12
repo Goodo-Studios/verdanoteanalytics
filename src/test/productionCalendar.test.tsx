@@ -8,6 +8,10 @@
  * - Forms are checked before any call (client, date, block times).
  * - US-008: a shoot links to the ClickUp assets being shot, from one or more clients; the shoot
  *   dialogs search a client's assets by name, and each linked asset opens its task panel.
+ * - US-031: the shoot form and the shoot card warn about actors already booked
+ *   on that date with another client, and any roster actor is cast onto a
+ *   shoot in one step (cast_actor_onto_shoot).
+ * - US-035: the Day view puts one day's schedule blocks on a time grid.
  * The row rules and functions are in supabase/tests/dashboard_production_calendar_test.sql.
  */
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -26,7 +30,7 @@ const { FakeDashboardError } = vi.hoisted(() => ({
 }));
 const api = vi.hoisted(() => ({
   loadCalendar: vi.fn(), createShoot: vi.fn(), updateShoot: vi.fn(), deleteShoot: vi.fn(), confirmTalent: vi.fn(), unconfirmTalent: vi.fn(),
-  createBlock: vi.fn(), updateBlock: vi.fn(), deleteBlock: vi.fn(), searchClientAssets: vi.fn(), setShootAssets: vi.fn(),
+  createBlock: vi.fn(), updateBlock: vi.fn(), deleteBlock: vi.fn(), searchClientAssets: vi.fn(), setShootAssets: vi.fn(), loadBookingsOn: vi.fn(), searchActors: vi.fn(), castActorOntoShoot: vi.fn(),
 }));
 const taskLookup = vi.hoisted(() => vi.fn());
 const loadBrandsAndTeam = vi.fn();
@@ -41,7 +45,7 @@ vi.mock("@/features/home/TaskSidePanel", () => ({
 
 import { answerConfirm } from "@/test/productionConfirm";
 import ProductionCalendarPage from "@/features/dashboard/ProductionCalendarPage";
-import { activeClientOptions, addPicked, likePattern, monthGrid, shootToForm, shootsByDay, sortAssets, EMPTY_BLOCK_FORM, EMPTY_SHOOT_FORM, formToBlockArgs, formToShootArgs, formatTime, groupByDate, monthRange, parseMonth, shiftMonth } from "@/features/dashboard/productionModel";
+import { activeClientOptions, addPicked, bookingsFromCalendar, busyOnDate, dayHours, likePattern, monthGrid, parseDay, shiftDay, shootToForm, shootsByDay, sortAssets, EMPTY_BLOCK_FORM, EMPTY_SHOOT_FORM, formToBlockArgs, formToShootArgs, formatTime, groupByDate, monthRange, parseMonth, shiftMonth, type Booking } from "@/features/dashboard/productionModel";
 
 const shoot = (id: string, date: string, extra: Partial<Shoot> = {}): Shoot => ({
   id, client_slug: "harbor", shoot_date: date, location: "Demo Loft", location_id: "l1", notes: null, shoot_schedule_blocks: [], call_sheets: [], ...extra,
@@ -127,6 +131,38 @@ describe("month grid model", () => {
   });
 });
 
+const booking = (actor: string, client: string, shootId: string, date: string): Booking => ({ assignment_id: `as-${actor}-${shootId}`, actor_id: actor, actor_name: actor, client_slug: client, shoot_id: shootId, shoot_date: date });
+
+describe("who is free on a date (US-031)", () => {
+  it("flags actors booked on another shoot that date, never the shoot itself", () => {
+    const list = [booking("sam", "bearaby", "sb", "2026-12-15"), booking("kim", "smokeshow", "ss", "2026-12-15"), booking("lee", "bearaby", "sx", "2026-12-16")];
+    expect([...busyOnDate(list, "2026-12-15").keys()]).toEqual(["sam", "kim"]);
+    expect([...busyOnDate(list, "2026-12-15", "ss").keys()]).toEqual(["sam"]);
+    expect(busyOnDate(list, "2026-12-15").get("sam")?.client_slug).toBe("bearaby");
+    expect(busyOnDate(list, "").size).toBe(0);
+  });
+
+  it("builds bookings from a loaded month: only castings confirmed onto one of its shoots", () => {
+    const b = bookingsFromCalendar([S1, S2], [cast("a1", "Indigo Reyes", "s1"), cast("a2", "Jules Carter", null), cast("a9", "Elsewhere", "s-other-month")]);
+    expect(b).toEqual([{ assignment_id: "a1", actor_id: "act-a1", actor_name: "Indigo Reyes", client_slug: "harbor", shoot_id: "s1", shoot_date: "2026-12-04" }]);
+  });
+});
+
+describe("day view model (US-035)", () => {
+  it("parses and moves days", () => {
+    expect(parseDay("2026-12-15")).toBe("2026-12-15");
+    expect(parseDay("2026-02-30")).toBeNull();
+    expect(parseDay("tomorrow")).toBeNull();
+    expect(shiftDay("2026-12-31", 1)).toBe("2027-01-01");
+    expect(shiftDay("2026-03-01", -1)).toBe("2026-02-28");
+  });
+
+  it("covers 7 AM to 7 PM and stretches to fit early and late blocks", () => {
+    expect(dayHours([S2])).toEqual({ startHour: 7, endHour: 19 });
+    expect(dayHours([shoot("e", "2026-12-04", { shoot_schedule_blocks: [{ ...S1.shoot_schedule_blocks[0], start_time: "05:30:00", end_time: "21:15:00" }] })])).toEqual({ startHour: 5, endHour: 22 });
+  });
+});
+
 describe("Production calendar page", () => {
   beforeEach(() => {
     for (const f of [...Object.values(api), loadBrandsAndTeam]) f.mockReset();
@@ -136,6 +172,8 @@ describe("Production calendar page", () => {
     api.searchClientAssets.mockResolvedValue([]);
     taskLookup.mockReset();
     taskLookup.mockImplementation((id: string | null) => ({ data: id ? { id: `os-${id}`, title: `Task ${id}`, clickup_task_id: id } : null, isFetched: !!id }));
+    api.loadBookingsOn.mockResolvedValue([]);
+    api.searchActors.mockResolvedValue([]);
   });
 
   const renderAt = (q = "?month=2026-12&view=list") => render(<MemoryRouter initialEntries={[`/x${q}`]}><Routes><Route path="/x" element={<ProductionCalendarPage />} /></Routes></MemoryRouter>);
@@ -249,6 +287,79 @@ describe("Production calendar page", () => {
     await waitFor(() => expect(api.createShoot).toHaveBeenCalledWith({ p_client_slug: "pine", p_shoot_date: "2026-12-09", p_location_id: null, p_location: "Studio B", p_notes: "Bring props" }));
   });
 
+  it("warns that an actor confirmed with Bearaby on Dec 15 is booked when scheduling a Smokeshow shoot that day", async () => {
+    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "bearaby", name: "Bearaby", active: true }, { slug: "smokeshow", name: "Smokeshow", active: true }], users: [] });
+    api.loadBookingsOn.mockImplementation(async (d: string) => (d === "2026-12-15" ? [booking("act-sam", "bearaby", "sb", "2026-12-15")].map((b) => ({ ...b, actor_name: "Sam Ortiz" })) : []));
+    renderAt("?month=2026-12");
+    await screen.findByTestId("month-grid");
+    fireEvent.click(screen.getByText("New shoot"));
+    fireEvent.change(screen.getByLabelText("Shoot client"), { target: { value: "smokeshow" } });
+    fireEvent.change(screen.getByLabelText("Shoot date"), { target: { value: "2026-12-15" } });
+    expect((await screen.findByTestId("booked-that-day")).textContent).toMatch(/Already booked that day: Sam Ortiz \(Bearaby\)/);
+    fireEvent.change(screen.getByLabelText("Shoot date"), { target: { value: "2026-12-16" } });
+    await waitFor(() => expect(screen.queryByTestId("booked-that-day")).toBeNull());
+    fireEvent.change(screen.getByLabelText("Shoot date"), { target: { value: "2026-12-15" } });
+    await screen.findByTestId("booked-that-day");
+    fireEvent.click(screen.getByText("Save shoot"));
+    await waitFor(() => expect(api.createShoot).toHaveBeenCalledWith(expect.objectContaining({ p_client_slug: "smokeshow", p_shoot_date: "2026-12-15" })));
+  });
+
+  it("flags the double-booking on the shoot card and casts a roster actor onto the shoot in one step", async () => {
+    loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "bearaby", name: "Bearaby", active: true }, { slug: "smokeshow", name: "Smokeshow", active: true }], users: [] });
+    const SB = shoot("sb", "2026-12-15", { client_slug: "bearaby" });
+    const SS = shoot("ss", "2026-12-15", { client_slug: "smokeshow" });
+    api.loadCalendar.mockResolvedValue({
+      shoots: [SB, SS],
+      castings: [cast("cb", "Sam Ortiz", "sb", { actor_id: "act-sam", client_slug: "bearaby" }), cast("cs", "Sam Ortiz", null, { actor_id: "act-sam", client_slug: "smokeshow", stage: "shortlisted" })],
+      locations: [], crew: [],
+    });
+    api.searchActors.mockResolvedValue([{ id: "act-sam", name: "Sam Ortiz", do_not_use_again: false }, { id: "act-new", name: "Sam Newman", do_not_use_again: false }]);
+    renderAt();
+    const card = await screen.findByTestId("shoot-ss");
+    expect(within(within(card).getByLabelText("Confirm talent for ss")).getByText(/Sam Ortiz \(shortlisted\), booked with Bearaby that day/)).toBeTruthy();
+    fireEvent.change(within(card).getByLabelText("Cast onto shoot ss"), { target: { value: "Sam" } });
+    const list = await within(card).findByRole("list", { name: "Actors to cast onto shoot ss" });
+    expect(list.textContent).toMatch(/Sam Ortiz is already booked with Bearaby that day\./);
+    fireEvent.click(within(list).getByText("Cast Sam Newman"));
+    await waitFor(() => expect(api.castActorOntoShoot).toHaveBeenCalledWith("act-new", "ss"));
+    expect((await screen.findByRole("status")).textContent).toMatch(/Sam Newman cast onto the Smokeshow shoot/);
+  });
+
+  it("shows the database's refusal of a duplicate cast", async () => {
+    api.searchActors.mockResolvedValue([{ id: "act-a2", name: "Jules Carter", do_not_use_again: false }]);
+    api.castActorOntoShoot.mockRejectedValue(new FakeDashboardError({ code: "23505", message: "This actor is already confirmed on this shoot." }));
+    renderAt();
+    const card = await screen.findByTestId("shoot-s1");
+    fireEvent.change(within(card).getByLabelText("Cast onto shoot s1"), { target: { value: "Jul" } });
+    fireEvent.click(await within(card).findByText("Cast Jules Carter"));
+    expect((await screen.findByRole("alert")).textContent).toBe("This actor is already confirmed on this shoot.");
+  });
+
+  it("shows a shoot's three blocks in time order on the Day view and moves between days", async () => {
+    const block = (id: string, label: string, start: string, end: string) => ({ id, label, start_time: start, end_time: end, location: null, notes: null, shoot_schedule_block_talent: [], shoot_schedule_block_crew: [] });
+    const S3 = shoot("s3", "2026-12-04", { shoot_schedule_blocks: [block("x3", "Wrap shots", "15:00:00", "16:30:00"), block("x1", "Setup", "08:00:00", "09:00:00"), block("x2", "Kitchen", "09:30:00", "12:00:00")] });
+    api.loadCalendar.mockResolvedValue({ shoots: [S3, S2], castings: [], locations: [], crew: [] });
+    renderAt("?view=day&day=2026-12-04");
+    const grid = await screen.findByTestId("day-grid");
+    expect(api.loadCalendar).toHaveBeenCalledWith("2026-12-01", "2026-12-31");
+    expect(within(grid).getAllByTestId(/^day-block-/).map((b) => b.getAttribute("data-testid"))).toEqual(["day-block-x1", "day-block-x2", "day-block-x3"]);
+    expect(within(grid).getByTestId("day-block-x1").textContent).toMatch(/Setup8:00 AM to 9:00 AM/);
+    expect(screen.getByTestId("shoot-s3")).toBeTruthy();
+    expect(screen.queryByTestId("shoot-s2")).toBeNull();
+    fireEvent.click(screen.getByText("Next day"));
+    expect(await screen.findByText(/No shoots on/)).toBeTruthy();
+    expect(screen.queryByTestId("day-grid")).toBeNull();
+  });
+
+  it("opens the Day view from a day on the month grid", async () => {
+    renderAt("?month=2026-12");
+    await screen.findByTestId("month-grid");
+    fireEvent.click(within(screen.getByTestId("day-2026-12-04")).getByText("Day"));
+    const grid = await screen.findByTestId("day-grid");
+    expect(within(grid).getAllByTestId(/^day-block-/).map((b) => b.getAttribute("data-testid"))).toEqual(["day-block-b1", "day-block-b2"]);
+    expect(screen.getByRole("button", { name: "Day", pressed: true })).toBeTruthy();
+  });
+
   it("offers only active clients in the shoot form", async () => {
     loadBrandsAndTeam.mockResolvedValue({ brands: [{ slug: "harbor", name: "Harbor Home", active: true }, { slug: "old", name: "Old Client", active: false }], users: [] });
     renderAt("?month=2026-12");
@@ -279,6 +390,8 @@ describe("Production calendar: shoots linked to assets (US-008)", () => {
     api.loadCalendar.mockResolvedValue({ shoots: [DEC15], castings: [], locations: [], crew: [] });
     loadBrandsAndTeam.mockResolvedValue({ brands: BRANDS, users: [] });
     for (const [k, f] of Object.entries(api)) if (k !== "loadCalendar") f.mockResolvedValue(k === "createShoot" ? "new-shoot" : undefined);
+    api.loadBookingsOn.mockResolvedValue([]);
+    api.searchActors.mockResolvedValue([]);
     api.searchClientAssets.mockImplementation(async (client: string, q: string) => {
       const all = client === "bearaby"
         ? [{ clickup_task_id: "cu-b1", task_name: "Napper unboxing", client_slug: "bearaby", stage: "Brief" }, { clickup_task_id: "cu-b3", task_name: "Cooling blanket hook test", client_slug: "bearaby", stage: "Pre-production" }]

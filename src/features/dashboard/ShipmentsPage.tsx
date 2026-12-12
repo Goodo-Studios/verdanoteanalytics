@@ -4,7 +4,8 @@
 // with footage due FOOTAGE_DUE_DAYS after delivery) and product coming in to
 // the studio for a shoot. Stuck and footage-overdue rows sort first. Tracking
 // numbers link to the carrier's public page; nothing calls a carrier.
-// Not ported: the calendar view of expected and delivered dates.
+// The Calendar view (US-035) shows both lanes on a month grid: expected
+// dates (ETAs) while in transit, delivered dates and creator footage due dates.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,7 @@ import {
 import {
   CARRIER_SUGGESTIONS,
   DEFAULT_SHIPMENT_FILTERS,
+  EVENT_LABELS,
   EMPTY_STUDIO_FORM,
   FOOTAGE_DUE_DAYS,
   STATUS_LABELS,
@@ -33,6 +35,7 @@ import {
   fromStudio,
   isCreatorShipment,
   needsAttention,
+  shipmentEventsByDay,
   shipmentStatus,
   studioToForm,
   trackingUrl,
@@ -42,6 +45,7 @@ import {
   type StudioShipment,
 } from "./shipmentsModel";
 import { errorText, formatDay, todayValue } from "./model";
+import { monthGrid, monthLabel, shiftMonth } from "./productionModel";
 
 const STATUS_KEY: Record<string, string> = { not_shipped: "draft", in_transit: "in_progress", stuck: "blocked", delivered: "done", footage_due: "waiting", footage_overdue: "late" };
 
@@ -85,6 +89,40 @@ function StudioEditor({ initial, title, busy, brands, shoots, onSave, onCancel }
   );
 }
 
+/** Both lanes on a month grid: ETAs, delivered dates and footage due dates by day. */
+function ShipmentCalendar({ rows, clientName }: { rows: ShipmentRow[]; clientName: (slug: string) => string }) {
+  const [month, setMonth] = useState(() => todayValue(new Date()).slice(0, 7));
+  const byDay = useMemo(() => shipmentEventsByDay(rows), [rows]);
+  const grid = useMemo(() => monthGrid(month), [month]);
+  const inMonth = [...byDay.keys()].some((d) => d.startsWith(month));
+  return (
+    <section aria-label="Shipments calendar" className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <Button type="button" size="sm" variant="outline" onClick={() => setMonth((m) => shiftMonth(m, -1))}>Previous month</Button>
+        <span className="font-semibold" data-testid="shipments-month">{monthLabel(month)}</span>
+        <Button type="button" size="sm" variant="outline" onClick={() => setMonth((m) => shiftMonth(m, 1))}>Next month</Button>
+      </div>
+      <div role="grid" aria-label={`Shipments in ${monthLabel(month)}`} className="overflow-x-auto">
+        <div className="grid min-w-[44rem] grid-cols-7 gap-px rounded-lg border bg-border text-xs">
+          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => <div key={d} role="columnheader" className="bg-muted p-1 text-center font-semibold">{d}</div>)}
+          {grid.flat().map((cell) => (
+            <div key={cell.date} role="gridcell" data-testid={`ship-day-${cell.date}`} className={`min-h-24 bg-background p-1 ${cell.inMonth ? "" : "opacity-40"}`}>
+              <div className="font-medium">{Number(cell.date.slice(8))}</div>
+              {(byDay.get(cell.date) ?? []).map((e) => (
+                <div key={`${e.kind}-${e.row.key}`} data-testid={`ship-event-${e.kind}-${e.row.key}`} className={`mt-1 rounded px-1 py-0.5 ${e.kind === "delivered" ? "bg-secondary" : e.kind === "expected" ? "bg-amber-50 text-amber-900" : "bg-muted"}`}>
+                  <span className="font-medium">{EVENT_LABELS[e.kind]}</span> {e.row.lane === "studio" ? e.row.description : e.row.recipient}
+                  <div className="text-muted-foreground">{clientName(e.row.clientSlug)} · {e.row.lane === "creators" ? "Creator" : "Studio"}</div>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+      {!inMonth && <p className="text-sm text-muted-foreground">{`No expected or delivered dates in ${monthLabel(month)}.`}</p>}
+    </section>
+  );
+}
+
 export default function ShipmentsPage() {
   const prefix = useRolePrefix();
   const [today] = useState(() => todayValue(new Date()));
@@ -92,6 +130,7 @@ export default function ShipmentsPage() {
   const [brands, setBrands] = useState<BrandOption[]>([]);
   const [filters, setFilters] = useState<ShipmentFilters>(DEFAULT_SHIPMENT_FILTERS);
   const [editing, setEditing] = useState<StudioShipment | "new" | null>(null);
+  const [view, setView] = useState<"table" | "calendar">("table");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -118,7 +157,8 @@ export default function ShipmentsPage() {
     ...(data?.studio ?? []).map(fromStudio),
   ], [data]);
   const shown = useMemo(() => filterShipments(rows, filters, today, clientName), [rows, filters, today, clientName]);
-  const laneClients = useMemo(() => [...new Set(rows.filter((r) => r.lane === filters.lane).map((r) => r.clientSlug))].sort((a, b) => clientName(a).localeCompare(clientName(b))), [rows, filters.lane, clientName]);
+  const calendarRows = useMemo(() => [...filterShipments(rows, { ...filters, lane: "creators" }, today, clientName), ...filterShipments(rows, { ...filters, lane: "studio" }, today, clientName)], [rows, filters, today, clientName]);
+  const laneClients = useMemo(() => [...new Set(rows.filter((r) => view === "calendar" || r.lane === filters.lane).map((r) => r.clientSlug))].sort((a, b) => clientName(a).localeCompare(clientName(b))), [rows, filters.lane, clientName, view]);
   const attention = (lane: ShipmentRow["lane"]) => rows.filter((r) => r.lane === lane && needsAttention(r, today)).length;
   const set = (patch: Partial<ShipmentFilters>) => setFilters((f) => ({ ...f, ...patch }));
 
@@ -265,22 +305,28 @@ export default function ShipmentsPage() {
   return (
     <PageShell wide data-testid="shipments-page">
       <PageHeader title="Shipments" description="Product going out to creators and coming in to the studio, across every client." />
-      <div role="tablist" aria-label="Lane" className="flex flex-wrap gap-2">
+      <div role="group" aria-label="Shipments view" className="flex gap-1">
+        {(["table", "calendar"] as const).map((v) => (
+          <Button key={v} type="button" size="sm" variant={view === v ? "secondary" : "outline"} aria-pressed={view === v} onClick={() => setView(v)}>{v === "table" ? "Table" : "Calendar"}</Button>
+        ))}
+      </div>
+      {view === "calendar" && <p className="text-xs text-muted-foreground">The calendar shows both lanes. Expected dates show until the shipment is delivered.</p>}
+      {view === "table" && <div role="tablist" aria-label="Lane" className="flex flex-wrap gap-2">
         {(["creators", "studio"] as const).map((lane) => (
           <Button key={lane} role="tab" aria-selected={filters.lane === lane} type="button" size="sm" variant={filters.lane === lane ? "default" : "outline"} onClick={() => set({ lane, client: "" })}>
             {lane === "creators" ? "Creator shipments" : "Studio shipments"}{data && attention(lane) > 0 ? ` (${attention(lane)} need attention)` : ""}
           </Button>
         ))}
-      </div>
-      <p className="text-xs text-muted-foreground">
+      </div>}
+      {view === "table" && <p className="text-xs text-muted-foreground">
         {filters.lane === "creators"
           ? `Product going out to a creator for a UGC shoot. Footage is due back ${FOOTAGE_DUE_DAYS} days after it lands. Tracking for a new creator is added on the Creator pipeline.`
           : "Product coming in to the studio for an in-person shoot. Nobody owes footage."}
-      </p>
+      </p>}
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
-      {filters.lane === "studio" && (editing ? (
+      {view === "table" && filters.lane === "studio" && (editing ? (
         <StudioEditor
           key={editing === "new" ? "new" : editing.id}
           initial={editing === "new" ? EMPTY_STUDIO_FORM : studioToForm(editing)}
@@ -304,6 +350,8 @@ export default function ShipmentsPage() {
         <ErrorState message={loadError} onRetry={() => void load()} />
       ) : !data ? (
         <LoadingState label="Loading shipments" />
+      ) : view === "calendar" ? (
+        <ShipmentCalendar rows={calendarRows} clientName={clientName} />
       ) : shown.length === 0 ? (
         <EmptyState title="No shipments match these filters." />
       ) : (
