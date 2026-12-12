@@ -107,7 +107,7 @@ describe("Creators page", () => {
     expect(screen.queryByTestId("creator-row-c3")).toBeNull();
     const row = screen.getByTestId("creator-row-c1");
     expect(within(row).getByRole("link", { name: "Avery Stone" }).getAttribute("href")).toBe("/creators?creator=c1");
-    expect(within(row).getByRole("link", { name: "Glow Co (Contract Sent)" }).getAttribute("href")).toBe("/employee/creator-pipeline?brand=glow");
+    expect(within(row).getByRole("link", { name: "Glow Co (Client approved)" }).getAttribute("href")).toBe("/employee/creator-pipeline?brand=glow");
   });
 
   it("filters from the address and from the controls", async () => {

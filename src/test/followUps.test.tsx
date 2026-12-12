@@ -41,10 +41,10 @@ const USERS = [
   { id: "u2", name: "Robin", email: "robin@example.test", role: "admin", active: true },
 ];
 const ROWS = [
-  row("old", "contract_sent", "2026-11-07", "u1"),
-  row("today", "product_shipped", "2026-11-10", "u1"),
-  row("later", "brief_sent", "2026-11-14", "u1"),
-  row("theirs", "contract_signed", "2026-11-08", "u2"),
+  row("old", "shortlisted", "2026-11-07", "u1"),
+  row("today", "strategist_approved", "2026-11-10", "u1"),
+  row("later", "sourced", "2026-11-14", "u1"),
+  row("theirs", "shortlisted", "2026-11-08", "u2"),
 ];
 
 beforeEach(() => {
@@ -64,7 +64,7 @@ describe("Follow-ups page", () => {
     renderPage();
     const overdue = await screen.findByRole("region", { name: "Overdue" });
     expect(overdue).toHaveTextContent("Overdue (1)");
-    expect(within(overdue).getByTestId("follow-up-old")).toHaveTextContent("Glow Co · Contract Sent · 3 days overdue");
+    expect(within(overdue).getByTestId("follow-up-old")).toHaveTextContent("Glow Co · Shortlisted · 3 days overdue");
     expect(screen.getByRole("region", { name: "Due today" })).toHaveTextContent("Due today (1)");
     expect(screen.getByRole("region", { name: "Coming up" })).toHaveTextContent("Nov 14, 2026");
     expect(screen.queryByTestId("follow-up-theirs")).toBeNull();

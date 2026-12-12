@@ -135,7 +135,7 @@ export default function ApprovalBoardsPage() {
   const apply = async () => {
     const up = responses.approved.length;
     const down = responses.passed.length;
-    if (!(await confirm({ title: `Apply the client's decisions for ${brandName}?`, description: `${up} move to Client Approved and ${down} to Declined in the Creator pipeline.`, actionLabel: "Apply", tone: "default" }))) return;
+    if (!(await confirm({ title: `Apply the client's decisions for ${brandName}?`, description: `${up} move to Client approved and ${down} to Declined in the Creator pipeline.`, actionLabel: "Apply", tone: "default" }))) return;
     void run(async () => {
       const n = await applyVotes(brand, votesPayload(votes));
       return `Applied ${n} decision${n === 1 ? "" : "s"}: ${up} approved, ${down} declined.`;

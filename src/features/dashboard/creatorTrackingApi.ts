@@ -1,6 +1,8 @@
 // Reads and writes for Creators > Tracking (US-001). Every call runs through the signed-in user's
 // session, so the staff-only row rules on creator_productions decide what happens (client logins
 // and signed-out visitors get nothing; see supabase/tests/creator_productions_test.sql).
+import { fetchAllPages } from "@/lib/pagedSelect";
+import { ALL_BRANDS } from "./model";
 import { db, unwrap } from "./api";
 import { TRACKING_COLUMNS, type Field, type TrackingRow } from "./creatorTrackingModel";
 
@@ -34,4 +36,36 @@ export async function deleteRow(id: string): Promise<void> {
 /** A client's ClickUp assets (pipeline_tasks, the Work tab source), to link a row to its asset. */
 export async function loadClientAssets(clientSlug: string): Promise<AssetChoice[]> {
   return unwrap(db.from("pipeline_tasks").select<AssetChoice[]>("clickup_task_id, task_name").eq("client_slug", clientSlug).not("clickup_task_id", "is", null).order("task_name").range(0, 999));
+}
+
+/** What the creator pipeline needs to know about a tracking row (US-018). */
+export interface TrackingLink {
+  id: string;
+  month: string;
+  client_slug: string;
+  creator_id: string | null;
+  creator_assignment_id: string | null;
+  clickup_task_id: string | null;
+  asset_name: string | null;
+}
+
+/** Tracking rows of one client, or of every client with ALL_BRANDS, for the pipeline's "See tracking" links. */
+export function loadTrackingLinks(brand: string): Promise<TrackingLink[]> {
+  return fetchAllPages<TrackingLink>((from, to) => {
+    const q = db.from("creator_productions").select<TrackingLink[]>("id, month, client_slug, creator_id, creator_assignment_id, clickup_task_id, asset_name");
+    return unwrap((brand === ALL_BRANDS ? q : q.eq("client_slug", brand)).order("id").range(from, to));
+  });
+}
+
+/**
+ * "Add to tracking" on the pipeline: puts a client-approved creator on the tracking table for one
+ * asset. The database fills in the row it started at client approval when that row has no asset
+ * yet, otherwise adds a row, and refuses the same creator and asset twice.
+ */
+export async function addAssignmentToTracking(assignmentId: string, asset: AssetChoice): Promise<{ id: string; month: string }> {
+  return unwrap(db.rpc<{ id: string; month: string }>("add_creator_assignment_to_tracking", {
+    p_assignment_id: assignmentId,
+    p_clickup_task_id: asset.clickup_task_id,
+    p_asset_name: asset.task_name,
+  }));
 }
