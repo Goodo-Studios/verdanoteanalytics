@@ -6,10 +6,7 @@
 
 /** The public form. It opens on this site with no login. */
 export const INVOICE_FORM_PATH = "/invoice";
-/**
- * The invoice link. The call sheet (US-013) shows this to talent and crew: when the call sheet's
- * invoice link setting is built, it should default to invoiceFormLink().
- */
+/** The invoice link. Every public call sheet shows it to talent and crew (PublicCallSheetPage). */
 export const invoiceFormLink = (origin: string = window.location.origin): string => `${origin}${INVOICE_FORM_PATH}`;
 
 // ------------------------------------------------------------------ form options (match the Google Form)
