@@ -13,6 +13,8 @@ import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, useConfirm } from "@/components/page-kit";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
+import { AssetStatusChip } from "@/features/home/AssetStatusChip";
+import { type AssetStatus, useAssetStatuses } from "@/hooks/useTaskStatuses";
 import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
@@ -66,7 +68,7 @@ function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSa
   );
 }
 
-function AssetCell({ row, onOpen, onLink }: { row: TrackingRow; onOpen: (id: string) => void; onLink: (a: AssetChoice) => void }) {
+function AssetCell({ row, status, onOpen, onLink }: { row: TrackingRow; status: AssetStatus | undefined; onOpen: (id: string) => void; onLink: (a: AssetChoice) => void }) {
   const [choices, setChoices] = useState<AssetChoice[] | null>(null);
   const [picking, setPicking] = useState(false);
   const name = (row.asset_name ?? "").trim();
@@ -74,6 +76,7 @@ function AssetCell({ row, onOpen, onLink }: { row: TrackingRow; onOpen: (id: str
     return (
       <div className="text-xs">
         <button type="button" className="w-full truncate text-left font-medium underline" title={name} onClick={() => onOpen(row.clickup_task_id!)}>{name || "Untitled asset"}</button>
+        <AssetStatusChip status={status} clickupTaskId={row.clickup_task_id} />
         <BriefLinkControls compact clickupTaskId={row.clickup_task_id} clientSlug={row.client_slug} />
       </div>
     );
@@ -165,6 +168,8 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
   useEffect(() => { setRows(null); void load(); }, [load]);
   const clientName = useClientNames();
   const shown = useMemo(() => sortRows(filterRows(rows ?? [], { status: statusFilter, notGreen }, today), clientName), [rows, statusFilter, notGreen, today, clientName]);
+  // US-023: a linked asset shows its current ClickUp status, re-read every minute.
+  const assetStatuses = useAssetStatuses(useMemo(() => shown.map((r) => r.clickup_task_id ?? "").filter(Boolean), [shown])).data;
 
   const save = async (row: TrackingRow, field: Field | "clickup_task_id", raw: string | boolean | null, kind: ColumnDef["kind"] = "text", extra: Partial<TrackingRow> = {}) => {
     let value: string | boolean | null;
@@ -210,7 +215,7 @@ function ProductionView({ tabs }: { tabs: ReactNode }) {
       case "client":
         return <span className="text-xs font-medium">{clientName(row.client_slug)}</span>;
       case "asset":
-        return <AssetCell row={row} onOpen={setOpenAsset} onLink={(a) => void save(row, "clickup_task_id", a.clickup_task_id, "text", { asset_name: row.asset_name?.trim() ? row.asset_name : a.task_name })} />;
+        return <AssetCell row={row} status={row.clickup_task_id ? assetStatuses?.get(row.clickup_task_id) : undefined} onOpen={setOpenAsset} onLink={(a) => void save(row, "clickup_task_id", a.clickup_task_id, "text", { asset_name: row.asset_name?.trim() ? row.asset_name : a.task_name })} />;
       case "text":
         return <TextCell row={row} col={col} onSave={(v) => void save(row, col.field, v, "text")} />;
       case "date":

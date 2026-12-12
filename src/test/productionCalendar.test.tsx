@@ -38,6 +38,14 @@ vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
 vi.mock("@/features/dashboard/api", () => ({ DashboardError: FakeDashboardError, loadBrandsAndTeam: () => loadBrandsAndTeam() }));
 vi.mock("@/features/dashboard/productionApi", () => api);
 vi.mock("@/hooks/useMyWork", () => ({ useTaskByClickupId: (id: string | null) => taskLookup(id) }));
+// US-023: the current ClickUp status of each linked asset.
+const assetStatusIds = vi.hoisted(() => ({ last: [] as string[] }));
+vi.mock("@/hooks/useTaskStatuses", () => ({
+  useAssetStatuses: (ids: string[]) => {
+    assetStatusIds.last = ids;
+    return { data: new Map([["cu-b1", { clickupTaskId: "cu-b1", status: "shooting client", name: "Shooting Client", color: "#f8ae00", stuck: false }]]) };
+  },
+}));
 vi.mock("@/features/home/TaskSidePanel", () => ({
   TaskSidePanel: ({ task, onClose }: { task: { title: string } | null; onClose: () => void }) =>
     task ? <div data-testid="task-panel">{task.title}<button type="button" onClick={onClose}>Close panel</button></div> : null,
@@ -410,6 +418,10 @@ describe("Production calendar: shoots linked to assets (US-008)", () => {
     expect(within(list).getAllByTestId(/^shoot-asset-/).map((e) => e.getAttribute("data-testid"))).toEqual(["shoot-asset-cu-b1", "shoot-asset-cu-b2", "shoot-asset-cu-ndc"]);
     await waitFor(() => expect(within(screen.getByTestId("shoot-asset-cu-ndc")).getByText("(Natural Dog Company)")).toBeTruthy());
     expect(within(screen.getByTestId("shoot-asset-cu-b1")).getByText("(Bearaby)")).toBeTruthy();
+    // US-023: each linked asset shows its ClickUp status; one not yet copied says so.
+    expect(within(screen.getByTestId("shoot-asset-cu-b1")).getByTestId("asset-status-cu-b1").textContent).toContain("Shooting Client");
+    expect(within(screen.getByTestId("shoot-asset-cu-ndc")).getByTestId("asset-status-cu-ndc").textContent).toContain("status not synced yet");
+    expect(assetStatusIds.last).toEqual(expect.arrayContaining(["cu-b1", "cu-b2", "cu-ndc"]));
     for (const id of ["cu-b1", "cu-b2", "cu-ndc"]) {
       fireEvent.click(within(screen.getByTestId(`shoot-asset-${id}`)).getByRole("button"));
       expect((await screen.findByTestId("task-panel")).textContent).toContain(`Task ${id}`);

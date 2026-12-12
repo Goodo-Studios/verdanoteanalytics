@@ -773,3 +773,60 @@ Deno.test("echo: description, priority, start date and a custom field with a cha
   assertEquals(fields.map((f) => f.display), ["My hook", "Second", "kept"]);
   assertEquals(out.hooks, ["My hook", "Second"]);
 });
+
+// ------------------------------------------------------------------ US-023: the project-views rule
+
+const CLIENT_SPACE = "90146671303";
+const PV = { CLICKUP_WRITEBACK_ENABLED: "true", CLICKUP_WRITEBACK_LIST_IDS: "project-views" };
+const pvTasks = (): Row[] => [
+  { id: "app-t1", clickup_task_id: "t1", clickup_list_id: LIST, clickup_space_id: CLIENT_SPACE, clickup_list_name: "Bearaby Project View", read_only: false, status: "client review" },
+  { id: "app-t2", clickup_task_id: "t2", clickup_list_id: OTHER_LIST, clickup_space_id: CLIENT_SPACE, clickup_list_name: "Bearaby Guidelines", read_only: false, status: "editing" },
+];
+
+Deno.test("project-views: a status change on a client Project View list is written to ClickUp", async () => {
+  const db = setup([outbox({})], { tasks: pvTasks() });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  const counts = await runWriteback(db.supabase, envOf(PV), cu.fetch, NOW);
+  assertEquals(counts.sent, 1);
+  assertEquals(cu.calls.filter((c) => c.method === "PUT").map((c) => c.body), [{ status: "client review" }]);
+  const state = db.table("os_clickup_writeback_state")[0];
+  assertEquals(state.allowed_list_ids, ["project-views"]);
+  assertEquals(state.blocked_reason, null);
+});
+
+Deno.test("project-views: other lists in the same space (Guidelines, Meeting Calls) stay held", async () => {
+  const db = setup([outbox({ task_id: "app-t2", clickup_task_id: "t2", clickup_list_id: OTHER_LIST })], { tasks: pvTasks() });
+  const cu = fakeCu({ t2: cuTask("t2", { list: { id: OTHER_LIST } }) });
+  await runWriteback(db.supabase, envOf(PV), cu.fetch, NOW);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(db.table("os_clickup_outbox")[0].last_error, HELD_LIST);
+});
+
+Deno.test("project-views: a Project View-named list outside the Client Operations space stays held", async () => {
+  const tasks = pvTasks();
+  tasks[0].clickup_space_id = "90149054875";
+  const db = setup([outbox({})], { tasks });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await runWriteback(db.supabase, envOf(PV), cu.fetch, NOW);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(db.table("os_clickup_outbox")[0].last_error, HELD_LIST);
+});
+
+Deno.test("project-views plus a named test list: both are allowed, the state lists both", async () => {
+  const tasks = pvTasks();
+  tasks[1].clickup_list_name = "OS write-back test";
+  tasks[1].clickup_space_id = "90149054875";
+  const db = setup([outbox({}), outbox({ task_id: "app-t2", clickup_task_id: "t2", clickup_list_id: OTHER_LIST })], { tasks });
+  const cu = fakeCu({ t1: cuTask("t1"), t2: cuTask("t2", { list: { id: OTHER_LIST } }) });
+  const counts = await runWriteback(db.supabase, envOf({ ...PV, CLICKUP_WRITEBACK_LIST_IDS: `project-views, ${OTHER_LIST}` }), cu.fetch, NOW);
+  assertEquals(counts.sent, 2);
+  assertEquals(db.table("os_clickup_writeback_state")[0].allowed_list_ids, ["project-views", OTHER_LIST]);
+});
+
+Deno.test("project-views: the staging guard still holds the write", async () => {
+  const db = setup([outbox({})], { tasks: pvTasks() });
+  const cu = fakeCu({ t1: cuTask("t1") });
+  await runWriteback(db.supabase, envOf({ ...PV, SUPABASE_URL: STAGING_URL }), cu.fetch, NOW);
+  assertEquals(cu.calls.length, 0);
+  assertEquals(db.table("os_clickup_outbox")[0].last_error, HELD_GUARD);
+});

@@ -43,3 +43,76 @@ export function useTaskStatusOptions(taskId: string | null) {
     },
   });
 }
+
+/** The current ClickUp status of one linked asset, as the app holds it (US-023). */
+export interface AssetStatus {
+  clickupTaskId: string;
+  /** The app status (lower-cased ClickUp name). */
+  status: string;
+  /** ClickUp's own name for it on the task's list, when known. */
+  name: string;
+  color: string | null;
+  stuck: boolean;
+}
+
+type Untyped = {
+  from(table: string): {
+    select(columns: string): { in(column: string, values: string[]): PromiseLike<{ data: unknown; error: { message: string } | null }> };
+  };
+};
+
+/** Joins task rows to their list's status names and colours. Pure, for tests. */
+export function toAssetStatuses(tasks: unknown, listStatuses: unknown): Map<string, AssetStatus> {
+  const names = new Map<string, { name: string; color: string | null }>();
+  if (Array.isArray(listStatuses)) {
+    for (const s of listStatuses as Record<string, unknown>[]) {
+      if (typeof s?.list_id !== "string" || typeof s.status !== "string") continue;
+      names.set(`${s.list_id}|${s.status}`, {
+        name: typeof s.name === "string" && s.name ? s.name : s.status,
+        color: typeof s.color === "string" ? s.color : null,
+      });
+    }
+  }
+  const out = new Map<string, AssetStatus>();
+  if (!Array.isArray(tasks)) return out;
+  for (const t of tasks as Record<string, unknown>[]) {
+    if (typeof t?.clickup_task_id !== "string" || typeof t.status !== "string" || !t.status) continue;
+    const known = names.get(`${String(t.clickup_list_id ?? "")}|${t.status}`);
+    out.set(t.clickup_task_id, {
+      clickupTaskId: t.clickup_task_id,
+      status: t.status,
+      name: known?.name ?? t.status,
+      color: known?.color ?? null,
+      stuck: t.is_stuck === true,
+    });
+  }
+  return out;
+}
+
+/** How often the shown statuses are re-read, so a ClickUp change shows within a couple of minutes. */
+export const ASSET_STATUS_REFRESH_MS = 60_000;
+
+/**
+ * Current ClickUp statuses of the linked assets on a page (shoots, Tracking rows). Reads os_tasks,
+ * which the ClickUp webhook keeps current, and re-reads every minute while the page is open.
+ */
+export function useAssetStatuses(clickupTaskIds: string[]) {
+  const ids = [...new Set(clickupTaskIds.filter(Boolean))].sort();
+  return useQuery<Map<string, AssetStatus>>({
+    queryKey: ["asset-statuses", ids],
+    enabled: ids.length > 0,
+    refetchInterval: ASSET_STATUS_REFRESH_MS,
+    queryFn: async () => {
+      const db = supabase as unknown as Untyped;
+      const { data: tasks, error } = await db.from("os_tasks").select("clickup_task_id, clickup_list_id, status, is_stuck").in("clickup_task_id", ids);
+      if (error) throw new Error(error.message);
+      const lists = [...new Set(((tasks ?? []) as Record<string, unknown>[]).map((t) => String(t.clickup_list_id ?? "")).filter(Boolean))];
+      let listStatuses: unknown = [];
+      if (lists.length > 0) {
+        const res = await db.from("os_clickup_list_statuses").select("list_id, status, name, color").in("list_id", lists);
+        if (!res.error) listStatuses = res.data;
+      }
+      return toAssetStatuses(tasks, listStatuses);
+    },
+  });
+}

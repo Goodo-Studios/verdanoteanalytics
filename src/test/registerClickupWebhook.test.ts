@@ -73,7 +73,9 @@ describe("register-clickup-webhook", () => {
   });
 
   it("subscribes to exactly the events the webhook function handles", () => {
-    const fn = readFileSync(join(process.cwd(), "supabase/functions/clickup-webhook/index.ts"), "utf8");
+    // The event lists live in the shared event module (US-023), which the webhook re-exports.
+    const fn = readFileSync(join(process.cwd(), "supabase/functions/_shared/os-clickup-webhook-event.ts"), "utf8");
+    expect(readFileSync(join(process.cwd(), "supabase/functions/clickup-webhook/index.ts"), "utf8")).toContain("WEBHOOK_EVENTS");
     for (const e of EVENTS) expect(fn).toContain(`"${e}"`);
     expect([...EVENTS].sort()).toEqual([
       "taskAssigneeUpdated", "taskCommentPosted", "taskCommentUpdated", "taskCreated", "taskDeleted",

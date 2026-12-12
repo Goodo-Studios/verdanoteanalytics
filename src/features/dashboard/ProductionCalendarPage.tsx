@@ -23,6 +23,8 @@ import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { castActorOntoShoot, confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadBookingsOn, loadCalendar, searchActors, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type ActorOption, type CalendarData } from "./productionApi";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
+import { AssetStatusChip } from "@/features/home/AssetStatusChip";
+import { useAssetStatuses } from "@/hooks/useTaskStatuses";
 import {
   addPicked,
   assetLabel,
@@ -337,6 +339,9 @@ export default function ProductionCalendarPage() {
   const monthBookings = useMemo(() => bookingsFromCalendar(data?.shoots ?? [], data?.castings ?? []), [data]);
   const grid = useMemo(() => monthGrid(month), [month]);
   const byDay = useMemo(() => shootsByDay(data?.shoots ?? []), [data]);
+  // US-023: each linked asset shows its current ClickUp status, re-read every minute.
+  const assetIds = useMemo(() => (data?.shoots ?? []).flatMap((s) => (s.shoot_assets ?? []).map((a) => a.clickup_task_id)), [data]);
+  const assetStatuses = useAssetStatuses(assetIds).data;
   const shownDays = view === "list" ? days : days.filter(([d]) => d === (view === "day" ? day : pickedDay));
   const startAdd = (date: string) => { setAddDate(date); setAdding(true); setError(null); setNotice(null); };
 
@@ -495,6 +500,7 @@ export default function ProductionCalendarPage() {
                     {sortAssets(s.shoot_assets).length === 0 ? <span className="text-muted-foreground">none linked.</span> : sortAssets(s.shoot_assets).map((a) => (
                       <span key={a.clickup_task_id} className="mr-3" data-testid={`shoot-asset-${a.clickup_task_id}`}>
                         <button type="button" className="underline" onClick={() => setOpenAsset(a.clickup_task_id)}>{assetLabel(a)}</button>
+                        <AssetStatusChip status={assetStatuses?.get(a.clickup_task_id)} clickupTaskId={a.clickup_task_id} />
                         <span className="ml-1 text-muted-foreground">({names.get(a.client_slug) ?? a.client_slug})</span>
                       </span>
                     ))}
