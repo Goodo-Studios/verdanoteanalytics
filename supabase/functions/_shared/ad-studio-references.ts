@@ -11,8 +11,11 @@
 // No network or database access here; callers pass fetch in, so all of it is unit tested.
 
 export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-/** Cheap vision model for describing; the same flash model the editor uses for text recognition. */
-export const DESCRIBE_MODEL = "gemini-2.5-flash";
+/**
+ * Cheap vision model for describing. The only place the describe model is named. (gemini-2.5-flash
+ * answered 404 "no longer available to new users" on staging; Google pointed to this one.)
+ */
+export const DESCRIBE_MODEL = "gemini-3.5-flash-lite";
 export const REFERENCES_BUCKET = "brand-assets";
 /** Largest reference image accepted anywhere (upload, describe, import). */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -41,41 +44,97 @@ export class TooLargeError extends Error {
   }
 }
 
-/** Read a response body up to maxBytes; throws TooLargeError past it. */
+/**
+ * Read a response body up to maxBytes; throws TooLargeError past it. When the size is declared the
+ * buffer is allocated once and each chunk is copied in as it arrives, so the body is held once.
+ */
 export async function readCapped(res: Response, maxBytes: number): Promise<Uint8Array> {
-  const declared = Number(res.headers.get("content-length") ?? "");
+  const header = res.headers.get("content-length");
+  const declared = header === null ? NaN : Number(header);
   if (Number.isFinite(declared) && declared > maxBytes) {
     await res.body?.cancel().catch(() => {});
     throw new TooLargeError(maxBytes);
   }
   const reader = res.body?.getReader();
   if (!reader) return new Uint8Array(0);
+  const tooLarge = async () => {
+    await reader.cancel().catch(() => {});
+    throw new TooLargeError(maxBytes);
+  };
+  if (Number.isFinite(declared) && declared >= 0) {
+    const out = new Uint8Array(declared);
+    let off = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (off + value.byteLength > declared) return await tooLarge(); // longer than it said
+      out.set(value, off);
+      off += value.byteLength;
+    }
+    return off === declared ? out : out.subarray(0, off);
+  }
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      throw new TooLargeError(maxBytes);
-    }
+    if (total > maxBytes) return await tooLarge();
     chunks.push(value);
   }
+  if (chunks.length === 1) return chunks[0];
   const out = new Uint8Array(total);
   let off = 0;
-  for (const c of chunks) {
+  // Drop each chunk once copied so the body is not held twice for long.
+  while (chunks.length) {
+    const c = chunks.shift()!;
     out.set(c, off);
     off += c.byteLength;
   }
   return out;
 }
 
+const B64 = new TextEncoder().encode("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+const PAD = 61; // "="
+
+/** Length of the base64 text for n bytes. */
+export const base64Length = (n: number) => Math.ceil(n / 3) * 4;
+
+/**
+ * Write the base64 of `bytes` into `out` at `offset` as ASCII bytes. No intermediate strings:
+ * the only extra memory is the output buffer itself.
+ */
+export function encodeBase64Into(bytes: Uint8Array, out: Uint8Array, offset = 0): number {
+  let o = offset;
+  const n = bytes.length;
+  const full = n - (n % 3);
+  for (let i = 0; i < full; i += 3) {
+    const v = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out[o++] = B64[v >> 18];
+    out[o++] = B64[(v >> 12) & 63];
+    out[o++] = B64[(v >> 6) & 63];
+    out[o++] = B64[v & 63];
+  }
+  if (n % 3 === 1) {
+    const v = bytes[full] << 16;
+    out[o++] = B64[v >> 18];
+    out[o++] = B64[(v >> 12) & 63];
+    out[o++] = PAD;
+    out[o++] = PAD;
+  } else if (n % 3 === 2) {
+    const v = (bytes[full] << 16) | (bytes[full + 1] << 8);
+    out[o++] = B64[v >> 18];
+    out[o++] = B64[(v >> 12) & 63];
+    out[o++] = B64[(v >> 6) & 63];
+    out[o++] = PAD;
+  }
+  return o;
+}
+
 export function toBase64(bytes: Uint8Array): string {
-  let s = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) s += String.fromCharCode(...bytes.subarray(i, i + step));
-  return btoa(s);
+  const out = new Uint8Array(base64Length(bytes.length));
+  encodeBase64Into(bytes, out);
+  return new TextDecoder().decode(out);
 }
 
 export function scrub(text: string, key: string): string {
@@ -135,6 +194,29 @@ export function parseDescription(text: string): Described {
   return { description, tags: cleanTags(obj.tags) };
 }
 
+/**
+ * The generateContent JSON body for one image, as bytes. The base64 is written straight into the
+ * body buffer, so a large image costs its own bytes plus one base64-sized buffer, with no base64
+ * string and no JSON.stringify copy of it.
+ */
+export function buildDescribeBody(bytes: Uint8Array, mimeType: ImageType): Uint8Array<ArrayBuffer> {
+  const marker = "\u0000IMAGE\u0000";
+  const template = JSON.stringify({
+    contents: [{ role: "user", parts: [{ text: DESCRIBE_PROMPT }, { inlineData: { mimeType, data: marker } }] }],
+    generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 400 },
+  });
+  const quoted = JSON.stringify(marker).slice(1, -1);
+  const at = template.indexOf(quoted);
+  const enc = new TextEncoder();
+  const head = enc.encode(template.slice(0, at));
+  const tail = enc.encode(template.slice(at + quoted.length));
+  const out = new Uint8Array(head.length + base64Length(bytes.length) + tail.length);
+  out.set(head, 0);
+  const end = encodeBase64Into(bytes, out, head.length);
+  out.set(tail, end);
+  return out;
+}
+
 /** Ask Gemini to describe one image. Throws DescribeError with a readable message (key scrubbed). */
 export async function describeImage(
   fetcher: FetchLike,
@@ -143,16 +225,12 @@ export async function describeImage(
   mimeType: ImageType,
 ): Promise<Described> {
   if (!key) throw new DescribeError("Describing is not set up on this server (no Gemini key).");
-  const body = {
-    contents: [{ role: "user", parts: [{ text: DESCRIBE_PROMPT }, { inlineData: { mimeType, data: toBase64(bytes) } }] }],
-    generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 400 },
-  };
   let res: Response;
   try {
     res = await fetcher(`${GEMINI_BASE}/${DESCRIBE_MODEL}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify(body),
+      body: buildDescribeBody(bytes, mimeType),
     });
   } catch (e) {
     throw new DescribeError(`Gemini could not be reached: ${scrub(e instanceof Error ? e.message : String(e), key)}`);

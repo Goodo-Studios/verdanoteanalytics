@@ -6,7 +6,10 @@
  * tags, and delete them (file and row). Each upload is then described on the server by Gemini
  * (ad-studio-reference-describe); if that fails the image stays saved without a description.
  * Staff can also paste the client's store address to import product photos from its public
- * Shopify feed (ad-studio-reference-import). Ad Studio shows this library as a strip.
+ * Shopify feed (ad-studio-reference-import). The import runs in rounds ("Imported N of M") and
+ * then describes every image with no description, two at a time ("Describing N of M");
+ * "Describe missing" runs that second step on its own. See referenceLoops.ts. Ad Studio shows
+ * this library as a strip.
  */
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { toast } from "sonner";
@@ -15,7 +18,6 @@ import { Input } from "@/components/ui/input";
 import {
   deleteReference,
   describeReference,
-  importStoreReferences,
   KIND_LABELS,
   listReferences,
   parseTags,
@@ -27,6 +29,7 @@ import {
   type ReferenceKind,
   type ReferenceRow,
 } from "@/lib/adStudioReferences";
+import { describeMissing, importInRounds } from "./referenceLoops";
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -111,6 +114,7 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
   const [storeUrl, setStoreUrl] = useState("");
   const [importing, setImporting] = useState(false);
   const [importNote, setImportNote] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   const reload = useCallback(async () => {
@@ -118,6 +122,7 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
     setItems(rows);
     const signed = await signedReferenceUrls(rows.map((r) => r.storage_path)).catch(() => ({}) as Record<string, string>);
     setUrls(signed);
+    return rows;
   }, [accountId]);
 
   useEffect(() => {
@@ -184,20 +189,60 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
     for (const row of added) void describe(row);
   };
 
+  /** Describe every given row that has no description, two at a time. Returns a short note. */
+  const describeRows = async (rows: ReferenceRow[]): Promise<string> => {
+    const missing = rows.filter((r) => !r.description);
+    if (missing.length === 0) return "Every image has a description.";
+    setDescribing((s) => new Set([...s, ...missing.map((r) => r.id)]));
+    const result = await describeMissing(
+      missing,
+      (id, d) => {
+        setItems((list) => (list ?? []).map((r) => (r.id === id ? { ...r, description: d.description, tags: d.tags } : r)));
+        setDescribing((s) => {
+          const next = new Set(s);
+          next.delete(id);
+          return next;
+        });
+      },
+      (done, total) => setProgress(`Describing ${done} of ${total}`),
+    );
+    setDescribing(new Set());
+    return `Described ${result.described} of ${missing.length}.${result.failed ? ` ${result.failed} could not be described: ${result.errors[0]}` : ""}`;
+  };
+
   const onImport = async () => {
     setImporting(true);
     setProblem(null);
     setImportNote(null);
+    setProgress("Importing…");
     try {
-      const r = await importStoreReferences(accountId, storeUrl);
-      const note = `Imported ${r.imported}, skipped ${r.skipped} already saved, ${r.failed} failed.${r.stopped_early ? " Stopped early: run it again for the rest." : ""}`;
+      const r = await importInRounds(accountId, storeUrl, (done, total) => setProgress(`Imported ${done} of ${total}`));
+      let note = `Imported ${r.imported} of ${r.total}, ${r.alreadySaved} already saved, ${r.failed} failed.`;
+      if (!r.finished) note += " Stopped before the end: run the import again for the rest.";
+      const rows = await reload();
+      note += ` ${await describeRows(rows)}`;
       setImportNote(note);
       toast.success(note);
-      await reload();
     } catch (e) {
       setProblem(errorText(e));
       toast.error(errorText(e));
     } finally {
+      setProgress(null);
+      setImporting(false);
+    }
+  };
+
+  const onDescribeMissing = async () => {
+    if (!items) return;
+    setImporting(true);
+    setProblem(null);
+    setImportNote(null);
+    try {
+      const note = await describeRows(items);
+      setImportNote(note);
+      toast.success(note);
+    } finally {
+      setProgress(null);
       setImporting(false);
     }
   };
@@ -252,9 +297,14 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
         onChange={onFiles}
         data-testid="reference-input"
       />
-      <Button size="sm" variant="outline" onClick={() => input.current?.click()} disabled={uploading || !items}>
-        {uploading ? "Uploading…" : "Upload images"}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => input.current?.click()} disabled={uploading || !items}>
+          {uploading ? "Uploading…" : "Upload images"}
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => void onDescribeMissing()} disabled={importing || !items || items.every((r) => r.description)}>
+          Describe missing
+        </Button>
+      </div>
       <div className="flex flex-wrap items-center gap-2 border-t pt-3">
         <Input
           aria-label="Store address"
@@ -264,9 +314,14 @@ export function ReferenceLibrarySettings({ accountId }: { accountId: string }) {
           onChange={(e) => setStoreUrl(e.target.value)}
         />
         <Button size="sm" variant="outline" disabled={importing || !storeUrl.trim()} onClick={() => void onImport()}>
-          {importing ? "Importing…" : "Import from store"}
+          Import from store
         </Button>
-        {importNote && <span className="text-[12px] text-muted-foreground" data-testid="references-import-note">{importNote}</span>}
+        {progress && (
+          <span className="text-[12px] text-muted-foreground" role="status" data-testid="references-progress">
+            {progress}
+          </span>
+        )}
+        {!progress && importNote && <span className="text-[12px] text-muted-foreground" data-testid="references-import-note">{importNote}</span>}
       </div>
     </section>
   );

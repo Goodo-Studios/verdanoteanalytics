@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { type Caller, resolveCaller } from "../_shared/internal-auth.ts";
 import { fetchWithTimeout } from "../_shared/fetch-with-timeout.ts";
@@ -22,6 +22,10 @@ import {
 // tags, and saves both on the ad_studio_references row (tags are added to any staff already set).
 // When Gemini fails the row is left as it was (description stays null) and the reply is a 502 with
 // a readable error; the upload itself already succeeded.
+//
+// One image per call. The model is DESCRIBE_MODEL in _shared/ad-studio-references.ts. Memory: the
+// stored file is held once, and its base64 is written straight into the request body buffer (no
+// base64 string, no JSON copy), so even a 10 MB image stays well inside the worker limit.
 //
 // Gate: a builder or employee login, the same check as ad-studio-generate. Clients, logins with no
 // role and the service role get 403 and nothing is read or sent.
@@ -47,11 +51,14 @@ export interface Deps {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-function serviceClient() {
+let client: SupabaseClient | null = null;
+function serviceClient(): SupabaseClient {
+  if (client) return client;
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("Server misconfigured");
-  return createClient(url, key);
+  client = createClient(url, key);
+  return client;
 }
 
 async function defaultResolveCaller(req: Request): Promise<Caller | Response> {
