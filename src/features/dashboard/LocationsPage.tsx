@@ -7,8 +7,8 @@
 //
 // The page a client opens (/locations-board/<token>) is served by Verdanote and
 // reads this database, so a link made or revoked here works at once. Each link
-// shows how often it was opened. Not ported: editing the locations on an
-// existing link.
+// shows how often it was opened. "Edit locations" changes which locations are
+// on a live link without changing the link itself (US-033).
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,7 @@ import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader,
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { describeOpens } from "@/features/public-links/linkStats";
-import { createLocation, createLocationBoard, deleteLocation, loadLocations, revokeLocationBoard, updateLocation, type LocationsData } from "./locationsApi";
+import { createLocation, createLocationBoard, deleteLocation, loadLocations, revokeLocationBoard, updateLocation, updateLocationBoardItems, type LocationsData } from "./locationsApi";
 import {
   DEFAULT_LOCATION_FILTERS,
   EMPTY_LOCATION_FORM,
@@ -30,6 +30,7 @@ import {
   safeListingUrl,
   sortBoards,
   type Location,
+  type LocationBoard,
   type LocationFilters,
   type LocationForm,
 } from "./locationsModel";
@@ -103,6 +104,47 @@ function LocationEditor({ initial, title, busy, onSave, onCancel, media }: {
   );
 }
 
+function BoardLocationsEditor({ board, locations, busy, onSave, onCancel }: {
+  board: LocationBoard;
+  locations: Location[];
+  busy: boolean;
+  onSave: (ids: string[]) => void;
+  onCancel: () => void;
+}) {
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(board.location_board_items.map((i) => i.location_id)));
+  const [search, setSearch] = useState("");
+  const q = search.trim().toLowerCase();
+  const shown = locations.filter((l) => picked.has(l.id) || !q || [l.name, l.neighborhood].some((v) => v?.toLowerCase().includes(q)));
+  const flip = (id: string) => setPicked((s) => {
+    const next = new Set(s);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  return (
+    <form aria-label={`Edit locations on ${board.label || "Untitled link"}`} className="mt-1 space-y-2 rounded-lg border p-2" onSubmit={(e) => { e.preventDefault(); onSave([...picked]); }}>
+      <p className="text-xs text-muted-foreground">The link stays the same. The client sees the new set next time they open it.</p>
+      <TextField label="Find a location" hideLabel placeholder="Find a location" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <ul className="max-h-64 space-y-0.5 overflow-y-auto">
+        {shown.map((l) => (
+          <li key={l.id}>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" aria-label={`Include ${l.name}`} checked={picked.has(l.id)} onChange={() => flip(l.id)} />
+              {l.name}
+              {l.neighborhood && <span className="text-xs text-muted-foreground">{l.neighborhood}</span>}
+            </label>
+          </li>
+        ))}
+      </ul>
+      <div className="flex items-center gap-2">
+        <Button type="submit" size="sm" disabled={busy || picked.size === 0}>{busy ? "Saving..." : "Save locations"}</Button>
+        <Button type="button" size="sm" variant="outline" onClick={onCancel}>Cancel</Button>
+        <span className="text-xs text-muted-foreground">{picked.size} selected</span>
+      </div>
+    </form>
+  );
+}
+
 export default function LocationsPage() {
   const prefix = useRolePrefix();
   const [data, setData] = useState<LocationsData | null>(null);
@@ -114,6 +156,7 @@ export default function LocationsPage() {
   const [shareClient, setShareClient] = useState("");
   const [shareLabel, setShareLabel] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editingBoard, setEditingBoard] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -213,6 +256,13 @@ export default function LocationsPage() {
       await revokeLocationBoard(id);
       return "Link revoked.";
     });
+  };
+
+  const saveBoardLocations = (b: LocationBoard, ids: string[]) => {
+    void run(async () => {
+      await updateLocationBoardItems(b.id, ids);
+      return `Saved. ${b.label || "The link"} now shows ${ids.length} location${ids.length === 1 ? "" : "s"}. The link did not change.`;
+    }).then((ok) => { if (ok) setEditingBoard(null); });
   };
 
   const copy = (url: string) => {
@@ -351,9 +401,13 @@ export default function LocationsPage() {
                         <div className="mt-0.5 flex flex-wrap items-center gap-2">
                           <a href={url} target="_blank" rel="noopener noreferrer" className="break-all text-xs underline">{url}</a>
                           <Button type="button" size="sm" variant="outline" onClick={() => copy(url)}>Copy link</Button>
+                          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { setEditingBoard(editingBoard === b.id ? null : b.id); setError(null); setNotice(null); }}>Edit locations</Button>
                           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revoke(b.id)}>Revoke</Button>
                           <span className="w-full text-xs text-muted-foreground" data-testid={`link-activity-${b.id}`}>{describeOpens(data?.stats?.[b.id], formatDay)}</span>
                         </div>
+                      )}
+                      {!b.revoked && editingBoard === b.id && (
+                        <BoardLocationsEditor board={b} locations={locations} busy={busy} onSave={(ids) => saveBoardLocations(b, ids)} onCancel={() => setEditingBoard(null)} />
                       )}
                     </li>
                   );

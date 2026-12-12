@@ -14,6 +14,11 @@ const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is st
 const arr = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : [];
 
+const httpUrl = (v: unknown): string | null => {
+  const s = str(v);
+  return s && /^https?:\/\//i.test(s) ? s : null;
+};
+
 export async function getLocationBoard(db: Db, tokenHash: string, countOpen: boolean): Promise<Response> {
   const { data, error } = await db.rpc("public_location_board_get", { p_token_hash: tokenHash, p_count_open: countOpen });
   if (error || !data || typeof data !== "object") return jsonResponse({ error: "server_error" }, 500);
@@ -31,6 +36,8 @@ export async function getLocationBoard(db: Db, tokenHash: string, countOpen: boo
       rental_type: str(l.rental_type),
       rooms: strs(l.rooms),
       attributes: strs(l.attributes),
+      // The Airbnb or Peerspace page (migration 20261220100001), http(s) only.
+      listing_url: httpUrl(l.listing_url),
       photos: arr(l.photos).map((p) => ({ id: str(p.id), caption: str(p.caption), url: urls.get(str(p.path) ?? "") ?? null })),
     })),
   });

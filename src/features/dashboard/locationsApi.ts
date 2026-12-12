@@ -84,3 +84,26 @@ export async function revokeLocationBoard(id: string): Promise<void> {
   const row = await unwrapOne(db.from("location_boards").update({ revoked: true }).eq("id", id).select("id").maybeSingle());
   if (!row) throw new DashboardError({ message: "The link was not revoked. It may still be live." });
 }
+
+/**
+ * Changes which locations are on a link that was already sent (US-033). The
+ * board row, and so its token and URL, is never touched: the client's link
+ * shows the new set on its next load. Adds go in first, so a failed insert
+ * leaves the board as it was; removals follow.
+ */
+export async function updateLocationBoardItems(boardId: string, locationIds: string[]): Promise<void> {
+  const wanted = [...new Set(locationIds)];
+  if (!wanted.length) throw new DashboardError({ message: "Keep at least one location on the link, or revoke it instead." });
+  const current = await unwrap(db.from("location_board_items").select<{ location_id: string }[]>("location_id").eq("board_id", boardId));
+  const existing = new Set(current.map((r) => r.location_id));
+  const toAdd = wanted.filter((id) => !existing.has(id));
+  const toRemove = [...existing].filter((id) => !wanted.includes(id));
+  if (toAdd.length) {
+    const added = await db.from("location_board_items").insert(toAdd.map((location_id) => ({ board_id: boardId, location_id })));
+    if (added.error) throw new DashboardError(added.error);
+  }
+  if (toRemove.length) {
+    const removed = await db.from("location_board_items").delete().eq("board_id", boardId).in("location_id", toRemove);
+    if (removed.error) throw new DashboardError(removed.error);
+  }
+}

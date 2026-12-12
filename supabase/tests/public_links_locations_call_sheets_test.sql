@@ -3,7 +3,7 @@
 -- Everything is made up.
 
 BEGIN;
-SELECT plan(31);
+SELECT plan(32);
 
 INSERT INTO auth.users (id, email) VALUES
   ('a8200000-0000-4000-8000-000000000002', 'pl2-employee@example.test'),
@@ -49,7 +49,8 @@ SELECT is(public.public_link_backfill_registry() ->> 'location_board', '0', 'bac
 -- location board
 SELECT is(public.public_location_board_get(public.public_link_hash('pl2LocBoardLive000000000000000000000000000000001')) ->> 'status', 'ok', 'a live location token opens the board');
 SELECT is((SELECT jsonb_array_length(public.public_location_board_get(public.public_link_hash('pl2LocBoardLive000000000000000000000000000000001')) -> 'locations')), 1, 'only the shared location is on it');
-SELECT is((public.public_location_board_get(public.public_link_hash('pl2LocBoardLive000000000000000000000000000000001')) #> '{locations,0}') ?| ARRAY['cost','listing_url','contact_email','notes','contact_name'], false, 'no cost, listing link, host contact or notes');
+SELECT is((public.public_location_board_get(public.public_link_hash('pl2LocBoardLive000000000000000000000000000000001')) #> '{locations,0}') ?| ARRAY['cost','cost_period','contact_email','notes','contact_name','wifi_password','entry_instructions'], false, 'no cost, host contact, notes or entry details');
+SELECT is(public.public_location_board_get(public.public_link_hash('pl2LocBoardLive000000000000000000000000000000001'), false) #>> '{locations,0,listing_url}', 'https://listing.example/1', 'the listing link is on the board (US-029)');
 SELECT is(public.public_location_board_get(public.public_link_hash('pl2LocBoardRevoked0000000000000000000000000000002')) ->> 'status', 'revoked', 'revoked says revoked');
 SELECT is(public.public_location_board_get(public.public_link_hash('pl2LocBoardTimed00000000000000000000000000000003')) ->> 'status', 'expired', 'a link past its expiry says expired');
 SELECT is(public.public_location_board_get(public.public_link_hash('pl2SheetLive00000000000000000000000000000000004')) ->> 'status', 'not_found', 'a call sheet token does not open a location board');

@@ -30,6 +30,7 @@ const updateLocation = vi.fn();
 const deleteLocation = vi.fn();
 const createLocationBoard = vi.fn();
 const revokeLocationBoard = vi.fn();
+const updateLocationBoardItems = vi.fn();
 const loadBrandsAndTeam = vi.fn();
 
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
@@ -41,6 +42,7 @@ vi.mock("@/features/dashboard/locationsApi", () => ({
   deleteLocation: (...a: unknown[]) => deleteLocation(...a),
   createLocationBoard: (...a: unknown[]) => createLocationBoard(...a),
   revokeLocationBoard: (...a: unknown[]) => revokeLocationBoard(...a),
+  updateLocationBoardItems: (...a: unknown[]) => updateLocationBoardItems(...a),
 }));
 
 import { answerConfirm } from "@/test/productionConfirm";
@@ -113,7 +115,7 @@ describe("locations model", () => {
 
 describe("Locations page", () => {
   beforeEach(() => {
-    for (const f of [loadLocations, createLocation, updateLocation, deleteLocation, createLocationBoard, revokeLocationBoard, loadBrandsAndTeam]) f.mockReset();
+    for (const f of [loadLocations, createLocation, updateLocation, deleteLocation, createLocationBoard, revokeLocationBoard, updateLocationBoardItems, loadBrandsAndTeam]) f.mockReset();
     loadLocations.mockResolvedValue({
       locations: [LOFT, HOUSE, STUDIO],
       photos: [{ id: "p1", location_id: "l1", storage_path: "l1/a.jpg", caption: "Living room", sort_order: 0 }],
@@ -126,6 +128,7 @@ describe("Locations page", () => {
     deleteLocation.mockResolvedValue(undefined);
     createLocationBoard.mockResolvedValue(board("b2", { token: "newtok" }));
     revokeLocationBoard.mockResolvedValue(undefined);
+    updateLocationBoardItems.mockResolvedValue(undefined);
   });
 
   const renderPage = () => render(<MemoryRouter><LocationsPage /></MemoryRouter>);
@@ -231,6 +234,40 @@ describe("Locations page", () => {
     fireEvent.click(within(screen.getByTestId("location-board-b1")).getByText("Revoke"));
     await answerConfirm("Revoke");
     await waitFor(() => expect(revokeLocationBoard).toHaveBeenCalledWith("b1"));
+  });
+
+  it("edits the locations on a live link without changing the link (US-033)", async () => {
+    renderPage();
+    await screen.findByTestId("location-row-l1");
+    expect(within(screen.getByTestId("location-board-b0")).queryByText("Edit locations")).toBeNull();
+    const live = screen.getByTestId("location-board-b1");
+    fireEvent.click(within(live).getByText("Edit locations"));
+    const form = screen.getByRole("form", { name: "Edit locations on May shoot" });
+    expect((within(form).getByLabelText("Include Sunny Loft") as HTMLInputElement).checked).toBe(true);
+    expect((within(form).getByLabelText("Include Corner Studio") as HTMLInputElement).checked).toBe(true);
+    expect((within(form).getByLabelText("Include Big House") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(form).getByLabelText("Include Corner Studio"));
+    fireEvent.click(within(form).getByLabelText("Include Big House"));
+    fireEvent.click(within(form).getByText("Save locations"));
+    await waitFor(() => expect(updateLocationBoardItems).toHaveBeenCalledWith("b1", ["l1", "l2"]));
+    expect((await screen.findByRole("status")).textContent).toMatch(/May shoot now shows 2 locations. The link did not change./);
+    expect(createLocationBoard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("form", { name: "Edit locations on May shoot" })).toBeNull();
+  });
+
+  it("will not save a link with no locations, and shows a failed save", async () => {
+    updateLocationBoardItems.mockRejectedValue(new FakeDashboardError({ message: "Could not save." }));
+    renderPage();
+    await screen.findByTestId("location-row-l1");
+    fireEvent.click(within(screen.getByTestId("location-board-b1")).getByText("Edit locations"));
+    const form = screen.getByRole("form", { name: "Edit locations on May shoot" });
+    fireEvent.click(within(form).getByLabelText("Include Sunny Loft"));
+    fireEvent.click(within(form).getByLabelText("Include Corner Studio"));
+    expect((within(form).getByText("Save locations") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(form).getByLabelText("Include Big House"));
+    fireEvent.click(within(form).getByText("Save locations"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not save.");
+    expect(screen.getByRole("form", { name: "Edit locations on May shoot" })).toBeTruthy();
   });
 
   it("shows a permission refusal in plain words", async () => {
