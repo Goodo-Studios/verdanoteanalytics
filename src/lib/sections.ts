@@ -70,6 +70,8 @@ export const SECTIONS: SectionDef[] = [
       // US-001: first, so it is the default Creators view. Once a creator is client approved, all
       // progress is tracked here (Ellie's sheet), not in pipeline stages.
       { slug: "tracking", label: "Tracking", page: "creatorTracking", legacy: [], usesClient: true },
+      // US-030: the creator calendar the old dashboard had for Ellie, read from the tracking table.
+      { slug: "calendar", label: "Calendar", page: "creatorCalendar", legacy: [], usesClient: true },
       { slug: "creators", label: "Creators", page: "creators", legacy: ["/creators"] },
       { slug: "applications", label: "Applications", page: "applications", legacy: ["/applications"] },
       { slug: "pipeline", label: "Creator pipeline", page: "creatorPipeline", legacy: ["/creator-pipeline"], usesClient: true },

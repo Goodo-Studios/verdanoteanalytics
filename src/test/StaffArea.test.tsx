@@ -55,6 +55,7 @@ vi.mock("@/features/brain/BrainPage", () => pageMock("brain"));
 vi.mock("@/features/dashboard/FollowUpsPage", () => pageMock("follow-ups"));
 vi.mock("@/features/dashboard/CreatorPipelinePage", () => pageMock("creator-pipeline"));
 vi.mock("@/features/dashboard/CreatorTrackingPage", () => pageMock("creator-tracking"));
+vi.mock("@/features/dashboard/CreatorCalendarPage", () => pageMock("creator-calendar"));
 vi.mock("@/features/dashboard/ClientDetailPage", () => pageMock("clientDetail"));
 vi.mock("@/features/clients/ClientWorkTab", () => pageMock("client-work"));
 vi.mock("@/features/clients/ClientPerformanceTab", () => pageMock("client-performance"));
@@ -213,7 +214,7 @@ const STAFF_PAGES: Array<{ path: string; marker: string; builderOnly?: boolean; 
 const PAGE_MARKER: Record<string, string> = {
   productionCalendar: "production-calendar", callSheets: "call-sheets", casting: "casting", crew: "crew", crewApplications: "crew-applications", invoices: "invoices", locations: "locations",
   props: "props", shipments: "shipments", creators: "creators", actors: "actors", applications: "applications",
-  creatorPipeline: "creator-pipeline", creatorTracking: "creator-tracking", actorApplications: "applications", approvalBoards: "approval-boards", overview: "overview",
+  creatorPipeline: "creator-pipeline", creatorTracking: "creator-tracking", creatorCalendar: "creator-calendar", actorApplications: "applications", approvalBoards: "approval-boards", overview: "overview",
   agencyDashboard: "agency", creatives: "creatives", creativeLibrary: "creative-library", analytics: "analytics", matrix: "matrix",
   tagging: "tagging", briefs: "briefs", reports: "reports", landingPages: "landing-pages", creativeRotation: "creative-rotation",
   entityReport: "entities", adLibrary: "ad-library", boards: "boards", hooks: "hooks", knowledge: "knowledge", brain: "brain", learning: "learning",
