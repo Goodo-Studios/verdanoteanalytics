@@ -78,7 +78,7 @@ SELECT lives_ok($$INSERT INTO public.actor_assignments (actor_id, client_slug, s
 SELECT throws_ok($$INSERT INTO public.actor_assignments (actor_id, client_slug) VALUES ('c5600000-0000-4000-8000-0000000000a3', 'c56-alpha')$$, '23505', NULL, 'an actor is cast on a client once');
 SELECT throws_ok($$UPDATE public.actor_assignments SET stage = 'maybe' WHERE id = 'c5600000-0000-4000-8000-0000000000d1'$$, '23514', NULL, 'a stage outside the casting stages is refused');
 SELECT lives_ok($$UPDATE public.actor_assignments SET next_follow_up_at = current_date + 3, notes = 'Call back', updated_at = now() WHERE id = 'c5600000-0000-4000-8000-0000000000d2'$$, 'employee sets a follow-up and notes');
-SELECT lives_ok($$INSERT INTO public.approval_boards (client_slug, board_type, token, expires_at) VALUES ('c56-beta', 'actors', 'c56SecretCastingToken000000000000000000000000002', now() + interval '14 days')$$, 'employee makes a casting link');
+SELECT lives_ok($$INSERT INTO public.approval_boards (client_slug, board_type, token) VALUES ('c56-beta', 'actors', 'c56SecretCastingToken000000000000000000000000002')$$, 'employee makes a casting link with no expiry (US-005)');
 SELECT throws_ok(
   $$SELECT public.apply_actor_approval_votes('c56-alpha', '[{"assignment_id":"c5600000-0000-4000-8000-0000000000d1","vote":"up"},{"assignment_id":"c5600000-0000-4000-8000-0000000000d3","vote":"up"}]'::jsonb)$$,
   'P0002', NULL, 'a vote for another client''s casting stops the whole apply');

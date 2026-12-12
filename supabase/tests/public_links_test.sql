@@ -5,7 +5,7 @@
 -- function here; only service_role can call the functions.
 
 BEGIN;
-SELECT plan(44);
+SELECT plan(46);
 
 INSERT INTO auth.users (id, email) VALUES
   ('a8100000-0000-4000-8000-000000000002', 'pl-employee@example.test'),
@@ -65,7 +65,9 @@ SELECT is(public.public_board_get(public.public_link_hash('plTokenActorsAlpha000
 SELECT is(public.public_board_get(public.public_link_hash('not a real token'), 'creators') ->> 'status', 'not_found', 'a wrong token is not found');
 SELECT is(public.public_board_get(NULL, 'creators') ->> 'status', 'not_found', 'no token is not found');
 SELECT is(public.public_board_get(public.public_link_hash('plTokenRevoked000000000000000000000000000000000004'), 'creators') ->> 'status', 'revoked', 'a revoked link says revoked');
-SELECT is(public.public_board_get(public.public_link_hash('plTokenExpired000000000000000000000000000000000005'), 'creators') ->> 'status', 'expired', 'an expired link says expired');
+SELECT is(public.public_board_get(public.public_link_hash('plTokenExpired000000000000000000000000000000000005'), 'creators') ->> 'status', 'ok', 'a link with a past expiry date still opens (US-005: links never expire)');
+UPDATE public.approval_boards SET expires_at = NULL WHERE id = 'a8100000-0000-4000-8000-0000000000b3';
+SELECT is(public.public_board_get(public.public_link_hash('plTokenCreatorsBeta0000000000000000000000000000003'), 'creators', false) ->> 'status', 'ok', 'a board with no expiry is served');
 SELECT is(public.public_board_get(public.public_link_hash('plTokenRevoked000000000000000000000000000000000004'), 'creators') ? 'people', false, 'a revoked link returns no board data');
 SELECT is((SELECT open_count FROM public.public_link_registry WHERE link_id = 'a8100000-0000-4000-8000-0000000000b1'), 2, 'opens were counted (two live gets so far)');
 SELECT public.public_board_get(public.public_link_hash('plTokenCreatorsAlpha00000000000000000000000000001'), 'creators', false);
@@ -83,11 +85,12 @@ SELECT is(public.public_board_vote(public.public_link_hash('plTokenCreatorsAlpha
 SELECT is(public.public_board_vote(public.public_link_hash('plTokenCreatorsAlpha00000000000000000000000000001'), 'creators', 'a8100000-0000-4000-8000-0000000000d2', 'up', NULL), 'invalid', 'a creator who is not on the board cannot be voted on');
 SELECT is(public.public_board_vote(public.public_link_hash('plTokenCreatorsAlpha00000000000000000000000000001'), 'creators', 'a8100000-0000-4000-8000-0000000000d1', 'maybe', NULL), 'invalid', 'a vote other than up or down is refused');
 SELECT is(public.public_board_vote(public.public_link_hash('plTokenRevoked000000000000000000000000000000000004'), 'creators', 'a8100000-0000-4000-8000-0000000000d1', 'up', NULL), 'revoked', 'a revoked link cannot vote');
-SELECT is(public.public_board_vote(public.public_link_hash('plTokenExpired000000000000000000000000000000000005'), 'creators', 'a8100000-0000-4000-8000-0000000000d1', 'up', NULL), 'expired', 'an expired link cannot vote');
+SELECT is(public.public_board_vote(public.public_link_hash('plTokenExpired000000000000000000000000000000000005'), 'creators', 'a8100000-0000-4000-8000-0000000000d1', 'up', NULL), 'ok', 'a link with a past expiry date can still vote');
+SELECT is((SELECT count(*)::int FROM public.approval_votes WHERE board_id = 'a8100000-0000-4000-8000-0000000000b5'), 1, 'that vote landed on its own board');
 SELECT is(public.public_board_vote(public.public_link_hash('plTokenActorsAlpha000000000000000000000000000002'), 'creators', 'a8100000-0000-4000-8000-0000000000d1', 'up', NULL), 'not_found', 'a casting token cannot vote on creators');
 SELECT is(public.public_board_vote(public.public_link_hash('plTokenActorsAlpha000000000000000000000000000002'), 'actors', 'a8100000-0000-4000-8000-0000000000f1', 'up', NULL), 'ok', 'a casting vote lands in the actor vote table');
 SELECT is((SELECT count(*)::int FROM public.actor_approval_votes), 1, 'one actor vote');
-SELECT is((SELECT count(*)::int FROM public.approval_votes WHERE board_id <> 'a8100000-0000-4000-8000-0000000000b1'), 0, 'no vote landed on any other board');
+SELECT is((SELECT count(*)::int FROM public.approval_votes WHERE board_id NOT IN ('a8100000-0000-4000-8000-0000000000b1', 'a8100000-0000-4000-8000-0000000000b5')), 0, 'no vote landed on any other board');
 
 -- ---------------------------------------------------------------- media
 SELECT is(public.public_board_media(public.public_link_hash('plTokenCreatorsAlpha00000000000000000000000000001'), 'creators', 'photo', 'a8100000-0000-4000-8000-0000000000e1') ->> 'status', 'ok', 'a photo on the board resolves');

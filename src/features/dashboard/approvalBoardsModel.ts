@@ -10,15 +10,14 @@
 import { publicLinkUrl } from "@/features/public-links/publicLinkApi";
 
 export const CREATOR_BOARD_TYPE = "creators";
-export const DEFAULT_BOARD_DAYS = 14;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface ApprovalBoard {
   id: string;
   client_slug: string;
   board_type: string;
   token: string;
-  expires_at: string;
+  /** Null for every open link. Links never expire (US-005); only Revoke stops one. Nothing reads it. */
+  expires_at: string | null;
   revoked: boolean;
   created_at: string;
 }
@@ -50,36 +49,19 @@ export function approvalUrl(token: string): string {
   return publicLinkUrl("approval", token);
 }
 
-export function isBoardActive(b: Pick<ApprovalBoard, "revoked" | "expires_at">, now: Date): boolean {
-  if (b.revoked) return false;
-  const t = Date.parse(b.expires_at);
-  return !Number.isNaN(t) && now.getTime() <= t;
+// Client links never expire (company policy goodo-studios-verdanote-client-share-links-never-expire,
+// US-005). A link is open until staff revoke it, so the only states are live and revoked.
+export function isBoardActive(b: Pick<ApprovalBoard, "revoked">): boolean {
+  return !b.revoked;
 }
 
-export function boardState(b: Pick<ApprovalBoard, "revoked" | "expires_at">, now: Date): "live" | "revoked" | "expired" {
-  if (b.revoked) return "revoked";
-  return isBoardActive(b, now) ? "live" : "expired";
+export function boardState(b: Pick<ApprovalBoard, "revoked">): "live" | "revoked" {
+  return b.revoked ? "revoked" : "live";
 }
 
-/** The brand's live board: the newest one not revoked and not expired. */
-export function activeBoard(boards: ApprovalBoard[], now: Date): ApprovalBoard | null {
-  return [...boards].sort((a, b) => b.created_at.localeCompare(a.created_at)).find((b) => isBoardActive(b, now)) ?? null;
-}
-
-export function dateInputValue(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
-export function defaultExpiry(now: Date): string {
-  return dateInputValue(new Date(now.getTime() + DEFAULT_BOARD_DAYS * DAY_MS));
-}
-
-/** A typed date means the end of that day in UTC. Null for anything that is not a real future date. */
-export function parseExpiry(value: string, now: Date): Date | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-  const t = Date.parse(`${value}T23:59:59.999Z`);
-  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== value) return null;
-  return t > now.getTime() ? new Date(t) : null;
+/** The brand's live board: the newest one not revoked. */
+export function activeBoard(boards: ApprovalBoard[]): ApprovalBoard | null {
+  return [...boards].sort((a, b) => b.created_at.localeCompare(a.created_at)).find((b) => isBoardActive(b)) ?? null;
 }
 
 export interface Responses {

@@ -4,7 +4,7 @@
 // booked shoot date; add actors from the roster, change stage, owner,
 // follow-up and notes, take an actor off the client after a confirm. Below,
 // the client's casting link: the live link (served by Verdanote) with
-// copy and revoke, a new link with an expiry when none is live, the client's
+// copy and revoke, a new link when none is live (links never expire), the client's
 // thumbs up and down, Apply decisions through apply_actor_approval_votes, and
 // past links. Booking onto a shoot is on the Production calendar.
 //
@@ -22,7 +22,7 @@ import { DataTable, EmptyState, ErrorState, LoadingState, PageHeader, PageShell,
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { describeActivity, lastResponse } from "@/features/public-links/linkStats";
-import { activeBoard, boardState, defaultExpiry, parseExpiry } from "./approvalBoardsModel";
+import { activeBoard, boardState } from "./approvalBoardsModel";
 import { addActors, applyActorVotes, createCastingLink, loadActorOptions, loadCasting, removeCasting, revokeCastingLink, updateCasting, type CastingData, type CastingPatch } from "./castingApi";
 import { addableActors, castingUrl, sortCastings, splitActorVotes, stageCounts, type ActorOption, type CastingRow } from "./castingModel";
 import { ACTOR_STAGES, actorStageLabel } from "./rosterModel";
@@ -37,14 +37,12 @@ export default function CastingPage() {
   const prefix = useRolePrefix();
   // The client comes from the one switcher at the top of the app (or the client hub address).
   const brand = useSelectedClientSlug();
-  const [now] = useState(() => new Date());
   const [brands, setBrands] = useState<BrandOption[] | null>(null);
   const [users, setUsers] = useState<AppUser[]>([]);
   const [actors, setActors] = useState<ActorOption[]>([]);
   const [data, setData] = useState<CastingData | null>(null);
   const [showClosed, setShowClosed] = useState(false);
   const [toAdd, setToAdd] = useState("");
-  const [expiry, setExpiry] = useState(() => defaultExpiry(new Date()));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -77,7 +75,7 @@ export default function CastingPage() {
   const rows = useMemo(() => sortCastings(data?.castings ?? [], showClosed), [data, showClosed]);
   const counts = useMemo(() => stageCounts(data?.castings ?? []), [data]);
   const addable = useMemo(() => addableActors(actors, data?.castings ?? []), [actors, data]);
-  const live = data ? activeBoard(data.boards, now) : null;
+  const live = data ? activeBoard(data.boards) : null;
   const past = (data?.boards ?? []).filter((b) => b.id !== live?.id);
   const liveVotes = useMemo(() => (live ? (data?.votes ?? []).filter((v) => v.board_id === live.id) : []), [data, live]);
   const responses = useMemo(() => splitActorVotes(liveVotes, data?.castings ?? []), [liveVotes, data]);
@@ -203,7 +201,7 @@ export default function CastingPage() {
             {live ? (
               <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="live-link">
                 <a href={castingUrl(live.token)} target="_blank" rel="noopener noreferrer" className="break-all underline">{castingUrl(live.token)}</a>
-                <span className="text-xs text-muted-foreground">expires {formatDay(live.expires_at)}</span>
+                <span className="text-xs text-muted-foreground">open until revoked</span>
                 <Button type="button" size="sm" variant="outline" onClick={() => void navigator.clipboard?.writeText(castingUrl(live.token)).then(() => setNotice("Link copied."), () => setNotice(`Copy the link: ${castingUrl(live.token)}`))}>Copy link</Button>
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revokeLink(live.id)}>Revoke</Button>
                 <p className="w-full text-xs text-muted-foreground" data-testid="link-activity">{describeActivity(data?.stats?.[live.id], lastResponse(liveVotes), formatDay)}</p>
@@ -211,11 +209,8 @@ export default function CastingPage() {
             ) : (
               <div className="mt-1 flex flex-wrap items-center gap-2">
                 <span className="text-muted-foreground">No live casting link for {brandName}.</span>
-                <TextField label="Expiry date" type="date" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
-                  const at = parseExpiry(expiry, new Date());
-                  if (!at) { setError("Pick an expiry date in the future."); return; }
-                  void run(async () => { await createCastingLink(brand, at); return `New casting link created for ${brandName}.`; });
+                  void run(async () => { await createCastingLink(brand); return `New casting link created for ${brandName}.`; });
                 }}>Create link</Button>
               </div>
             )}
@@ -245,7 +240,16 @@ export default function CastingPage() {
             )}
             <h3 className="mt-2 text-xs font-semibold">Past links ({past.length})</h3>
             <ul className="text-xs">
-              {past.map((b) => <li key={b.id} data-testid={`past-${b.id}`}>Made {formatDay(b.created_at)}, {boardState(b, now) === "revoked" ? "revoked" : `expired ${formatDay(b.expires_at)}`}</li>)}
+              {past.map((b) => (
+                <li key={b.id} data-testid={`past-${b.id}`}>
+                  Made {formatDay(b.created_at)}, {boardState(b) === "revoked" ? "revoked" : (
+                    <>
+                      still open{" "}
+                      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revokeLink(b.id)}>Revoke</Button>
+                    </>
+                  )}
+                </li>
+              ))}
             </ul>
           </section>
         </>
