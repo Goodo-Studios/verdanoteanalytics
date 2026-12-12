@@ -86,6 +86,7 @@ FUNCTIONS=(
   ad-studio-generate
   ad-studio-reference-describe
   ad-studio-reference-import
+  ad-studio-reference-search
   agent-evaluations
   integration-health
   system-health-check

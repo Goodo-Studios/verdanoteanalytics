@@ -449,3 +449,7 @@ verify_jwt = true
 # Ad Studio US-010: import product photos from a client's public Shopify feed. Staff only; validates the user JWT and roles internally via resolveCaller.
 [functions.ad-studio-reference-import]
 verify_jwt = true
+
+# Ad Studio US-011: find reference images (and optionally Vault items) by typing a sentence. Staff only; validates the user JWT and roles internally via resolveCaller, then searches with the caller's JWT so row rules apply.
+[functions.ad-studio-reference-search]
+verify_jwt = true

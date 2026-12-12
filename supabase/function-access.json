@@ -260,6 +260,16 @@
         }
       }
     },
+    "ad-studio-reference-search": {
+      "class": "staff",
+      "note": "Ad Studio US-011. Builder or employee login only. Embeds the typed query once with OpenRouter (OPENROUTER_API_KEY, never returned or logged), then calls match_ad_studio_references and, when asked, match_items with the caller's own JWT so the staff-only row rules apply.",
+      "probe": {
+        "body": {
+          "account_id": "wall_probe",
+          "query": "wall probe"
+        }
+      }
+    },
     "meeting-recaps": {
       "class": "staff",
       "note": "Goodo OS meeting recaps. Builder or employee login only. Reads one named Fireflies transcript, sends only clean excerpts to the model and records the grounded items in meeting_recaps. Answers 503 with no request when FIREFLIES_API_KEY or ANTHROPIC_API_KEY is not set (staging has neither).",
