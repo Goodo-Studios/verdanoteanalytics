@@ -195,6 +195,10 @@ describe("call sheets page", () => {
   });
 
   it("adds a talent line and removes a stale one", async () => {
+    let finishSectionSave!: () => void;
+    api.saveTalentSection.mockImplementationOnce(() => new Promise<void>((resolve) => {
+      finishSectionSave = resolve;
+    }));
     renderPage();
     const line = await screen.findByTestId("talent-line-a2");
     fireEvent.click(within(line).getByText("Add line"));
@@ -204,7 +208,11 @@ describe("call sheets page", () => {
     await waitFor(() => expect(api.saveTalentLine).toHaveBeenCalledWith("cs1", "a2", { p_call_time: null, p_wardrobe: "Green jacket", p_talent_notes: null, p_rate_note: "$350", p_internal_note: null }));
     const stale = screen.getByTestId("talent-line-a9");
     expect(within(stale).queryByText("Edit line")).toBeNull();
-    fireEvent.click(within(stale).getByText("Remove line"));
+    const remove = within(stale).getByRole("button", { name: "Remove line" });
+    expect(remove).toBeDisabled();
+    finishSectionSave();
+    await waitFor(() => expect(remove).toBeEnabled());
+    fireEvent.click(remove);
     await answerConfirm("Remove");
     await waitFor(() => expect(api.removeTalentLine).toHaveBeenCalledWith("cs1", "a9"));
   });
