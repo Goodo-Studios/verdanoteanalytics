@@ -1,12 +1,10 @@
-// US-016: Ricky's gear checklist drafted from the call sheet's shot list. One Messages API call
-// with structured output, the same pattern as _shared/meeting-recaps.ts and _shared/prop-list.ts.
+// US-016: Ricky's gear checklist drafted from the call sheet's shot list with structured output.
 // The model suggests items and quantities; the battery count is not the model's call: it comes
 // from the day's length (the schedule blocks), so a long day always packs enough. "Packed" and
 // "reviewed" are never taken from the model.
-import { ANTHROPIC_URL, DEFAULT_RECAP_MODEL, type FetchLike, stripJsonFence } from "./meeting-recaps.ts";
+import type { FetchLike } from "./meeting-recaps.ts";
+import { requestChecklist } from "./checklist-model.ts";
 
-export { ANTHROPIC_URL };
-export const DEFAULT_GEAR_MODEL = DEFAULT_RECAP_MODEL;
 export const MAX_GEAR = 120;
 export const MAX_SHOTS_SENT = 200;
 /** About 90 minutes of shooting per camera battery, plus one spare. */
@@ -87,12 +85,6 @@ export const GEAR_SCHEMA = {
   },
 };
 
-export class GearModelError extends Error {
-  constructor(public readonly code: "auth_failed" | "refused" | "truncated" | "provider_error" | "invalid_output") {
-    super(code);
-  }
-}
-
 /** What the model is sent: the shots in order, the shot count, the day's length and the notes. */
 export function gearPrompt(input: GearInput): string {
   const shots = input.shots.slice(0, MAX_SHOTS_SENT).map((s, i) => ({
@@ -168,50 +160,16 @@ export function validateGear(raw: unknown, dayMinutes: number | null): DraftGear
   return out;
 }
 
-export async function draftGearList(opts: { apiKey: string; model: string; input: GearInput; fetch?: FetchLike }): Promise<DraftGear[]> {
-  const fetcher: FetchLike = opts.fetch ?? ((input, init) => fetch(input, init));
-  const res = await fetcher(ANTHROPIC_URL, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-api-key": opts.apiKey,
-      "anthropic-version": "2023-06-01",
-      "anthropic-beta": "server-side-fallback-2026-07-01",
-    },
-    body: JSON.stringify({
-      model: opts.model,
-      max_tokens: 8000,
-      system: opts.input.shots.some((shot) => shot.lens || shot.support || shot.camera_motion)
-        ? GEAR_SYSTEM + "\nRespect the chosen lens, support and camera motion. The already_included items will be packed separately. Do not repeat them or substitute different gear for an explicitly specified setup."
-        : GEAR_SYSTEM,
-      fallbacks: "default",
-      output_config: { effort: "medium", format: { type: "json_schema", schema: GEAR_SCHEMA } },
-      messages: [{ role: "user", content: gearPrompt(opts.input) }],
-    }),
+export async function draftGearList(opts: { apiKey: string; input: GearInput; fetch?: FetchLike }): Promise<DraftGear[]> {
+  const gear = await requestChecklist({
+    apiKey: opts.apiKey,
+    system: opts.input.shots.some((shot) => shot.lens || shot.support || shot.camera_motion)
+      ? GEAR_SYSTEM + "\nRespect the chosen lens, support and camera motion. The already_included items will be packed separately. Do not repeat them or substitute different gear for an explicitly specified setup."
+      : GEAR_SYSTEM,
+    input: gearPrompt(opts.input),
+    schema: GEAR_SCHEMA,
+    listKey: "gear",
+    fetcher: opts.fetch,
   });
-  if (res.status === 401 || res.status === 403) {
-    await res.body?.cancel();
-    throw new GearModelError("auth_failed");
-  }
-  if (!res.ok) {
-    await res.body?.cancel();
-    throw new GearModelError("provider_error");
-  }
-  const body = await res.json().catch(() => null) as Record<string, unknown> | null;
-  if (!body) throw new GearModelError("invalid_output");
-  if (body.stop_reason === "refusal") throw new GearModelError("refused");
-  if (body.stop_reason === "max_tokens") throw new GearModelError("truncated");
-  const text = (Array.isArray(body.content) ? body.content : [])
-    .filter((b): b is { type: string; text: string } => !!b && typeof b === "object" && (b as { type?: unknown }).type === "text" && typeof (b as { text?: unknown }).text === "string")
-    .map((b) => b.text)
-    .join("");
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripJsonFence(text));
-  } catch {
-    throw new GearModelError("invalid_output");
-  }
-  const gear = parsed && typeof parsed === "object" ? (parsed as { gear?: unknown }).gear : undefined;
-  if (!Array.isArray(gear)) throw new GearModelError("invalid_output");
   return validateGear([...authoredCameraGear(opts.input.shots), ...gear], opts.input.dayMinutes);
 }
