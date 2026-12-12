@@ -317,7 +317,8 @@ describe("file checks", () => {
     expect(checkFile({ type: "image/png", size: 10 }, "headshot")).toBeNull();
     expect(checkFile({ type: "video/quicktime", size: 10 }, "video")).toBeNull();
     expect(checkFile({ type: "image/gif", size: 10 }, "headshot")).toMatch(/JPG, PNG or WebP/);
-    expect(checkFile({ type: "video/mp4", size: 251 * 1024 * 1024 }, "video")).toMatch(/over 250 MB/);
+    expect(checkFile({ type: "video/mp4", size: 500 * 1024 * 1024 }, "video")).toBeNull();
+    expect(checkFile({ type: "video/mp4", size: 501 * 1024 * 1024 }, "video")).toMatch(/over 500 MB/);
     expect(checkFile({ type: "video/mp4", size: 0 }, "video")).toBe("That file is empty.");
   });
 
