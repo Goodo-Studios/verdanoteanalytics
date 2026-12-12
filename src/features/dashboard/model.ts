@@ -417,6 +417,45 @@ export function trackingHref(prefix: string, a: Pick<Assignment, "creator_id" | 
   return `${prefix}/talent/tracking?${params.toString()}`;
 }
 
+// --------------------------------------------------------------- list column picker (US-037)
+//
+// Which columns the pipeline list shows. Creator is always shown (it names the row). The choice is
+// remembered per user in this browser (localStorage), so Ellie's narrowed list is there tomorrow.
+
+export const PIPELINE_LIST_COLUMNS = [
+  { key: "client", label: "Client" },
+  { key: "stage", label: "Stage" },
+  { key: "owner", label: "Owner" },
+  { key: "followup", label: "Follow-up" },
+  { key: "brief", label: "Brief" },
+  { key: "tracking", label: "Tracking" },
+] as const;
+export type PipelineListColumnKey = (typeof PIPELINE_LIST_COLUMNS)[number]["key"];
+
+export function hiddenColumnsKey(userId: string | null | undefined): string {
+  return `verdanote:creator-pipeline:hidden-columns:${userId || "signed-out"}`;
+}
+
+/** The hidden column keys saved for this user; unknown keys and bad data are ignored. */
+export function readHiddenColumns(storage: Pick<Storage, "getItem"> | null, userId: string | null | undefined): Set<string> {
+  try {
+    const raw = storage?.getItem(hiddenColumnsKey(userId));
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    const known = new Set<string>(PIPELINE_LIST_COLUMNS.map((c) => c.key));
+    return new Set(Array.isArray(list) ? list.filter((k): k is string => typeof k === "string" && known.has(k)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeHiddenColumns(storage: Pick<Storage, "setItem"> | null, userId: string | null | undefined, hidden: Set<string>): void {
+  try {
+    storage?.setItem(hiddenColumnsKey(userId), JSON.stringify([...hidden].sort()));
+  } catch {
+    /* private mode or full storage: the choice just is not remembered */
+  }
+}
+
 export function creatorName(a: Pick<Assignment, "dashboard_creators">): string {
   return a.dashboard_creators?.name ?? "Unknown creator";
 }

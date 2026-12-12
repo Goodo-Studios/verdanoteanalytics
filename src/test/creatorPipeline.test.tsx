@@ -31,6 +31,8 @@ const api = {
   addAssignmentToTracking: vi.fn(),
 };
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/builder" }));
+const auth = vi.hoisted(() => ({ user: { id: "user-ellie" } as { id: string } | null }));
+vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => auth }));
 vi.mock("@/features/dashboard/api", () => ({
   DashboardError: class extends Error { code?: string },
   loadBrandsAndTeam: () => api.loadBrandsAndTeam(),
@@ -56,13 +58,16 @@ import {
   boardStage,
   currentAppUser,
   groupByStage,
+  hiddenColumnsKey,
   isClientApproved,
   oldStageLabel,
+  readHiddenColumns,
   ownerOptions,
   stageCounts,
   stageLabel,
   trackingFor,
   trackingHref,
+  writeHiddenColumns,
 } from "@/features/dashboard/model";
 
 const row = (id: string, stage: string, slug = "glow", extra: Partial<Assignment> = {}): Assignment => ({
@@ -90,6 +95,8 @@ beforeEach(() => {
   });
   api.updateAssignment.mockResolvedValue(undefined);
   api.loadTrackingLinks.mockResolvedValue([]);
+  window.localStorage.clear();
+  auth.user = { id: "user-ellie" };
 });
 
 const renderAt = (slug = "") => render(<WithClient slug={slug}><MemoryRouter initialEntries={["/builder/talent/pipeline"]}><CreatorPipelinePage /></MemoryRouter></WithClient>);
@@ -218,6 +225,56 @@ describe("Creator pipeline page", () => {
     expect(table).toHaveTextContent("Creator 1Client approvedEllieNov 12, 2026Brief ASee tracking");
     expect(screen.getByRole("link", { name: "Approval boards" }).getAttribute("href")).toBe("/builder/approval-boards?brand=glow");
     expect(screen.getByRole("link", { name: "Client page" }).getAttribute("href")).toBe("/builder/clients/glow");
+  });
+});
+
+describe("pipeline list column picker (US-037)", () => {
+  it("hides and shows list columns and remembers the choice per user in this browser", async () => {
+    api.loadAssignments.mockResolvedValue([row("1", "brief_sent", "glow", { brief_name: "Brief A", owner_id: "u1", next_follow_up_at: "2026-11-12" })]);
+    const first = renderAt("glow");
+    await screen.findByRole("region", { name: "Client approved" });
+    // The picker belongs to the list.
+    expect(screen.queryByRole("button", { name: /^Columns/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    const picker = screen.getByRole("button", { name: "Columns" });
+    fireEvent.click(picker);
+    const group = screen.getByRole("group", { name: "Columns shown" });
+    // One client: no Client column to pick; Creator is always shown, so it is not offered either.
+    expect(within(group).getAllByRole("checkbox").map((c) => c.parentElement?.textContent?.trim())).toEqual(["Stage", "Owner", "Follow-up", "Brief", "Tracking"]);
+    fireEvent.click(within(group).getByLabelText("Owner"));
+    fireEvent.click(within(group).getByLabelText("Brief"));
+    const table = screen.getByRole("table", { name: "Creator list" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Creator", "Stage", "Follow-up", "Tracking"]);
+    expect(screen.getByRole("button", { name: "Columns (2 hidden)" })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem(hiddenColumnsKey("user-ellie")) ?? "[]")).toEqual(["brief", "owner"]);
+    first.unmount();
+
+    // Next visit by the same person: still narrowed. Someone else on this browser: every column.
+    renderAt("glow");
+    await screen.findByRole("region", { name: "Client approved" });
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(within(screen.getByRole("table", { name: "Creator list" })).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Creator", "Stage", "Follow-up", "Tracking"]);
+    fireEvent.click(screen.getByRole("button", { name: "Columns (2 hidden)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show all columns" }));
+    expect(within(screen.getByRole("table", { name: "Creator list" })).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Creator", "Stage", "Owner", "Follow-up", "Brief", "Tracking"]);
+    expect(window.localStorage.getItem(hiddenColumnsKey("user-ellie"))).toBe("[]");
+  });
+
+  it("offers the Client column on All clients and keeps each user's choice apart", async () => {
+    writeHiddenColumns(window.localStorage, "someone-else", new Set(["stage"]));
+    api.loadAssignments.mockResolvedValue([row("1", "sourced", "north")]);
+    renderAt("");
+    await screen.findByRole("region", { name: "Applied" });
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+    expect(within(screen.getByRole("table", { name: "Creator list" })).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Creator", "Client", "Stage", "Owner", "Follow-up", "Brief", "Tracking"]);
+    fireEvent.click(screen.getByRole("button", { name: "Columns" }));
+    expect(within(screen.getByRole("group", { name: "Columns shown" })).getByLabelText("Client")).toBeTruthy();
+  });
+
+  it("reads saved choices safely", () => {
+    expect([...readHiddenColumns({ getItem: () => "not json" }, "u")]).toEqual([]);
+    expect([...readHiddenColumns({ getItem: () => JSON.stringify(["owner", "nope", 3]) }, "u")]).toEqual(["owner"]);
+    expect(hiddenColumnsKey(null)).toBe("verdanote:creator-pipeline:hidden-columns:signed-out");
   });
 });
 
