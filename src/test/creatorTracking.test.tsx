@@ -8,6 +8,8 @@
  *   date has passed with nothing received.
  * - Every cell saves on change, reminder boxes follow footage due unless ticked by hand, and a
  *   linked asset opens its task panel.
+ * - US-017: each row holds the creator's Rolka upload link; copying the row's brief link ticks
+ *   "Upload Link" with the date, and the row shows when the creator opened it.
  * Row rules (staff only, client logins and signed-out visitors get nothing) are in
  * supabase/tests/creator_productions_test.sql.
  */
@@ -19,6 +21,11 @@ const api = vi.hoisted(() => ({ loadTracking: vi.fn(), saveCell: vi.fn(), addRow
 const selected = vi.hoisted(() => ({ slug: "bearaby" }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/features/dashboard/creatorTrackingApi", () => api);
+const briefApi = vi.hoisted(() => ({
+  ensureRowBriefLink: vi.fn(), ensureBriefLink: vi.fn(), loadBriefLink: vi.fn(), revokeBriefLink: vi.fn(),
+  loadAssetUploadLink: vi.fn(), saveAssetUploadLink: vi.fn(), cleanUploadLink: (s: string) => s.trim() || null,
+}));
+vi.mock("@/features/public-links/briefLinkApi", () => briefApi);
 vi.mock("@/features/dashboard/api", () => ({ loadBrandsAndTeam: () => loadBrandsAndTeam() }));
 vi.mock("@/contexts/ClientSelectionContext", () => ({ useSelectedClientSlug: () => selected.slug }));
 vi.mock("@/hooks/useTaskStatuses", () => ({
@@ -42,7 +49,7 @@ const row = (id: string, extra: Partial<TrackingRow> = {}): TrackingRow => ({
   id, month: MONTH, client_slug: "bearaby", clickup_task_id: null, asset_name: `Asset ${id}`, creator_id: null, creator_name: `Creator ${id}`,
   creator_email: null, shipping_address: null, contract_link: null, contract_start: null, contract_stage: null, gusto_status: null, theme: null,
   product: null, product_tracking: null, product_eta: null, product_stage: null, prop: null, prop_tracking: null, brief_sent: false,
-  upload_link_sent: false, footage_due: null, footage_received: null, reminder_3d: null, reminder_1d: null, reminder_today: null, status: null,
+  upload_link: null, upload_link_sent: false, upload_link_sent_at: null, brief_opened_at: null, footage_due: null, footage_received: null, reminder_3d: null, reminder_1d: null, reminder_today: null, status: null,
   payment: null, completed: false, position: 0, created_at: "2026-12-01T00:00:00Z", ...extra,
 });
 const ALL_GREEN: Partial<TrackingRow> = {
@@ -54,7 +61,7 @@ describe("creator tracking model", () => {
   it("has Ellie's columns in her order, with Client, Asset and Creator frozen", () => {
     expect(COLUMNS.map((c) => c.label)).toEqual([
       "Client", "Asset Name", "Creator", "Creator email", "Shipping address", "Contract Link", "Contract Start", "Contract Stage", "Gusto Status",
-      "Theme", "Product", "Product tracking", "ETA", "Product stage", "Prop", "Prop Tracking", "Brief Sent", "Upload Link", "Footage Due",
+      "Theme", "Product", "Product tracking", "ETA", "Product stage", "Prop", "Prop Tracking", "Brief Sent", "Rolka upload link", "Upload Link", "Footage Due",
       "Footage received", "3 day", "1 day", "Today", "Status", "payment", "Completed",
     ]);
     expect(COLUMNS.filter((c) => c.frozen).map((c) => c.label)).toEqual(["Client", "Asset Name", "Creator"]);
@@ -102,6 +109,10 @@ describe("creator tracking model", () => {
     expect(cellValue("text", "  ")).toBeNull();
     expect(cellValue("date", "2026-12-20")).toBe("2026-12-20");
     expect(() => cellValue("date", "12/20")).toThrow(/date/);
+    expect(cellValue("link", " https://rolka.example/u/abc ")).toBe("https://rolka.example/u/abc");
+    expect(cellValue("link", "")).toBeNull();
+    expect(() => cellValue("link", "rolka.example/u/abc")).toThrow(/https/);
+    expect(() => cellValue("link", "javascript:alert(1)")).toThrow(/https/);
     expect(parseMonth("2026-13", new Date(2026, 11, 3))).toBe("2026-12");
     expect(sortRows([row("b", { asset_name: "Asset 10" }), row("a", { asset_name: "Asset 2" })], (s) => s).map((r) => r.id)).toEqual(["a", "b"]);
   });
@@ -208,6 +219,54 @@ describe("Creator tracking page", () => {
     await within(pick).findByText("December Asset 2");
     fireEvent.change(pick, { target: { value: "cu-9" } });
     await waitFor(() => expect(api.saveCell).toHaveBeenCalledWith("green", "clickup_task_id", "cu-9", { asset_name: "December Asset 2" }));
+  });
+
+  it("saves the Rolka upload link typed on a row and refuses one that is not a link (US-017)", async () => {
+    renderAt();
+    await screen.findByTestId("tracking-row-late");
+    const input = screen.getByLabelText("Rolka upload link for Late Creator");
+    fireEvent.change(input, { target: { value: "not a link" } });
+    fireEvent.blur(input);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Rolka link/);
+    expect(api.saveCell).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: " https://rolka.example/u/late " } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(api.saveCell).toHaveBeenCalledWith("late", "upload_link", "https://rolka.example/u/late", {}));
+    expect(within(screen.getByTestId("cell-late-upload_link")).getByRole("link", { name: "open" }).getAttribute("href")).toBe("https://rolka.example/u/late");
+  });
+
+  it("copying a row's brief link with an upload link ticks Upload Link with the date (US-017)", async () => {
+    const withLink = { ...LATE, upload_link: "https://rolka.example/u/late" };
+    api.loadTracking.mockResolvedValue([withLink, GREEN]);
+    briefApi.ensureRowBriefLink.mockResolvedValue({ id: "l1", clickup_task_id: "cu-1", token: "t".repeat(40), created_at: "2026-12-12T00:00:00Z", upload_link: withLink.upload_link, upload_link_sent_at: "2026-12-12T18:00:00Z" });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
+    renderAt();
+    await screen.findByTestId("tracking-row-late");
+    expect((screen.getByLabelText("Upload Link for Late Creator") as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(within(screen.getByTestId("cell-late-asset_name")).getByRole("button", { name: "Copy brief link" }));
+    await waitFor(() => expect(briefApi.ensureRowBriefLink).toHaveBeenCalledWith("late"));
+    await waitFor(() => expect((screen.getByLabelText("Upload Link for Late Creator") as HTMLInputElement).checked).toBe(true));
+    expect(screen.getByTestId("upload-sent-late").textContent).toBe(new Date("2026-12-12T18:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric" }));
+    expect(screen.getByTestId("cell-late-upload_link_sent").getAttribute("data-tone")).toBe("done");
+    expect(briefApi.ensureBriefLink).not.toHaveBeenCalled();
+  });
+
+  it("copying a row's brief link with no upload link leaves Upload Link alone (US-017)", async () => {
+    briefApi.ensureRowBriefLink.mockResolvedValue({ id: "l1", clickup_task_id: "cu-1", token: "t".repeat(40), created_at: "2026-12-12T00:00:00Z", upload_link: null, upload_link_sent_at: null });
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockResolvedValue(undefined) }, configurable: true });
+    renderAt();
+    await screen.findByTestId("tracking-row-late");
+    fireEvent.click(within(screen.getByTestId("cell-late-asset_name")).getByRole("button", { name: "Copy brief link" }));
+    expect((await within(screen.getByTestId("cell-late-asset_name")).findByRole("status")).textContent).toBe("Copied, no upload link");
+    expect((screen.getByLabelText("Upload Link for Late Creator") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("shows when the creator opened the row's brief link, and a hand untick clears the sent date (US-017)", async () => {
+    api.loadTracking.mockResolvedValue([{ ...LATE, upload_link_sent: true, upload_link_sent_at: "2026-12-10T18:00:00Z", brief_opened_at: "2026-12-11T17:05:00Z" }, GREEN]);
+    renderAt();
+    expect((await screen.findByTestId("brief-opened-late")).textContent).toMatch(/^Opened /);
+    fireEvent.click(screen.getByLabelText("Upload Link for Late Creator"));
+    await waitFor(() => expect(api.saveCell).toHaveBeenCalledWith("late", "upload_link_sent", false, { upload_link_sent_at: null }));
   });
 
   it("adds a row for the picked client and month, and asks for a client first", async () => {

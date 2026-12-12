@@ -43,6 +43,8 @@ interface FakeOpts {
   media?: Record<string, unknown>;
   /** Answer of the null-argument token probe on public_board_vote. */
   probe?: string;
+  /** Extra keys on the public_asset_brief_get answer. */
+  brief?: Record<string, unknown>;
 }
 
 function fakeDb(opts: FakeOpts = {}) {
@@ -74,7 +76,7 @@ function fakeDb(opts: FakeOpts = {}) {
       if (name === "public_asset_brief_get") {
         const status = opts.status ?? "ok";
         if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
-        return Promise.resolve({ data: BRIEF, error: null });
+        return Promise.resolve({ data: { ...BRIEF, ...(opts.brief ?? {}) }, error: null });
       }
       if (name === "public_board_vote") {
         const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
@@ -326,19 +328,32 @@ Deno.test("a database error is a 500 with no detail", async () => {
   assert(!(await res.text()).includes("secret detail"));
 });
 
-Deno.test("brief link: title, client and brief only, nothing internal", async () => {
+Deno.test("brief link: title, client, brief and upload link only, nothing internal", async () => {
   const db = fakeDb();
   const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), db);
   assertEquals(res.status, 200);
   const text = await res.text();
   for (const bad of ["private", "strategist", "hooks", "qa_checklist", "stuck", "comments", "clickup_fields", "due_date", "2026-12-20"]) assert(!text.includes(bad), bad);
   const body = JSON.parse(text);
-  assertEquals(Object.keys(body).sort(), ["brief", "client_name", "title"]);
+  assertEquals(Object.keys(body).sort(), ["brief", "client_name", "title", "upload_link"]);
+  assertEquals(body.upload_link, null);
   assertEquals(body.title, "December Asset 1");
   assert(body.brief.includes("Goal / Angle"));
   const call = db.calls.find((c) => c.name === "public_asset_brief_get")!;
   assertEquals(call.args.p_token_hash, await sha256Hex(TOKEN));
   assertEquals(call.args.p_count_open, true);
+});
+
+Deno.test("brief link: the Rolka upload link is passed on (US-017)", async () => {
+  const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ brief: { upload_link: "https://rolka.example/u/abc123" } }));
+  assertEquals((await res.json()).upload_link, "https://rolka.example/u/abc123");
+});
+
+Deno.test("brief link: an upload link that is not a web address is dropped", async () => {
+  for (const bad of ["javascript:alert(1)", "rolka.example/u/abc", "https://x.example/a b", 42, `https://x.example/${"a".repeat(2000)}`]) {
+    const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), fakeDb({ brief: { upload_link: bad } }));
+    assertEquals((await res.json()).upload_link, null, String(bad).slice(0, 30));
+  }
 });
 
 Deno.test("brief link: a refresh does not count an open", async () => {
