@@ -85,6 +85,8 @@ INSERT INTO allow
     'publish_knowledge_correction', 'rollback_knowledge_source',
     -- Edit a Knowledge source or Brain page in place. Both refuse anyone who is not builder or employee.
     'edit_knowledge_source', 'edit_brain_page',
+    -- Contractor invoices (20261212052932). Each refuses anyone who is not builder or employee.
+    'set_contractor_invoice_status', 'set_contractor_invoice_notes',
     -- Document uploads (20261216570001). Each refuses anyone who is not builder or employee.
     'add_client_bid', 'upload_knowledge_document', 'upload_brain_page',
     'save_engagement_template', 'create_engagement_from_template', 'record_engagement_kickoff',

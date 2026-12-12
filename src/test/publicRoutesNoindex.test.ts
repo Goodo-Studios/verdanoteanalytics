@@ -26,6 +26,7 @@ const PUBLIC_PREFIXES = [
   "/creatorapply",
   "/actorapply",
   "/crewapply",
+  "/invoice",
   "/apply",
 ];
 

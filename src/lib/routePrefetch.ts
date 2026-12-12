@@ -71,6 +71,7 @@ export const routeImports = {
   props: () => import("@/features/dashboard/PropsPage"),
   crew: () => import("@/features/dashboard/CrewPage"),
   crewApplications: () => import("@/features/dashboard/CrewApplicationsPage"),
+  invoices: () => import("@/features/dashboard/InvoicesPage"),
   shipments: () => import("@/features/dashboard/ShipmentsPage"),
   productionCalendar: () => import("@/features/dashboard/ProductionCalendarPage"),
   casting: () => import("@/features/dashboard/CastingPage"),

@@ -272,3 +272,93 @@ Deno.test("crew: limits, bad draft id, missing payload", async () => {
   assertEquals((await mod.handler(req({ kind: "crew", action: "submit", draft_id: "x", payload: CREW }), fakeDb())).status, 400);
   assertEquals((await mod.handler(req({ kind: "crew", action: "submit", draft_id: DRAFT }), fakeDb())).status, 400);
 });
+
+// ---------------------------------------------------------------- contractor invoice form (US-043)
+
+function invoiceDb(o: { submitResult?: string; reserve?: Record<string, unknown>; files?: string[]; beginResult?: string | null } = {}) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  return {
+    calls,
+    rpc(name: string, args: Record<string, unknown>) {
+      calls.push({ name, args });
+      if (name === "public_link_rate_hit") return Promise.resolve({ data: true, error: null });
+      if (name === "contractor_invoice_begin") return Promise.resolve({ data: o.beginResult === undefined ? DRAFT : o.beginResult, error: null });
+      if (name === "contractor_invoice_reserve_file") return Promise.resolve({ data: o.reserve ?? { status: "ok", bucket: "contractor-invoices" }, error: null });
+      if (name === "contractor_invoice_submit") return Promise.resolve({ data: o.submitResult ?? "ok", error: null });
+      return Promise.resolve({ data: null, error: { message: "unexpected" } });
+    },
+    storage: {
+      from(bucket: string) {
+        return {
+          createSignedUploadUrl(path: string) {
+            return Promise.resolve({ data: { signedUrl: `https://signed.example/${bucket}/${path}`, token: "upload-ticket", path }, error: null });
+          },
+          list(folder: string) {
+            return Promise.resolve({ data: (o.files ?? []).filter((f) => f.startsWith(folder + "/")).map((f) => ({ name: f.slice(folder.length + 1) })), error: null });
+          },
+        };
+      },
+    },
+  };
+}
+
+Deno.test("invoice: begin uses the invoice draft function", async () => {
+  const db = invoiceDb();
+  const res = await mod.handler(req({ kind: "invoice", action: "begin" }), db);
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).draft_id, DRAFT);
+  assert(db.calls.some((c) => c.name === "contractor_invoice_begin"));
+  assert(!db.calls.some((c) => c.name === "public_application_begin"));
+});
+
+Deno.test("invoice: upload addresses stay inside the draft folder of the private bucket", async () => {
+  const db = invoiceDb();
+  const res = await mod.handler(req({ kind: "invoice", action: "upload_url", draft_id: DRAFT, file_kind: "invoice", size: 2000, mime: "application/pdf" }), db);
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json.bucket, "contractor-invoices");
+  assert(String(json.path).startsWith(`invoices/${DRAFT}/invoice/`));
+  assert(String(json.path).endsWith(".pdf"));
+});
+
+Deno.test("invoice: bad file kinds, types and sizes are refused", async () => {
+  assertEquals((await mod.handler(req({ kind: "invoice", action: "upload_url", draft_id: DRAFT, file_kind: "video", size: 10, mime: "application/pdf" }), invoiceDb())).status, 400);
+  assertEquals((await mod.handler(req({ kind: "invoice", action: "upload_url", draft_id: DRAFT, file_kind: "invoice", size: 10, mime: "video/mp4" }), invoiceDb())).status, 400);
+  assertEquals((await mod.handler(req({ kind: "invoice", action: "upload_url", draft_id: DRAFT, file_kind: "receipt", size: 10, mime: "image/png" }), invoiceDb({ reserve: { status: "too_large" } }))).status, 413);
+  assertEquals((await mod.handler(req({ kind: "invoice", action: "upload_url", draft_id: "nope", file_kind: "invoice", size: 10, mime: "application/pdf" }), invoiceDb())).status, 400);
+});
+
+Deno.test("invoice: submit passes the answers and checked file paths, and returns only ok", async () => {
+  const invoicePath = `invoices/${DRAFT}/invoice/abc.pdf`;
+  const db = invoiceDb({ files: [invoicePath] });
+  const res = await mod.handler(req({ kind: "invoice", action: "submit", draft_id: DRAFT, payload: { legal_name: "Casey", tax_status: "SSN", invoice_path: invoicePath } }), db);
+  assertEquals(res.status, 200);
+  const json = await res.json();
+  assertEquals(json, { ok: true });
+  const call = db.calls.find((c) => c.name === "contractor_invoice_submit");
+  assertEquals(call?.args.p_invoice_path, invoicePath);
+  assertEquals(call?.args.p_receipt_path, null);
+});
+
+Deno.test("invoice: a file that is not in the draft folder is refused before the database", async () => {
+  const db = invoiceDb({ files: [] });
+  const res = await mod.handler(req({ kind: "invoice", action: "submit", draft_id: DRAFT, payload: { invoice_path: `invoices/${DRAFT}/invoice/missing.pdf` } }), db);
+  assertEquals(res.status, 400);
+  assertEquals((await res.json()).field, "files");
+  assert(!db.calls.some((c) => c.name === "contractor_invoice_submit"));
+  const other = await mod.handler(req({ kind: "invoice", action: "submit", draft_id: DRAFT, payload: { receipt_path: "invoices/11111111-2222-4111-8111-111111111111/receipt/x.pdf" } }), invoiceDb({ files: ["invoices/11111111-2222-4111-8111-111111111111/receipt/x.pdf"] }));
+  assertEquals(other.status, 400);
+});
+
+Deno.test("invoice: field problems come back as the field name", async () => {
+  const res = await mod.handler(req({ kind: "invoice", action: "submit", draft_id: DRAFT, payload: {} }), invoiceDb({ submitResult: "invalid:amount_due" }));
+  assertEquals(res.status, 400);
+  assertEquals(await res.json(), { error: "invalid", field: "amount_due" });
+});
+
+Deno.test("invoice: the hidden field drops a bot without writing", async () => {
+  const db = invoiceDb();
+  const res = await mod.handler(req({ kind: "invoice", action: "submit", draft_id: DRAFT, payload: {}, company_website: "spam" }), db);
+  assertEquals(res.status, 200);
+  assert(!db.calls.some((c) => c.name === "contractor_invoice_submit"));
+});
