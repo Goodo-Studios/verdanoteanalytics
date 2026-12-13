@@ -158,6 +158,25 @@ describe("Creator calendar page", () => {
     expect(await screen.findByText(/Nothing dated in January 2027/)).toBeTruthy();
   });
 
+  it("a slow answer for the month left behind does not replace the month now shown", async () => {
+    type Data = { tracking: CalendarTrackingRow[]; assignments: CalendarAssignmentRow[]; trackedPairs: Set<string> };
+    let answerDecember: (d: Data) => void = () => {};
+    api.loadCreatorCalendar.mockImplementation((from: string) =>
+      from === "2026-11-29"
+        ? new Promise<Data>((res) => { answerDecember = res; })
+        : Promise.resolve({ tracking: [], assignments: [], trackedPairs: new Set<string>() }),
+    );
+    renderAt();
+    await waitFor(() => expect(api.loadCreatorCalendar).toHaveBeenCalledWith("2026-11-29", "2027-01-02", ""));
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    expect(await screen.findByText(/Nothing dated in January 2027/)).toBeTruthy();
+    // December's answer arrives after January's.
+    answerDecember({ tracking: [track("late", { footage_due: "2027-01-05", creator_name: "Stale Row" })], assignments: [], trackedPairs: new Set() });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText(/Stale Row/)).toBeNull();
+    expect(screen.getByText(/Nothing dated in January 2027/)).toBeTruthy();
+  });
+
   it("shows a load error with a retry", async () => {
     api.loadCreatorCalendar.mockRejectedValueOnce(new Error("permission denied"));
     renderAt();

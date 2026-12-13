@@ -6,6 +6,7 @@
 // are ports of the old dashboard's src/lib helpers; the database stays the
 // authority for every write.
 import { fmtDate } from "@/lib/formatters";
+import { isoDay } from "@/lib/homeData";
 
 export interface DashboardClient {
   slug: string;
@@ -101,9 +102,13 @@ export function formatAgo(iso: string | null | undefined, now: Date): string {
 /** A date-only value ("2026-11-10") shown without a time-zone shift. One implementation: `fmtDate`. */
 export const formatDay = (value: string | null | undefined): string => fmtDate(value);
 
+/**
+ * Today as YYYY-MM-DD in the browser's time zone, like Home (lib/homeData todayIso). The UTC date
+ * is already tomorrow on a US evening, which saved tomorrow as "Delivered today" and showed
+ * today's follow-ups as overdue.
+ */
 export function todayValue(now: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getUTCFullYear()}-${pad(now.getUTCMonth() + 1)}-${pad(now.getUTCDate())}`;
+  return isoDay(now);
 }
 
 /** Day number within a 45-day cycle, 1 on the start date. Null before it starts. */
@@ -112,7 +117,8 @@ export function cycleDay(startDate: string | null, now: Date): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(startDate);
   if (!m) return null;
   const start = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  // Today's local calendar day, placed on the same UTC scale as the start date.
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const day = Math.floor((today - start) / DAY_MS) + 1;
   return day >= 1 ? day : null;
 }
@@ -321,8 +327,9 @@ export const DELIVERABLE_STATUS_LABEL: Record<string, string> = {
   complete: "Complete",
 };
 
+/** The current month, YYYY-MM, in the browser's time zone (the UTC month turns over early on a US evening). */
 export function monthKey(now: Date): string {
-  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+  return isoDay(now).slice(0, 7);
 }
 
 /** Months that have deliverables plus the current one, newest first. */
@@ -524,9 +531,10 @@ export function formatOverdue(n: number): string {
   return `${n} day${n === 1 ? "" : "s"} overdue`;
 }
 
-/** today plus 1 or 3 days, as YYYY-MM-DD in UTC. */
+/** today plus 1 or 3 days. Pure date arithmetic on YYYY-MM-DD, so it is done and read back in UTC. */
 export function snoozeDate(today: string, days: 1 | 3): string {
-  return todayValue(new Date(utcDay(today) + days * 86_400_000));
+  const d = new Date(utcDay(today) + days * 86_400_000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
 
 type FollowUpRow = Pick<Assignment, "stage" | "next_follow_up_at" | "owner_id" | "dashboard_creators">;

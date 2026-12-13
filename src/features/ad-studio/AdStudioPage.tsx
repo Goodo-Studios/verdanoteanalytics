@@ -406,7 +406,9 @@ export default function AdStudioPage({
             aria-label="Client"
             className="h-9 rounded-full border bg-background px-3"
             value={account?.account_id ?? ""}
-            disabled={!!reviewedBrief}
+            // Locked while a generation, split or export runs: switching then would put one
+            // client's result on the canvas under the next client and export it into their history.
+            disabled={!!reviewedBrief || busy}
             onChange={(e) => {
               if (adaptation) onAdaptationClientChange?.(e.target.value);
               else setAccount(accounts.find((a) => a.account_id === e.target.value) ?? null);

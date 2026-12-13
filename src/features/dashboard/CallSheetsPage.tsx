@@ -45,6 +45,9 @@ import {
 } from "./callSheetsModel";
 import { formatTime } from "./productionModel";
 import { errorText, formatDay } from "./model";
+// The browser's calendar day, like Home. The UTC day (toISOString) is already tomorrow on a US
+// evening, which listed today's shoot under Past.
+import { isoDay } from "@/lib/homeData";
 
 const LINK_BTN = "h-auto p-0 text-xs";
 /** Past shoots shown: the last 60 days. */
@@ -53,10 +56,6 @@ const PAST_DAYS = 60;
 function messageOf(e: unknown, fallback: string): string {
   if (e instanceof DashboardError) return e.code === "42501" ? errorText(e.code, fallback) : e.message || fallback;
   return e instanceof Error ? e.message : fallback;
-}
-
-function isoDay(d: Date): string {
-  return d.toISOString().slice(0, 10);
 }
 
 function SheetEditor({ initial, title, busy, crew, showLocation, onSave, onCancel }: {
