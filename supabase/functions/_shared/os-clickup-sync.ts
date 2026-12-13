@@ -408,17 +408,53 @@ export interface CommentRow {
   synced_at: string;
 }
 
-/** GET a task's comments and shape them for os_task_comments. */
+/** ClickUp's GET /task/{id}/comment returns at most this many comments, newest first. */
+export const COMMENT_PAGE_SIZE = 25;
+/** Safety cap on comment pages per task (1,000 comments), so a bad answer cannot loop forever. */
+export const MAX_COMMENT_PAGES = 40;
+
+/**
+ * GET all of a task's comments and shape them for os_task_comments.
+ *
+ * ClickUp answers with the newest 25 only. Older ones are read by passing start (the date) and
+ * start_id (the id) of the oldest comment received so far, until a page comes back with fewer
+ * than 25. Without this, only the newest 25 comments of a task were ever imported.
+ */
 export async function fetchComments(
   reader: ClickUpReader,
   clickupId: string,
   appId: string,
   nowIso: string,
 ): Promise<CommentRow[]> {
-  const data = await reader.get(`/task/${encodeURIComponent(clickupId)}/comment`);
-  const comments = (data.comments as Record<string, unknown>[] | undefined) ?? [];
+  const base = `/task/${encodeURIComponent(clickupId)}/comment`;
+  const comments: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  let cursor: { start: string; startId: string } | null = null;
+  for (let page = 0; page < MAX_COMMENT_PAGES; page++) {
+    const path: string = cursor
+      ? `${base}?start=${encodeURIComponent(cursor.start)}&start_id=${encodeURIComponent(cursor.startId)}`
+      : base;
+    const data = await reader.get(path);
+    const batch = ((data.comments as Record<string, unknown>[] | undefined) ?? [])
+      .filter((c) => c && c.id !== undefined && c.id !== null);
+    let added = 0;
+    for (const c of batch) {
+      if (seen.has(String(c.id))) continue;
+      seen.add(String(c.id));
+      comments.push(c);
+      added++;
+    }
+    if (batch.length < COMMENT_PAGE_SIZE || added === 0) break;
+    // The oldest comment of this page (the last one, as ClickUp sends newest first) is where the
+    // next page starts.
+    const oldest = batch[batch.length - 1];
+    if (oldest.date === undefined || oldest.date === null) break;
+    cursor = { start: String(oldest.date), startId: String(oldest.id) };
+    if (page === MAX_COMMENT_PAGES - 1) {
+      console.warn(`Task ${clickupId} has more than ${MAX_COMMENT_PAGES * COMMENT_PAGE_SIZE} comments; older ones were not read`);
+    }
+  }
   return comments
-    .filter((c) => c && c.id !== undefined && c.id !== null)
     .map((c) => {
       const user = (c.user as Record<string, unknown> | undefined) ?? {};
       const date = Number(c.date);

@@ -8,6 +8,7 @@ import { corsHeaders } from "../_shared/cors.ts";
 import { selectWinnersBySpend } from "../_shared/creative-classification.ts";
 import { requireServiceRole } from "../_shared/internal-auth.ts";
 import { addVideoRow, computeBlendedMetrics, emptyVideoAccumulator, roundOrNull, videoMetricsFromAccumulator } from "../_shared/metric-math.ts";
+import { outcomeStatus, reportExists, reportWindows, runSchedules } from "./logic.ts";
 
 
 function spendWeightedPercentile(items: { value: number; spend: number }[], pct: number): number {
@@ -176,8 +177,8 @@ function resolveTemplate(template: string, accountName: string, cadence: string)
 // Scan creative_daily_metrics ONCE over a contiguous date range, splitting rows
 // in-memory into "current" (date >= splitDate) and "prior" (date < splitDate)
 // per-ad accumulator maps. The report's prior period is constructed to end
-// exactly one day before the current period starts (priorEnd = now - days - 1,
-// currentStart = now - days), so the union range [priorStart, endDate] is
+// exactly one day before the current period starts (see reportWindows in
+// logic.ts), so the union range [priorStart, endDate] is
 // always contiguous and a single paged scan covers both periods — half the
 // daily-metrics round-trips of aggregating each period separately.
 async function scanDailyMetricsSplit(
@@ -307,34 +308,41 @@ serve(async (req) => {
 
     if (schedErr) throw schedErr;
 
-    const generated: string[] = [];
     // Request-scoped creative metadata cache shared across periods + schedules
     const metaCache = new Map<string, any>();
 
-    for (const schedule of schedules || []) {
+    // Each schedule runs in its own try/catch (runSchedules), so one account's error is recorded
+    // and the later schedules of this cadence still run.
+    const outcome = await runSchedules(schedules || [], (s: any) => `${s.ad_accounts?.id}:${s.cadence}`, async (schedule: any) => {
       const account = (schedule as any).ad_accounts;
-      if (!account?.is_active) continue;
+      if (!account?.is_active) return null;
 
       let shouldGenerate = force; // ?force=true bypasses day-of-week check
       if (!force && schedule.cadence === "weekly" && dayOfWeek === 1) shouldGenerate = true;
       else if (!force && schedule.cadence === "monthly" && dayOfMonth === 1) shouldGenerate = true;
 
-      if (!shouldGenerate) continue;
+      if (!shouldGenerate) return null;
 
       const dateRangeDays = schedule.date_range_days || (schedule.cadence === "weekly" ? 7 : 30);
-      const endDate = now.toISOString().split("T")[0];
-      const startDate = new Date(now);
-      startDate.setDate(startDate.getDate() - dateRangeDays);
-      const startDateStr = startDate.toISOString().split("T")[0];
+      // The last dateRangeDays full days (today excluded), and the same length just before.
+      // The prior period ends one day before the current one starts, so one contiguous scan over
+      // [prior.start, current.end] split at current.start covers both periods.
+      const windows = reportWindows(now, dateRangeDays);
+      const startDateStr = windows.current.start;
+      const endDate = windows.current.end;
+      const priorStartStr = windows.prior.start;
 
-      // Prior period for WoW comparison (same duration, shifted back).
-      // The prior period ends exactly one day before the current period starts
-      // (prior end = now - days - 1, current start = now - days), so one
-      // contiguous scan over [priorStart, endDate] split at startDateStr
-      // covers both periods.
-      const priorStartDate = new Date(now);
-      priorStartDate.setDate(priorStartDate.getDate() - dateRangeDays * 2 - 1);
-      const priorStartStr = priorStartDate.toISOString().split("T")[0];
+      const reportName = resolveTemplate(
+        schedule.report_name_template || `{cadence} Report - {account}`,
+        account.name, schedule.cadence
+      );
+
+      // A forced rerun is a recovery after a failed run: schedules that already produced this
+      // report must not post to Slack a second time.
+      if (force && await reportExists(supabase, account.id, reportName, windows.current)) {
+        console.log(`Report already exists for ${account.id} ${startDateStr}..${endDate}; skipped on rerun`);
+        return "skipped";
+      }
 
       // Single daily-metrics scan for current + prior; creative metadata
       // fetched once per ad_id via the shared request-scoped cache.
@@ -384,11 +392,6 @@ serve(async (req) => {
         hold_rate: Math.round(Number(c.hold_rate || 0) * 100) / 100,
       });
 
-      const reportName = resolveTemplate(
-        schedule.report_name_template || `{cadence} Report - {account}`,
-        account.name, schedule.cadence
-      );
-
       const report = {
         report_name: reportName,
         account_id: account.id,
@@ -415,7 +418,7 @@ serve(async (req) => {
       let savedReport: any = null;
       if (schedule.deliver_to_app) {
         const { data, error: insertErr } = await supabase.from("reports").insert(report).select().single();
-        if (insertErr) { console.error("Insert error for", account.id, insertErr); continue; }
+        if (insertErr) throw new Error(`report insert failed: ${insertErr.message}`);
         savedReport = data;
       }
 
@@ -431,10 +434,12 @@ serve(async (req) => {
         });
       }
 
-      generated.push(`${account.id}:${schedule.cadence}`);
-    }
+      return "generated";
+    });
 
-    return new Response(JSON.stringify({ generated, count: generated.length }), {
+    const { generated, skipped, failed } = outcome;
+    return new Response(JSON.stringify({ generated, count: generated.length, skipped, failed }), {
+      status: outcomeStatus(outcome),
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {

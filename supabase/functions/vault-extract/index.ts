@@ -2,7 +2,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders, json } from "../_shared/cors.ts";
 import { requireServiceRole } from "../_shared/internal-auth.ts";
-import { signWebhookItem } from "../_shared/webhook-signature.ts";
+import { CALLBACK_TTL_MS, signWebhookItem } from "../_shared/webhook-signature.ts";
 import { ACTOR_CONFIGS } from "../_shared/actor-configs.ts";
 import { detectPlatform } from "../_shared/platform.ts";
 
@@ -60,8 +60,11 @@ Deno.serve(async (req) => {
     // vault-extract-webhook reads eventType and runId from Apify's default payload body.
     // itemId is HMAC-signed so the webhook can reject forged callbacks for
     // arbitrary items (the endpoint runs with the service role).
-    const sig = await signWebhookItem(itemId);
-    const webhookUrl = `${supabaseUrl}/functions/v1/vault-extract-webhook?item_id=${itemId}&sig=${sig}`;
+    // The signature also covers an expiry, so a leaked callback URL cannot be replayed later.
+    // The webhook additionally checks the run with Apify (vault-extract-webhook/logic.ts).
+    const exp = Date.now() + CALLBACK_TTL_MS;
+    const sig = await signWebhookItem(itemId, exp);
+    const webhookUrl = `${supabaseUrl}/functions/v1/vault-extract-webhook?item_id=${itemId}&exp=${exp}&sig=${sig}`;
     const webhooks = [
       {
         eventTypes: [

@@ -198,6 +198,35 @@ Deno.test("writeback attributes each actor's changes and keeps unconnected clien
   assert(String(cu.writes()[2].body?.comment_text).includes("Looks good"));
 });
 
+for (const status of [401, 403]) {
+  Deno.test(`a personal token ClickUp refuses (${status}) is retried once on the shared account, then skipped for the run`, async () => {
+    const first = outbox({ changed_by: "u-ava" });
+    const second = outbox({ changed_by: "u-ava", kind: "due_date", field: "due_date", payload: { from: null, to: "2026-12-20" } });
+    const db = setup([first, second]);
+    const lookups: unknown[] = [];
+    db.supabase.rpc = (_fn, args) => {
+      lookups.push(args.p_user_id);
+      return Promise.resolve({ data: [{ token: "fixture-u-ava" }], error: null });
+    };
+    const cu = fakeCu({ t1: cuTask("t1") });
+    const used: Array<string | null> = [];
+    const counts = await runWriteback(db.supabase, envOf({ ...ON, CLICKUP_API_TOKEN: "fixture-shared" }), (url, init) => {
+      const auth = new Headers(init?.headers).get("authorization");
+      used.push(auth);
+      if (auth === "fixture-u-ava") return Promise.resolve(new Response("revoked", { status }));
+      return cu.fetch(url, init);
+    }, NOW);
+    assertEquals(counts.sent, 2);
+    assertEquals(counts.retrying, 0);
+    assertEquals([one(db, first.id).state, one(db, second.id).state], ["sent", "sent"]);
+    // One refused personal call, then everything (both rows) goes through the shared account.
+    assertEquals(used.filter((a) => a === "fixture-u-ava").length, 1);
+    assertEquals(used[0], "fixture-u-ava");
+    assert(used.slice(1).every((a) => a === "fixture-shared"));
+    assertEquals(lookups, ["u-ava"], "the refused connection is not looked up again this run");
+  });
+}
+
 Deno.test("an unreadable connection never falls back to the shared account", async () => {
   const row = outbox({ changed_by: "u-ava" });
   const db = setup([row]);
@@ -602,13 +631,15 @@ Deno.test("echo: a field with a change still waiting keeps the app value", async
   assertEquals([out.status, out.editor_id, out.due_date, out.strategist_id], ["client review", "u-sam", "2026-12-09", "u-ava"]);
 });
 
-Deno.test("echo: a change held while write-back is off keeps the app value too", async () => {
+Deno.test("echo: a held change does not freeze the field, ClickUp's value is taken", async () => {
+  // Nothing ever moves a held row back to queued, so if a held row kept the app value the field
+  // would ignore ClickUp forever (write-back is off by default).
   const db = setup([outbox({ field: "status", state: "held" })], {
     tasks: [{ id: "app-t1", clickup_task_id: "t1", status: "client review", due_date: "2026-12-01", editor_id: null, strategist_id: null, producer_id: null }],
   });
   const incoming = { clickup_task_id: "t1", status: "editing", due_date: "2026-12-09" } as never;
   const out = await keepPendingAppValues(db.supabase, incoming) as unknown as Row;
-  assertEquals([out.status, out.due_date], ["client review", "2026-12-09"]);
+  assertEquals([out.status, out.due_date], ["editing", "2026-12-09"]);
 });
 
 Deno.test("echo: the sync never imports a comment the app wrote to ClickUp", async () => {
