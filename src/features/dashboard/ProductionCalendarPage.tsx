@@ -15,7 +15,8 @@
 // form warns about actors already booked on its date with another client, and
 // any roster actor can be cast straight onto a shoot in one step (US-031,
 // cast_actor_onto_shoot). Not ported: the Google Calendar sync.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm } from "@/components/page-kit";
@@ -313,15 +314,26 @@ export default function ProductionCalendarPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
 
+  // Only the newest load may set the shoots: a slow answer for the month left behind must not
+  // replace the month now shown.
+  const latest = useLatestRequest();
   const load = useCallback(async () => {
+    const isCurrent = latest.begin();
     const { from, to } = monthRange(month);
     try {
-      setData(await loadCalendar(from, to));
+      const next = await loadCalendar(from, to);
+      if (!isCurrent()) return;
+      setData(next);
       setLoadError(null);
     } catch (e) {
-      setLoadError(messageOf(e, "Could not load shoots."));
+      if (isCurrent()) setLoadError(messageOf(e, "Could not load shoots."));
     }
-  }, [month]);
+  }, [month, latest]);
+  // A change that finishes after the month was switched reloads the month shown now.
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
   useEffect(() => {
     setData(null);
     void load();
@@ -368,7 +380,7 @@ export default function ProductionCalendarPage() {
       ok = false;
     }
     setBusy(false);
-    await load();
+    await loadRef.current();
     return ok;
   };
 

@@ -308,13 +308,21 @@ export async function isEchoOfOwnWrite(
 }
 
 /**
+ * Outbox states that still count as a change waiting to be sent. Only queued: the writer never
+ * picks a held row up again (nothing moves held back to queued), so if held counted, one app edit
+ * made while write-back is off, or on a list that is not allowed, would freeze that field against
+ * ClickUp forever.
+ */
+export const PENDING_STATES = ["queued"] as const;
+
+/**
  * The webhook and the nightly sync keep the app's value for a field that still has a change waiting
- * to be sent (queued, or held while write-back is off), so a
- * ClickUp event cannot undo it first. The writer then compares both sides and logs any clash.
+ * to be sent (queued), so a ClickUp event cannot undo it first. The writer then compares both
+ * sides and logs any clash. A held row is not waiting for anything, so ClickUp's value wins.
  */
 export async function keepPendingAppValues(db: SupabaseLike, row: OsTaskWrite): Promise<OsTaskWrite> {
   const { data: pending, error } = await db.from("os_clickup_outbox").select("field")
-    .eq("clickup_task_id", row.clickup_task_id).in("state", ["queued", "held"]);
+    .eq("clickup_task_id", row.clickup_task_id).in("state", [...PENDING_STATES]);
   if (error) throw new Error(`Could not verify pending ClickUp edits: ${error.message}`);
   if (!pending?.length) return row;
   const fields = new Set(pending.map((p) => String(p.field)));
@@ -725,7 +733,23 @@ export async function runWriteback(db: SupabaseLike, env: Env, fetchFn: FetchLik
       }
       const ctx = contexts.get(actor) ?? contexts.get(null);
       if (!ctx) throw new Error("CLICKUP_API_TOKEN is not set");
-      const r = await sendRow(ctx, row);
+      let r: Awaited<ReturnType<typeof sendRow>>;
+      try {
+        r = await sendRow(ctx, row);
+      } catch (err) {
+        // A personal token ClickUp refuses (revoked, or the person lost access) would otherwise be
+        // retried with the same token until the row fails. os_clickup_connections has no status
+        // column to mark it broken, so the token is dropped for the rest of this run and the row
+        // is retried once with the service token. A 401 or 403 is refused before ClickUp applies
+        // anything, so the retry cannot write twice.
+        const service = contexts.get(null);
+        if (!(err instanceof ClickUpHttpError && (err.status === 401 || err.status === 403)) || !actor || ctx === service) throw err;
+        console.error(`ClickUp refused the personal token of login ${actor} (${err.status}); using the service token for the rest of this run. The person should reconnect ClickUp.`);
+        contexts.delete(actor);
+        actorsWithoutConnection.add(actor);
+        if (!service) throw err;
+        r = await sendRow(service, row);
+      }
       if (r.outcome === "clash") {
         await update(db, row, { state: "clash", attempts, last_error: "ClickUp changed this later; ClickUp's value was kept" });
         counts.clash++;

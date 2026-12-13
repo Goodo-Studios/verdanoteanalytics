@@ -2,8 +2,9 @@
 //
 //   deno test -A supabase/functions/scheduled-sync/index.test.ts
 
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { fakeCreateClient, fakeSupabase, withEnv } from "../_shared/fake-supabase.ts";
+import { PHASE_1_BUDGET_MS, SYNC_TRIGGER_TIMEOUT_MS } from "../_shared/sync-budget.ts";
 
 Deno.env.set("SCHEDULED_SYNC_NO_SERVE", "1");
 const { handler } = await import("./index.ts");
@@ -13,10 +14,18 @@ const ENV = { SUPABASE_URL: "http://localhost", SUPABASE_SERVICE_ROLE_KEY: KEY }
 
 const acct = (id: string) => ({ id, name: id, sync_frequency: "daily", sync_hour: 3, sync_timezone: "UTC" });
 
-async function run(accounts: unknown[], fetchStub: (url: string, init?: RequestInit) => Response | Promise<Response>) {
+async function run(
+  accounts: unknown[],
+  fetchStub: (url: string, init?: RequestInit) => Response | Promise<Response>,
+  /** Rows the active-sync check (sync_logs, running or queued, for the account) sees. */
+  activeSyncs: unknown[] = [],
+) {
   const db = fakeSupabase({
     rpc: { claim_due_sync_accounts: accounts },
-    tables: { ad_accounts: accounts.map((a) => ({ id: (a as { id: string }).id, daily_backfilled_since: "2026-01-01", last_full_sync_at: new Date().toISOString() })) },
+    tables: {
+      ad_accounts: accounts.map((a) => ({ id: (a as { id: string }).id, daily_backfilled_since: "2026-01-01", last_full_sync_at: new Date().toISOString() })),
+      sync_logs: activeSyncs,
+    },
   });
   const { createClient } = fakeCreateClient(db);
   let body: Record<string, unknown> = {};
@@ -52,7 +61,7 @@ Deno.test("a /sync that errors releases that account and the loop still reaches 
   assertEquals(new Date(a1.at).getTime() - Date.now() < 15 * 60 * 1000, true);
 });
 
-Deno.test("a /sync call that throws (timeout) releases the account", async () => {
+Deno.test("a /sync call that times out with no sync for the account releases it", async () => {
   const { body } = await run([acct("a1")], (url) => {
     if (url.endsWith("/sync/continue")) return new Response("{}");
     throw new DOMException("timed out", "TimeoutError");
@@ -61,10 +70,44 @@ Deno.test("a /sync call that throws (timeout) releases the account", async () =>
   assertEquals(body.released, ["a1"]);
 });
 
-Deno.test("nothing enqueued counts as a failed trigger and is released", async () => {
+Deno.test("nothing enqueued and no sync for the account counts as a failed trigger and is released", async () => {
   const { body } = await run([acct("a1")], (url) =>
     url.endsWith("/sync/continue") ? new Response("{}") : new Response(JSON.stringify({ message: "All requested accounts already syncing" }))
   );
   assertEquals(body.triggered, 0);
   assertEquals(body.released, ["a1"]);
+});
+
+Deno.test("a /sync call that times out while its sync is running counts as triggered, not released", async () => {
+  // POST /sync runs Phase 1 inline; we stopped waiting but the sync is there.
+  const { db, body } = await run([acct("a1")], (url) => {
+    if (url.endsWith("/sync/continue")) return new Response("{}");
+    throw new DOMException("timed out", "TimeoutError");
+  }, [{ id: "log-1" }]);
+  assertEquals(body.triggered, 1);
+  assertEquals(body.released, []);
+  // The active-sync check looked at this account's running or queued syncs.
+  const check = db.ops.find((o) => o.table === "sync_logs" && o.verb === "select")!;
+  assertEquals(check.filters.find(([m, c]) => m === "eq" && c === "account_id")?.[2], "a1");
+  assertEquals(check.filters.find(([m, c]) => m === "in" && c === "status")?.[2], ["running", "queued"]);
+  // next_sync_at moves to the next daily slot, not a 10 minute retry.
+  const a1 = nextSyncWrites(db).find((w) => w.id === "a1")!;
+  assert(new Date(a1.at).getTime() - Date.now() > 15 * 60 * 1000);
+});
+
+Deno.test("an 'already syncing' reply for an account with a queued sync counts as triggered", async () => {
+  const { body } = await run([acct("a1")], (url) =>
+    url.endsWith("/sync/continue") ? new Response("{}") : new Response(JSON.stringify({ message: "All requested accounts already syncing" }))
+  , [{ id: "log-1" }]);
+  assertEquals(body.triggered, 1);
+  assertEquals(body.released, []);
+});
+
+Deno.test("the /sync wait is longer than the Phase 1 budget /sync runs inline", async () => {
+  assert(SYNC_TRIGGER_TIMEOUT_MS > PHASE_1_BUDGET_MS + 20_000);
+  const sched = await Deno.readTextFile(new URL("./index.ts", import.meta.url));
+  assert(sched.includes("const SYNC_CALL_TIMEOUT_MS = SYNC_TRIGGER_TIMEOUT_MS;"));
+  const sync = await Deno.readTextFile(new URL("../sync/index.ts", import.meta.url));
+  assert(sync.includes('import { PHASE_1_BUDGET_MS } from "../_shared/sync-budget.ts";'), "sync uses the shared Phase 1 budget");
+  assert(!/const PHASE_1_BUDGET_MS\s*=/.test(sync), "sync must not keep its own copy");
 });

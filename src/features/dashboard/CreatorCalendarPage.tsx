@@ -5,6 +5,7 @@
 // Clicking a day lists that day's items; each opens its tracking row (or the creator, for a
 // delivery). Read only: changes are made on Creators > Tracking.
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -62,15 +63,21 @@ export default function CreatorCalendarPage() {
     setParams(next, { replace: true });
   };
 
+  // Only the newest load may set the calendar: a slow answer for the month or client left behind
+  // must not replace the one now shown.
+  const latest = useLatestRequest();
   const load = useCallback(async () => {
+    const isCurrent = latest.begin();
     const { from, to } = gridRange(month);
     try {
-      setData(await loadCreatorCalendar(from, to, clientSlug));
+      const next = await loadCreatorCalendar(from, to, clientSlug);
+      if (!isCurrent()) return;
+      setData(next);
       setLoadError(null);
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Could not load the creator calendar.");
+      if (isCurrent()) setLoadError(e instanceof Error ? e.message : "Could not load the creator calendar.");
     }
-  }, [month, clientSlug]);
+  }, [month, clientSlug, latest]);
   useEffect(() => { setData(null); void load(); }, [load]);
   useEffect(() => { loadBrandsAndTeam().then((b) => setBrands(b.brands), () => setBrands([])); }, []);
 

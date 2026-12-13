@@ -1,7 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { requireServiceRole } from "../_shared/internal-auth.ts";
-import { keepPendingAppValues } from "../_shared/os-clickup-writeback.ts";
+import { keepPendingAppValues, PENDING_STATES } from "../_shared/os-clickup-writeback.ts";
 import { CLICKUP_NO_TOKEN_STATE } from "../_shared/clickup-pipeline.ts";
 import { type CuTask, diffTask, type Discrepancy, firstListStatus, type MappedTask, mapTask, OS_SPACE_IDS } from "../_shared/os-task-map.ts";
 import {
@@ -83,9 +83,11 @@ async function fetchListTasks(reader: ClickUpReader, listId: string): Promise<Cu
     );
     const batch = (data.tasks as CuTask[] | undefined) ?? [];
     tasks.push(...batch);
-    if (data.last_page === true || batch.length === 0) break;
+    if (data.last_page === true || batch.length === 0) return tasks;
   }
-  return tasks;
+  // Hitting the page cap means the list was cut short. Returning the partial list would make every
+  // task past the cap look deleted, so the caller records the list as failed and skips the delete.
+  throw new Error(`List ${listId} has more than ${MAX_PAGES_PER_LIST} pages; read incomplete`);
 }
 
 const RATE_LIMIT_RETRIES = 3;
@@ -330,8 +332,9 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     }
 
     // Same protection as the webhook: a field with an app change still waiting to be sent keeps
-    // the app's value, so the sync cannot undo it before the writer sends it.
-    const { data: queuedRows, error: queuedErr } = await db.from("os_clickup_outbox").select("clickup_task_id").in("state", ["queued", "held"]);
+    // the app's value, so the sync cannot undo it before the writer sends it. Held rows are never
+    // sent, so they do not protect a field (see PENDING_STATES).
+    const { data: queuedRows, error: queuedErr } = await db.from("os_clickup_outbox").select("clickup_task_id").in("state", [...PENDING_STATES]);
     if (queuedErr) throw new Error(`os_clickup_outbox read failed: ${queuedErr.message}`);
     const queuedTaskIds = new Set((queuedRows ?? []).map((r: Record<string, unknown>) => String(r.clickup_task_id)));
     const rowsToWrite = [];

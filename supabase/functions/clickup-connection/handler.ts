@@ -10,6 +10,8 @@ export interface Connection {
 
 export interface ConnectionDeps {
   userId: (jwt: string) => Promise<string | null>;
+  /** Staff (builder or employee) logins only; the same rule as isStaffUser in _shared/account-access.ts. */
+  isStaff: (userId: string) => Promise<boolean>;
   status: (userId: string) => Promise<Connection | null>;
   connect: (userId: string, token: string, account: { id: string; username: string }) => Promise<Connection>;
   disconnect: (userId: string) => Promise<void>;
@@ -27,6 +29,12 @@ export async function handler(req: Request, deps: ConnectionDeps): Promise<Respo
     if (!userId) return json({ error: "Sign in to manage your ClickUp connection." }, 401);
 
     const input = await req.json().catch(() => ({}));
+    // Write-back posts to ClickUp as the login that made the change, using this token. ClickUp is
+    // staff-only, so a client login must not register one. Disconnect stays open to every login
+    // so a token stored before this check can still be removed by its owner.
+    if (input?.action !== "disconnect" && !(await deps.isStaff(userId))) {
+      return json({ error: "Only Goodo staff can connect a ClickUp account." }, 403);
+    }
     switch (input?.action) {
       case "status":
         return json({ connection: await deps.status(userId) });

@@ -5,8 +5,7 @@ import { corsHeaders, json } from "../_shared/cors.ts";
 import { ACTOR_CONFIGS } from "../_shared/actor-configs.ts";
 import { verifyWebhookItem } from "../_shared/webhook-signature.ts";
 import { kickOffVaultStep } from "../_shared/vault-kickoff.ts";
-
-const APIFY_BASE = "https://api.apify.com/v2";
+import { APIFY_BASE, apifyDownloadUrl, fetchPublicMedia, isApifyApiUrl, verifyApifyRun } from "./logic.ts";
 
 // Supabase edge runtime global (not in the Deno typings).
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -33,17 +32,45 @@ Deno.serve(async (req) => {
     // when VAULT_WEBHOOK_SECRET is unset.
     if (!itemId) return json({ error: "itemId required" }, 400);
     const sig = url.searchParams.get("sig");
-    if (!(await verifyWebhookItem(itemId, sig))) {
-      return json({ error: "invalid or missing signature" }, 401);
+    // The signature covers the item id and an expiry (exp), so an old callback URL is refused.
+    const expParam = url.searchParams.get("exp");
+    if (!(await verifyWebhookItem(itemId, sig, { expiresAt: expParam, nowMs: Date.now() }))) {
+      // The caller is not trusted, so the item is left untouched.
+      return json({ error: "invalid, expired or missing signature" }, 401);
     }
 
     const body = await req.json();
     const eventType = (body.eventType ?? "") as string;
     // Apify's default payload: resource.id = run ID; fallback to eventData.actorRunId
-    const runId = (body.resource?.id ?? body.eventData?.actorRunId ?? "") as string;
+    const runId = String(body.resource?.id ?? body.eventData?.actorRunId ?? "");
 
     console.log(`vault-extract-webhook: itemId=${itemId} eventType=${eventType} runId=${runId}`);
     console.log("Apify webhook body:", JSON.stringify(body).slice(0, 500));
+
+    // The body is not signed. Only act on a run that Apify confirms is ours, started after this
+    // callback was signed, and whose status matches the event (see logic.ts).
+    let run: Awaited<ReturnType<typeof verifyApifyRun>>;
+    try {
+      run = await verifyApifyRun(runId, eventType, Number(expParam), apifyToken);
+    } catch (err) {
+      // Apify could not be asked right now: answer 502 so Apify retries the webhook, and leave
+      // the item as it is.
+      console.error(`vault-extract-webhook: run ${runId} lookup failed:`, err);
+      return json({ error: "run lookup failed" }, 502);
+    }
+    if (!run) {
+      // Not ours, too old, or the event does not match the run: leave the item as it is.
+      console.warn(`vault-extract-webhook: run ${runId} could not be verified for item ${itemId}; ignored`);
+      return json({ error: "run could not be verified" }, 403);
+    }
+
+    // Only an item still waiting on its extraction takes a result; a replay after it moved on
+    // (transcribing, ready, error) changes nothing.
+    const { data: waiting } = await db.from("inspiration_items").select("status").eq("id", itemId).maybeSingle();
+    if (waiting?.status !== "extracting") {
+      console.warn(`vault-extract-webhook: item ${itemId} is ${waiting?.status ?? "missing"}, not extracting; ignored`);
+      return json({ ok: true, ignored: true });
+    }
 
     // Non-success events — mark the item as failed so the UI shows an error.
     if (eventType !== "ACTOR.RUN.SUCCEEDED") {
@@ -79,8 +106,9 @@ Deno.serve(async (req) => {
     }
 
     // Retrieve the dataset items produced by this run.
+    // The run's own default dataset, as Apify reported it for the verified run.
     const datasetRes = await fetch(
-      `${APIFY_BASE}/actor-runs/${runId}/dataset/items?token=${apifyToken}`
+      `${APIFY_BASE}/datasets/${run.datasetId}/items?token=${encodeURIComponent(apifyToken)}`
     );
     if (!datasetRes.ok) {
       throw new Error(`Failed to fetch Apify dataset for run ${runId}: status ${datasetRes.status}`);
@@ -193,12 +221,11 @@ Deno.serve(async (req) => {
               item.platform === "facebook_ad" ? "https://www.facebook.com/" :
               item.platform === "linkedin" ? "https://www.linkedin.com/" :
               "https://www.youtube.com/";
-            const thumbRes = await fetch(thumbnailUrl, {
-              headers: {
-                "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
-                Referer: platformReferer,
-                Accept: "image/webp,image/jpeg,image/*,*/*;q=0.8",
-              },
+            // Actor output picks this URL, so every hop must be a public address (SSRF guard).
+            const thumbRes = await fetchPublicMedia(thumbnailUrl, {
+              "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+              Referer: platformReferer,
+              Accept: "image/webp,image/jpeg,image/*,*/*;q=0.8",
             });
             if (thumbRes.ok) {
               const thumbBytes = await thumbRes.arrayBuffer();
@@ -293,13 +320,12 @@ Deno.serve(async (req) => {
     let thumbnailPath: string | undefined;
     if (thumbnailUrl) {
       try {
-        const thumbRes = await fetch(thumbnailUrl, {
-          headers: {
-            "User-Agent":
-              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            Referer: "https://www.instagram.com/",
-            Accept: "image/webp,image/jpeg,image/*,*/*;q=0.8",
-          },
+        // Actor output picks this URL, so every hop must be a public address (SSRF guard).
+        const thumbRes = await fetchPublicMedia(thumbnailUrl, {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          Referer: "https://www.instagram.com/",
+          Accept: "image/webp,image/jpeg,image/*,*/*;q=0.8",
         });
         if (thumbRes.ok) {
           const thumbBytes = await thumbRes.arrayBuffer();
@@ -324,26 +350,25 @@ Deno.serve(async (req) => {
     // Download the video and store it permanently in Supabase Storage.
     // Apify KV store URLs need the token appended; CDN URLs need browser-like headers.
     // Referer must match the video's origin — Twitter CDN rejects non-Twitter referers.
-    const isApifyStorage = videoUrl.includes("api.apify.com");
-    const downloadUrl = isApifyStorage
-      ? `${videoUrl}${videoUrl.includes("?") ? "&" : "?"}token=${apifyToken}`
-      : videoUrl;
+    // The token is added only when the host is exactly api.apify.com: a substring check sent it to
+    // any host whose name merely contained that text.
+    const isApifyStorage = isApifyApiUrl(videoUrl);
+    const downloadUrl = apifyDownloadUrl(videoUrl, apifyToken);
 
     const platformRefererForVideo =
       item.platform === "twitter" ? "https://x.com/" :
       item.platform === "instagram" ? "https://www.instagram.com/" :
       "https://www.tiktok.com/";
 
-    const videoRes = await fetch(downloadUrl, {
-      headers: isApifyStorage
-        ? {}
-        : {
-            "User-Agent":
-              "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-            Referer: platformRefererForVideo,
-            Accept: "video/webm,video/mp4,video/*;q=0.9,*/*;q=0.8",
-          },
-    });
+    // Actor output picks this URL, so every hop must be a public address (SSRF guard).
+    const videoRes = await fetchPublicMedia(downloadUrl, isApifyStorage
+      ? {}
+      : {
+          "User-Agent":
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          Referer: platformRefererForVideo,
+          Accept: "video/webm,video/mp4,video/*;q=0.9,*/*;q=0.8",
+        });
 
     if (!videoRes.ok) {
       // Twitter CDN often returns 403 from data-centre IPs even with valid URLs.

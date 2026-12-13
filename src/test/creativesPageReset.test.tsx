@@ -7,7 +7,7 @@
  * real page once the total is known.
  */
 import type { ReactNode } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,28 @@ describe("Creatives page number", () => {
     range.dateFrom = "2026-11-12";
     rerender();
     expect(result.current.page).toBe(0);
+  });
+
+  it("keeps ?account= (and other params it does not own) when it writes its own params to the URL", () => {
+    // AccountContext reads ?account= after this hook's effect has run, so a link to
+    // /creatives?account=B opened cold must still carry the account once the page has mounted.
+    const linkWrapper = ({ children }: { children: ReactNode }) => (
+      <MemoryRouter initialEntries={["/creatives?account=act_B&q=shoes&group=format"]}>{children}</MemoryRouter>
+    );
+    const { result } = renderHook(
+      () => ({ state: useCreativesPageState(), location: useLocation() }),
+      { wrapper: linkWrapper },
+    );
+    const params = new URLSearchParams(result.current.location.search);
+    expect(params.get("account")).toBe("act_B");
+    expect(params.get("q")).toBe("shoes");
+    expect(params.get("group")).toBe("format");
+
+    // A change to this page's own state still rewrites its key and leaves the account alone.
+    act(() => result.current.state.setGroupBy("__none__"));
+    const after = new URLSearchParams(result.current.location.search);
+    expect(after.get("group")).toBeNull();
+    expect(after.get("account")).toBe("act_B");
   });
 
   it("moves a page past the end to the last real page", () => {

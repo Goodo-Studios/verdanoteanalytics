@@ -226,14 +226,19 @@ export default function KnowledgePage() {
       {sources === null ? <LoadingState label="Loading knowledge" /> : null}
       {sources && !error && visible.length === 0 ? <EmptyState title={sources.length ? "Nothing matches." : "No knowledge has been added yet."} /> : null}
       <ul className="space-y-1">
-        {visible.map((s) => (
-          <li key={s.id}>
-            <button type="button" className={`w-full rounded border px-3 py-2 text-left text-sm ${s.id === selected ? "border-foreground" : "border-input"}`} onClick={() => void select(s.id)}>
-              <span className="font-medium">{s.title}</span>
-              <span className="text-muted-foreground"> · {s.release_scope === "client" ? s.client_slug : "all clients"}</span>
-            </button>
-          </li>
-        ))}
+        {visible.map((s) => {
+          const scope = s.release_scope === "client" ? s.client_slug : "all clients";
+          return (
+            <li key={s.id}>
+              {/* The label is spelled out so screen readers keep the space before the dot, which
+                  some name calculations drop when the text is split across two spans. */}
+              <button type="button" aria-label={`${s.title} · ${scope}`} className={`w-full rounded border px-3 py-2 text-left text-sm ${s.id === selected ? "border-foreground" : "border-input"}`} onClick={() => void select(s.id)}>
+                <span className="font-medium">{s.title}</span>
+                <span className="text-muted-foreground"> · {scope}</span>
+              </button>
+            </li>
+          );
+        })}
       </ul>
       {active ? <SourceDetail key={active.id} source={active} onChanged={load} onDirtyChange={(d) => { dirty.current = d; }} /> : null}
       {dialog}

@@ -111,14 +111,19 @@ export default function LibraryPage() {
   const [searchQuery, setSearchQueryState] = useState(() => searchParams.get("q") ?? "");
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Rewrite only this page's own keys and keep the rest (such as ?account=), which a from-scratch
+  // URLSearchParams would drop before anything else on the page has read them.
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (status !== "all") params.set("status", status);
-    if (sort !== "newest") params.set("sort", sort);
-    if (mediaType !== "all") params.set("media", mediaType);
-    if (activeTag) params.set("tag", activeTag);
-    if (searchQuery) params.set("q", searchQuery);
-    setSearchParams(params, { replace: true });
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      for (const key of ["status", "sort", "media", "tag", "q"]) params.delete(key);
+      if (status !== "all") params.set("status", status);
+      if (sort !== "newest") params.set("sort", sort);
+      if (mediaType !== "all") params.set("media", mediaType);
+      if (activeTag) params.set("tag", activeTag);
+      if (searchQuery) params.set("q", searchQuery);
+      return params;
+    }, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, sort, mediaType, activeTag, searchQuery]);
 

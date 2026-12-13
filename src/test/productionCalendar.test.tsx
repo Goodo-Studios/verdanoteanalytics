@@ -202,6 +202,26 @@ describe("Production calendar page", () => {
     await waitFor(() => expect(screen.queryByTestId("only-client")).toBeNull());
   });
 
+  it("a slow answer for the month left behind does not replace the month now shown", async () => {
+    type Data = { shoots: Shoot[]; castings: Casting[]; locations: { id: string; name: string }[]; crew: { id: string; name: string; role: string }[] };
+    let answerDecember: (d: Data) => void = () => {};
+    const JAN = shoot("jan", "2027-01-08");
+    api.loadCalendar.mockImplementation((from: string) =>
+      from === "2026-12-01"
+        ? new Promise<Data>((res) => { answerDecember = res; })
+        : Promise.resolve({ shoots: [JAN], castings: [], locations: [], crew: [] }),
+    );
+    renderAt();
+    await waitFor(() => expect(api.loadCalendar).toHaveBeenCalledWith("2026-12-01", "2026-12-31"));
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    await screen.findByTestId("shoot-jan");
+    // December's answer arrives after January's.
+    answerDecember({ shoots: [S1, S2], castings: CASTINGS, locations: [], crew: [] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByTestId("shoot-s1")).toBeNull();
+    expect(screen.getByTestId("shoot-jan")).toBeTruthy();
+  });
+
   it("lists the month's shoots by day with talent, blocks in time order and call sheet state", async () => {
     renderAt();
     const s1 = await screen.findByTestId("shoot-s1");

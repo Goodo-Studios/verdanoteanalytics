@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { handler, type Connection } from "./handler.ts";
+import { isStaffUser } from "../_shared/account-access.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { autoRefreshToken: false, persistSession: false },
@@ -10,6 +11,7 @@ Deno.serve((req) => handler(req, {
     const { data, error } = await db.auth.getUser(jwt);
     return error || data.user?.is_anonymous ? null : data.user?.id ?? null;
   },
+  isStaff: (userId) => isStaffUser(db, userId),
   async status(userId) {
     const { data, error } = await db.from("os_clickup_connections")
       .select("clickup_user_id, clickup_username, connected_at").eq("user_id", userId).maybeSingle();

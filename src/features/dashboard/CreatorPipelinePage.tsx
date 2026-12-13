@@ -9,7 +9,8 @@
 //
 // Not the Content Pipeline: /pipeline shows the ClickUp asset board and is unchanged. Approval
 // board links (public links sent to clients) have their staff side on the Approval boards page.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLatestRequest } from "@/hooks/useLatestRequest";
 import { Link } from "react-router-dom";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -225,16 +226,27 @@ export default function CreatorPipelinePage() {
   useEffect(() => {
     loadBrandsAndTeam().then(setBase, (e) => setError(messageOf(e, "Could not load clients.")));
   }, []);
+  // Only the newest load may set rows: a slow answer for the client picked before must not
+  // replace the rows of the client picked after it.
+  const latest = useLatestRequest();
   const loadRows = useCallback(async () => {
+    const isCurrent = latest.begin();
     if (!brand) return setRows(null);
     try {
       const [assignments, links] = await Promise.all([loadAssignments(brand), loadTrackingLinks(brand).catch(() => [] as TrackingLink[])]);
+      if (!isCurrent()) return;
       setRows(assignments);
       setTracking(links);
     } catch (e) {
-      setError(messageOf(e, "Could not load the pipeline."));
+      if (isCurrent()) setError(messageOf(e, "Could not load the pipeline."));
     }
-  }, [brand]);
+  }, [brand, latest]);
+  // A change that finishes after the client was switched reloads the client shown now, not the
+  // one it was started on.
+  const loadRowsRef = useRef(loadRows);
+  useEffect(() => {
+    loadRowsRef.current = loadRows;
+  }, [loadRows]);
   useEffect(() => {
     setRows(null);
     void loadRows();
@@ -261,7 +273,7 @@ export default function CreatorPipelinePage() {
     } catch (e) {
       setError(messageOf(e, fallback));
     }
-    await loadRows();
+    await loadRowsRef.current();
   };
   const patch = (a: Assignment, p: AssignmentPatch) =>
     void run(

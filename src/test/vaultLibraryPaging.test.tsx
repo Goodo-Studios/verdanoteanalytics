@@ -15,7 +15,7 @@
  */
 import { render, screen, waitFor, within, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const PAGE_SIZE = 48;
@@ -164,6 +164,28 @@ describe("LibraryPage — paging", () => {
     const featured = await screen.findByRole("heading", { name: "Featured" });
     const rail = featured.closest("div")?.parentElement as HTMLElement;
     await waitFor(() => expect(within(rail).getByText("Item 100")).toBeInTheDocument());
+  });
+
+  it("keeps ?account= in the URL when it writes its own filter params", async () => {
+    ROWS = makeItems(3);
+    let search = "";
+    function LocationProbe() {
+      search = useLocation().search;
+      return null;
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={["/library?account=act_B&sort=oldest"]}>
+          <LibraryPage />
+          <LocationProbe />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(gridCardCount(container)).toBe(3));
+    const params = new URLSearchParams(search);
+    expect(params.get("account")).toBe("act_B");
+    expect(params.get("sort")).toBe("oldest");
   });
 
   it("fills a page with matching items when the video filter excludes most rows", async () => {

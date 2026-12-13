@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { requireServiceRole } from "../_shared/internal-auth.ts";
 import { safeErrorResponse } from "../_shared/safe-error.ts";
+import { SYNC_TRIGGER_TIMEOUT_MS } from "../_shared/sync-budget.ts";
 
 
 export interface Deps {
@@ -12,8 +13,13 @@ export interface Deps {
 
 /** Total time the trigger loop may run before it stops and releases the accounts it did not reach. */
 const LOOP_BUDGET_MS = 100_000;
-/** Per-account /sync call limit, so one slow account cannot stall the rest. */
-const SYNC_CALL_TIMEOUT_MS = 45_000;
+/**
+ * Per-account /sync call limit. POST /sync runs Phase 1 inline for up to PHASE_1_BUDGET_MS, so a
+ * shorter limit cut healthy syncs off and counted them as failures.
+ */
+const SYNC_CALL_TIMEOUT_MS = SYNC_TRIGGER_TIMEOUT_MS;
+/** /sync/continue calls are fire-and-forget nudges; the queue moves on its own if one is cut off. */
+const CONTINUE_CALL_TIMEOUT_MS = 45_000;
 /** How soon an account whose trigger failed is retried. */
 const RETRY_DELAY_MS = 10 * 60 * 1000;
 
@@ -100,7 +106,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
             method: "POST",
             headers: { "Content-Type": "application/json", "Authorization": `Bearer ${serviceKey}` },
             body: JSON.stringify({ source: "scheduled-sync-heartbeat" }),
-            signal: AbortSignal.timeout(SYNC_CALL_TIMEOUT_MS),
+            signal: AbortSignal.timeout(CONTINUE_CALL_TIMEOUT_MS),
           });
         } catch (e) {
           console.warn("Queue heartbeat continue failed (non-fatal):", e);
@@ -149,6 +155,33 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
         .eq("id", accountId);
       if (error) console.error(`Could not release claim for account_id=${accountId}:`, error.message);
     };
+    // True when the account has a sync running or waiting in the queue. A read error counts as
+    // false, so the account is retried rather than skipped.
+    const hasActiveSync = async (accountId: string): Promise<boolean> => {
+      const { data, error } = await supabase
+        .from("sync_logs")
+        .select("id")
+        .eq("account_id", accountId)
+        .in("status", ["running", "queued"])
+        .limit(1);
+      if (error) {
+        console.error(`Could not check active syncs for account_id=${accountId}:`, error.message);
+        return false;
+      }
+      return Array.isArray(data) && data.length > 0;
+    };
+    // The trigger worked: move next_sync_at to the account's next slot.
+    const scheduleNext = async (account: { id: string; name: string; sync_frequency: string; sync_hour: number; sync_timezone: string }) => {
+      // Calculate next_sync_at based on frequency (DST-aware)
+      const nextSync = calculateNextSync(account.sync_frequency, account.sync_hour, account.sync_timezone);
+      const { error: nextErr } = await supabase
+        .from("ad_accounts")
+        .update({ next_sync_at: nextSync.toISOString() })
+        .eq("id", account.id);
+      if (nextErr) console.error(`Could not write next_sync_at for account_id=${account.id}:`, nextErr.message);
+      triggered.push(account.id);
+      console.log(`Triggered sync for ${account.name}, next at ${nextSync.toISOString()}`);
+    };
     const loopStart = Date.now();
     const released: string[] = [];
 
@@ -162,19 +195,32 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
       try {
         // Trigger sync via the existing sync edge function using the service role key
         // so the child invocation has the correct privilege level.
-        const syncResp = await doFetch(`${supabaseUrl}/functions/v1/sync`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${serviceKey}`,
-          },
-          body: JSON.stringify({
-            account_id: account.id,
-            sync_type: "scheduled",
-            sync_scope: scopeById.get(account.id) || "full",
-          }),
-          signal: AbortSignal.timeout(SYNC_CALL_TIMEOUT_MS),
-        });
+        let syncResp: Response;
+        try {
+          syncResp = await doFetch(`${supabaseUrl}/functions/v1/sync`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${serviceKey}`,
+            },
+            body: JSON.stringify({
+              account_id: account.id,
+              sync_type: "scheduled",
+              sync_scope: scopeById.get(account.id) || "full",
+            }),
+            signal: AbortSignal.timeout(SYNC_CALL_TIMEOUT_MS),
+          });
+        } catch (e) {
+          // We stopped waiting, but /sync keeps running on its side. If it enqueued the account,
+          // the trigger worked: releasing the claim here caused "already syncing" failures and a
+          // second, redundant queued sync ten minutes later.
+          if (isTimeout(e) && await hasActiveSync(account.id)) {
+            console.warn(`/sync did not answer in time for account_id=${account.id}, but its sync is running or queued`);
+            await scheduleNext(account);
+            continue;
+          }
+          throw e;
+        }
 
         if (!syncResp.ok) {
           const errText = await syncResp.text();
@@ -193,6 +239,13 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
         // last_synced_at silently rots (this caused a 14-day outage starting 2026-06-09).
         const syncBody = await syncResp.json().catch(() => ({}));
         const started = Array.isArray(syncBody?.started) ? syncBody.started : [];
+        // "Already syncing" is fine when that sync really exists (for example one this cron
+        // started last time whose reply we did not wait for). Only nothing at all is a failure.
+        if (started.length === 0 && await hasActiveSync(account.id)) {
+          console.log(`Account ${account.name} already has a running or queued sync; counted as triggered`);
+          await scheduleNext(account);
+          continue;
+        }
         if (started.length === 0) {
           console.error(
             `/sync accepted but enqueued nothing for account_id=${account.id} name=${account.name}: ${JSON.stringify(syncBody)} — retrying next cycle`,
@@ -204,18 +257,7 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
           continue;
         }
 
-        // Calculate next_sync_at based on frequency (DST-aware)
-        const nextSync = calculateNextSync(account.sync_frequency, account.sync_hour, account.sync_timezone);
-
-        // Update next_sync_at
-        const { error: nextErr } = await supabase
-          .from("ad_accounts")
-          .update({ next_sync_at: nextSync.toISOString() })
-          .eq("id", account.id);
-        if (nextErr) console.error(`Could not write next_sync_at for account_id=${account.id}:`, nextErr.message);
-
-        triggered.push(account.id);
-        console.log(`Triggered sync for ${account.name}, next at ${nextSync.toISOString()}`);
+        await scheduleNext(account);
       } catch (e) {
         console.error(`Error processing account_id=${account.id} name=${account.name}:`, e);
         await releaseClaim(account.id, RETRY_DELAY_MS);
@@ -223,15 +265,19 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
       }
     }
 
-    // After triggering scheduled accounts, also fire /continue to advance any queued jobs.
-    try {
-      await doFetch(`${supabaseUrl}/functions/v1/sync/continue`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${serviceKey}` },
-        body: JSON.stringify({ source: "scheduled-sync-post-trigger" }),
-        signal: AbortSignal.timeout(SYNC_CALL_TIMEOUT_MS),
-      });
-    } catch (_) { /* non-fatal */ }
+    // After triggering scheduled accounts, also fire /continue to advance any queued jobs. Skipped
+    // when the loop already used its budget (a long inline /sync), so this function stays inside
+    // the platform's wall-clock limit; the sync chain and the next cron tick keep the queue moving.
+    if (Date.now() - loopStart <= LOOP_BUDGET_MS) {
+      try {
+        await doFetch(`${supabaseUrl}/functions/v1/sync/continue`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${serviceKey}` },
+          body: JSON.stringify({ source: "scheduled-sync-post-trigger" }),
+          signal: AbortSignal.timeout(CONTINUE_CALL_TIMEOUT_MS),
+        });
+      } catch (_) { /* non-fatal */ }
+    }
 
     return new Response(
       JSON.stringify({ triggered: triggered.length, accounts: triggered, released }),
@@ -240,6 +286,12 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
   } catch (e) {
     return safeErrorResponse(e, corsHeaders, { context: "scheduled-sync error" });
   }
+}
+
+/** An AbortSignal.timeout firing surfaces as a TimeoutError (or AbortError on some runtimes). */
+function isTimeout(e: unknown): boolean {
+  const name = (e as { name?: unknown } | null)?.name;
+  return name === "TimeoutError" || name === "AbortError";
 }
 
 // Tests import the handler with SCHEDULED_SYNC_NO_SERVE set.

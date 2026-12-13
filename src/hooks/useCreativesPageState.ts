@@ -76,15 +76,20 @@ export function useCreativesPageState() {
     return () => clearTimeout(searchTimeout.current);
   }, [searchInput]);
 
-  // Sync URL params
+  // Sync URL params. Start from the current params and only rewrite this page's own keys: building
+  // them from scratch dropped ?account= before AccountContext read it, so a /creatives?account=B
+  // link opened cold showed the stored account instead.
   useEffect(() => {
-    const params = new URLSearchParams();
-    if (search) params.set("q", search);
-    if (groupBy !== "__none__") params.set("group", groupBy);
-    if (Object.keys(filters).length > 0) params.set("filters", JSON.stringify(filters));
-    const advSerialized = serializeConditions(advancedConditions);
-    if (advSerialized) params.set("adv", advSerialized);
-    setSearchParams(params, { replace: true });
+    setSearchParams((prev) => {
+      const params = new URLSearchParams(prev);
+      for (const key of ["q", "group", "filters", "adv"]) params.delete(key);
+      if (search) params.set("q", search);
+      if (groupBy !== "__none__") params.set("group", groupBy);
+      if (Object.keys(filters).length > 0) params.set("filters", JSON.stringify(filters));
+      const advSerialized = serializeConditions(advancedConditions);
+      if (advSerialized) params.set("adv", advSerialized);
+      return params;
+    }, { replace: true });
   }, [search, groupBy, filters, advancedConditions, setSearchParams]);
 
   const updateFilter = useCallback((key: string, val: string) => {

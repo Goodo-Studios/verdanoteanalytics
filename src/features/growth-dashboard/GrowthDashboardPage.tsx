@@ -964,7 +964,9 @@ export default function GrowthDashboardPage({ now: nowProp }: { now?: Date } = {
   }, []);
 
   useEffect(() => {
-    if (!query.data || initialised.current) return;
+    // Wait for the read this mount started. The first data on a return visit is the cached copy
+    // from before the last autosave, and its version would make the next save hit a conflict.
+    if (!query.data || initialised.current || !query.isFetchedAfterMount || query.isFetching) return;
     initialised.current = true;
     versions.current = { ...query.data.versions };
     const s = stateFromRow(query.data.state);
@@ -972,7 +974,7 @@ export default function GrowthDashboardPage({ now: nowProp }: { now?: Date } = {
     stateRef.current = s.state;
     setState(s.state);
     setPlan(planFromRow(query.data.plan));
-  }, [query.data]);
+  }, [query.data, query.isFetchedAfterMount, query.isFetching]);
 
   const persistState = useCallback(async (next: GrowthState) => {
     pending.current = null;

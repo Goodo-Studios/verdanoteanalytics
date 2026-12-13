@@ -102,8 +102,13 @@ export function monthOf(d: Date): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 }
 
+/**
+ * The month from the URL, or this month by default. The default reads the browser's calendar,
+ * not UTC: on the last evening of a month in the US the UTC month has already turned over.
+ * monthOf stays UTC because every other caller passes a date built with Date.UTC.
+ */
 export function parseMonth(value: string | null, now: Date): string {
-  return value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : monthOf(now);
+  return value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
 }
 
 export function shiftMonth(month: string, by: number): string {

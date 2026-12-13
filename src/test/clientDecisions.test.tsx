@@ -6,8 +6,8 @@
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { act, type ComponentProps } from "react";
+import { describe, expect, it, vi, type Mock } from "vitest";
 import { ContentPipelineView } from "@/components/client/ContentPipeline";
 import type { PipelineTask } from "@/hooks/usePipelineTasks";
 import { waitingOnYou } from "@/lib/pipelineSummary";
@@ -106,8 +106,10 @@ describe("waiting on you reflects answers", () => {
   });
 });
 
-function renderBoard(opts: { tasks?: PipelineTask[]; decisions?: ClientDecision[]; onDecide?: ReturnType<typeof vi.fn>; failed?: boolean }) {
-  const onDecide = opts.onDecide ?? vi.fn().mockResolvedValue({ status: "recorded" });
+type OnDecide = NonNullable<ComponentProps<typeof ContentPipelineView>["onDecide"]>;
+
+function renderBoard(opts: { tasks?: PipelineTask[]; decisions?: ClientDecision[]; onDecide?: Mock<OnDecide>; failed?: boolean }) {
+  const onDecide = opts.onDecide ?? vi.fn<OnDecide>().mockResolvedValue({ status: "recorded" });
   render(
     <ContentPipelineView
       tasks={opts.tasks ?? [card({})]}

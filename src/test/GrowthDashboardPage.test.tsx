@@ -292,6 +292,40 @@ describe("Growth Dashboard page", () => {
       expect(screen.getByTestId("growth-save-status").textContent).toMatch(/^Saved \d/);
     });
 
+    it("leaving and coming back starts from the saved version, not the cached copy, so the next edit saves", async () => {
+      db.rows = [
+        { key: "plan", data: plan(), updated_at: "v1" },
+        { key: "state", data: storedState(), updated_at: "v1" },
+      ];
+      // One query client for both visits, as in the app, so the second visit sees the cached rows.
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const page = () => (
+        <QueryClientProvider client={qc}>
+          <GrowthDashboardPage now={NOW} />
+        </QueryClientProvider>
+      );
+      const first = render(page());
+      await screen.findByTestId("growth-plan-tiles");
+      openTab("Progress");
+      await screen.findByTestId("growth-progress-tiles");
+      fireEvent.change(screen.getByLabelText("Calls on 2026-11-10"), { target: { value: "4" } });
+      await waitFor(() => expect(db.upsert).toHaveBeenCalledTimes(1), { timeout: 3000 });
+      await screen.findByText(/^Saved \d/);
+      const savedVersion = db.rows[1].updated_at;
+      first.unmount();
+
+      render(page());
+      await screen.findByTestId("growth-plan-tiles");
+      openTab("Progress");
+      await screen.findByTestId("growth-progress-tiles");
+      fireEvent.change(screen.getByLabelText("Calls on 2026-11-11"), { target: { value: "2" } });
+      await waitFor(() => expect(db.upsert).toHaveBeenCalledTimes(2), { timeout: 3000 });
+      const [second, secondOpts] = db.upsert.mock.calls[1];
+      expect(secondOpts).toEqual({ op: "update", expected: savedVersion });
+      expect(second.data.calls).toEqual({ "2026-11-03": 2, "2026-11-10": 4, "2026-11-11": 2 });
+      expect(screen.getByTestId("growth-save-status").textContent).not.toMatch(/Not saved/);
+    });
+
     it("a first save that finds the row already there (another tab got in first) is refused", async () => {
       renderPage();
       await screen.findByText("Enter the plan");
