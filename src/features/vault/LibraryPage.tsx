@@ -74,7 +74,8 @@ const SIGNED_URL_REUSE_MS = 50 * 60 * 1000;
  * Behaviour parity with `repos/private/creative-vault/src/pages/LibraryPage.tsx`
  * with these intentional differences:
  *   • Uses Verdanote `useAuth()` for the current user; no WorkspaceProvider.
- *   • inspiration_items rows are scoped by `user_id` rather than `workspace_id`.
+ *   • The library is shared by all staff (no per-user or per-workspace filter); the database row
+ *     rules decide who may read, and clients have no Vault access.
  *   • Wrapped in Verdanote's `AppLayout` + `PageHeader` shells.
  *   • The "folders" tab from the old Ad Library is dropped per US-006 notes.
  */
@@ -218,15 +219,15 @@ export default function LibraryPage() {
     setSearchQuery("");
   };
 
-  // All tags (for the chip rail), scoped to the user's items.
+  // All tags (for the chip rail), across the whole team library. The Vault is staff only and staff
+  // read every item (row rules in the database), so the page does not filter by who saved it.
   const { data: allTags = [] } = useQuery({
     queryKey: ["vault-tags", user?.id],
     enabled: !!user,
     queryFn: async () => {
       const { data, error } = await supabase
         .from("inspiration_tags")
-        .select("tag, inspiration_items!inner(user_id)")
-        .eq("inspiration_items.user_id", user!.id);
+        .select("tag");
       if (error) throw error;
       const unique = [...new Set((data ?? []).map((r: { tag: string }) => r.tag))].sort();
       return unique as string[];
@@ -265,7 +266,8 @@ export default function LibraryPage() {
            inspiration_transcripts(cleaned_script),
            inspiration_frameworks(hook_verbal, hook_text, copywriting_framework)${tagEmbed}`,
         )
-        .eq("user_id", user!.id)
+        // No user_id filter: the library is the team's. Staff read every item (database row
+        // rules), and clients have no Vault access at all.
         .order("created_at", { ascending: sort === "oldest" });
 
       if (status === "pending") q = q.in("status", ["pending", "extracting", "transcribing", "analyzing"]);
