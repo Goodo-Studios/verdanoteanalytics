@@ -116,6 +116,23 @@ describe("Creator pipeline page", () => {
     expect(screen.getByRole("table", { name: "Creator list" })).toHaveTextContent("Creator 3Declined");
   });
 
+  it("a slow answer for the client picked before does not replace the rows of the client picked after it", async () => {
+    let answerGlow: (rows: Assignment[]) => void = () => {};
+    api.loadAssignments.mockImplementation((b: string) =>
+      b === "glow" ? new Promise<Assignment[]>((res) => { answerGlow = res; }) : Promise.resolve([row("n1", "sourced", "north")]),
+    );
+    const tree = (slug: string) => <WithClient slug={slug}><MemoryRouter initialEntries={["/builder/talent/pipeline"]}><CreatorPipelinePage /></MemoryRouter></WithClient>;
+    const { rerender } = render(tree("glow"));
+    await waitFor(() => expect(api.loadAssignments).toHaveBeenCalledWith("glow"));
+    rerender(tree("north"));
+    await screen.findByText("Creator n1");
+    // The glow answer arrives last.
+    answerGlow([row("g1", "sourced", "glow")]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByText("Creator g1")).toBeNull();
+    expect(screen.getByText("Creator n1")).toBeTruthy();
+  });
+
   it("shows a creator in contract_sent under Client approved with a See tracking link (PRD e2e case)", async () => {
     api.loadAssignments.mockResolvedValue([row("7", "contract_sent")]);
     api.loadTrackingLinks.mockResolvedValue([

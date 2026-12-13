@@ -72,7 +72,7 @@ function makeRecorder({ upsertError = false, upsertErrorTable = "", mappings = [
   const makeBuilder = (table: string) => {
     let op = "select";
     const builder: Record<string, unknown> = {};
-    for (const m of ["select", "eq", "upsert", "delete", "lt", "not"]) {
+    for (const m of ["select", "eq", "upsert", "delete", "lt", "not", "in"]) {
       builder[m] = (...args: unknown[]) => {
         if (m === "upsert" || m === "delete") op = m;
         calls.push({ method: m, table, args });
@@ -289,12 +289,43 @@ Deno.test("syncs matched folders, reports unmatched ones, writes client-safe row
     const archiveLt = calls.find((c) => c.method === "lt" && c.table === "pipeline_delivered");
     assertEquals(archiveLt?.args, ["synced_at", rows[0].synced_at]);
 
+    // Both deletes only touch the clients synced this run; the unmatched folder's client (unknown)
+    // and any client not in ClickUp this time keep their rows.
+    for (const table of ["pipeline_tasks", "pipeline_delivered"]) {
+      const scope = calls.find((c) => c.method === "in" && c.table === table);
+      assertEquals(scope?.args, ["client_slug", ["bearaby", "osmo", "shared-co", "tea"]], `${table} delete must be scoped to synced clients`);
+    }
+
     // Both deletes spare the made-up staging demo cards (clickup_task_id demo-seed-...).
     for (const table of ["pipeline_tasks", "pipeline_delivered"]) {
       const not = calls.find((c) => c.method === "not" && c.table === table);
       assertEquals(not?.args, ["clickup_task_id", "like", "demo-seed-%"], `${table} delete must exclude demo cards`);
       const delIdx = calls.findIndex((c) => c.method === "delete" && c.table === table);
       assert(calls.indexOf(not!) > delIdx, `${table}: the demo exclusion belongs to the delete query`);
+    }
+  } finally {
+    restore();
+  }
+});
+
+Deno.test("a skipped folder's client keeps its board: the delete covers only clients read this run", async () => {
+  // Osmo's folder lost its Project View list, so it is skipped. The run is otherwise clean, but the
+  // sweep must not reach Osmo's rows (they still carry an old synced_at).
+  const folders = {
+    folders: FOLDERS.folders.map((f) => (f.id === "f-osmo" ? { ...f, lists: [{ id: "l-osmo-old", name: "Osmo Archive" }] } : f)),
+  };
+  const { restore } = stubClickUp({ folders });
+  try {
+    const { supabase, calls } = makeRecorder();
+    const json = await (await mod.handler(makeReq(), supabase)).json();
+    assertEquals(json.deleteSkipped, false);
+    assert(json.unmatchedFolders.includes("Osmo"));
+    for (const table of ["pipeline_tasks", "pipeline_delivered"]) {
+      const delIdx = calls.findIndex((c) => c.method === "delete" && c.table === table);
+      assert(delIdx >= 0, `${table} is still swept for the clients that were read`);
+      const scope = calls.find((c) => c.method === "in" && c.table === table);
+      assertEquals(scope?.args, ["client_slug", ["bearaby", "shared-co", "tea"]], `${table}: Osmo must not be swept`);
+      assert(calls.indexOf(scope!) > delIdx, `${table}: the client scope belongs to the delete query`);
     }
   } finally {
     restore();

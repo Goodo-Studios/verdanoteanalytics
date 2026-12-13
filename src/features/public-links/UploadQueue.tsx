@@ -16,20 +16,28 @@ export interface UploadItem {
 export function useUploadQueue(kind: FormKind, draft: string | null) {
   const [items, setItems] = useState<UploadItem[]>([]);
   const pending = useRef(new Map<string, PendingUpload>());
-  const itemsRef = useRef(items);
-  useEffect(() => {
-    itemsRef.current = items;
-  }, [items]);
+  // Each file's status, kept in step with every change (not after the next render), so the
+  // online listener never misses a file that has just stopped.
+  const statuses = useRef(new Map<string, UploadItem["status"]>());
+  // Files with a send under way, so Retry and coming back online cannot start the same file twice.
+  const inFlight = useRef(new Set<string>());
 
   const update = useCallback((id: string, patch: Partial<UploadItem>) => {
+    if (patch.status) statuses.current.set(id, patch.status);
     setItems((p) => p.map((i) => (i.id === id ? { ...i, ...patch } : i)));
   }, []);
 
   const run = useCallback(async (id: string) => {
     const up = pending.current.get(id);
-    if (!up) return;
+    if (!up || inFlight.current.has(id)) return;
+    inFlight.current.add(id);
     update(id, { status: "sending" });
-    const ok = await up.send((f) => update(id, { progress: f }));
+    let ok = false;
+    try {
+      ok = await up.send((f) => update(id, { progress: f }));
+    } finally {
+      inFlight.current.delete(id);
+    }
     if (!pending.current.has(id)) return; // removed while sending
     update(id, ok ? { status: "done", progress: 1 } : { status: "failed" });
   }, [update]);
@@ -41,6 +49,7 @@ export function useUploadQueue(kind: FormKind, draft: string | null) {
     if (!r.ok) return ticketProblem(r.reason);
     const id = r.data.file.path;
     pending.current.set(id, r.data);
+    statuses.current.set(id, "sending");
     setItems((p) => [...p, { id, fileKind, name: file.name, progress: 0, status: "sending", file: r.data.file }]);
     await run(id);
     return null;
@@ -49,13 +58,14 @@ export function useUploadQueue(kind: FormKind, draft: string | null) {
   const remove = useCallback((id: string) => {
     pending.current.get(id)?.abort();
     pending.current.delete(id);
+    statuses.current.delete(id);
     setItems((p) => p.filter((i) => i.id !== id));
   }, []);
 
   // Back online: carry on with every file that stopped.
   useEffect(() => {
     const online = () => {
-      for (const i of itemsRef.current) if (i.status === "failed") void run(i.id);
+      for (const [id, status] of statuses.current) if (status === "failed") void run(id);
     };
     window.addEventListener("online", online);
     return () => window.removeEventListener("online", online);

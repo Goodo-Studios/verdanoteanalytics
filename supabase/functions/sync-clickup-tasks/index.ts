@@ -64,6 +64,7 @@ interface QueryBuilder extends PromiseLike<QueryResult> {
   delete(options: { count: "exact" }): QueryBuilder;
   lt(column: string, value: string): QueryBuilder;
   not(column: string, operator: string, value: string): QueryBuilder;
+  in(column: string, values: string[]): QueryBuilder;
 }
 
 // Made-up demo cards seeded on staging (scripts/seed-staging-dashboard-lib.mjs) use
@@ -206,6 +207,12 @@ export async function handler(
     const records = new Map<string, PipelineRecord>();
     const delivered = new Map<string, DeliveredRecord>();
     const unmatchedFolders: string[] = [];
+    // Clients whose board this run read in full. The delete below only touches these clients, so a
+    // client whose folder was skipped (unmatched, ambiguous, stale mapping, or no single Project
+    // View list) keeps its last good board instead of having it wiped.
+    const syncedSlugs = new Set<string>();
+    // A client with a skipped folder is never swept, even if another of its folders was read.
+    const skippedSlugs = new Set<string>();
     const ambiguousFolders: string[] = [];
     const staleMappingFolders: string[] = [];
     const failedFolders: string[] = [];
@@ -221,6 +228,7 @@ export async function handler(
       const resolution = resolveClientSlug(folder, [...clients.values()], mappings);
       const list = pickProjectList(folder.lists);
       if (resolution.kind !== "client" || !list) {
+        if (resolution.kind === "client") skippedSlugs.add(resolution.slug);
         // unmatchedFolders lists every skipped folder, as before; the two lists
         // below say why for the ones that had a candidate.
         unmatchedFolders.push(folder.name);
@@ -248,6 +256,7 @@ export async function handler(
         failedFolders.push(folder.name);
         continue;
       }
+      syncedSlugs.add(client.slug);
 
       for (const task of tasks) {
         seen++;
@@ -310,7 +319,8 @@ export async function handler(
     const collectedNothing = records.size === 0 && delivered.size === 0;
     const implausible =
       folders.length === 0 || matchedFolders === 0 || collectedNothing || unmatchedShare > UNMATCHED_FOLDER_MAX_SHARE;
-    const deleteSkipped = upsertFailed || failedFolders.length > 0 || implausible;
+    const sweepSlugs = [...syncedSlugs].filter((slug) => !skippedSlugs.has(slug)).sort();
+    const deleteSkipped = upsertFailed || failedFolders.length > 0 || implausible || sweepSlugs.length === 0;
     if (deleteSkipped) {
       console.warn(
         implausible && !upsertFailed && failedFolders.length === 0
@@ -322,6 +332,7 @@ export async function handler(
         .from("pipeline_tasks")
         .delete({ count: "exact" })
         .lt("synced_at", nowIso)
+        .in("client_slug", sweepSlugs)
         .not("clickup_task_id", "like", DEMO_SEED_ID_PATTERN);
       if (deleteError) {
         console.error("Authoritative delete error:", deleteError.message);
@@ -334,6 +345,7 @@ export async function handler(
         .from("pipeline_delivered")
         .delete({ count: "exact" })
         .lt("synced_at", nowIso)
+        .in("client_slug", sweepSlugs)
         .not("clickup_task_id", "like", DEMO_SEED_ID_PATTERN);
       if (archiveDeleteError) {
         console.error("Delivered delete error:", archiveDeleteError.message);

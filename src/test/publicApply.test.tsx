@@ -221,6 +221,27 @@ describe("creator application form", () => {
     expect(startCalls).toHaveBeenCalledTimes(2);
   });
 
+  it("sends a stopped file once when Retry and coming back online happen together", async () => {
+    let fail = true;
+    let finish: () => void = () => undefined;
+    startImpl = (o) => {
+      if (fail) return Promise.reject(new Error("offline"));
+      return new Promise<void>((resolve) => { finish = () => { o.onProgress?.(1); resolve(); }; });
+    };
+    render(<PublicApplyPage kind="creator" />);
+    await formReady();
+    fireEvent.change(screen.getByLabelText(/^Videos/), { target: { files: [file("a.mp4", "video/mp4")] } });
+    expect(await screen.findByText("Stopped at 0%")).toBeTruthy();
+    fail = false;
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Retry a.mp4" }));
+      window.dispatchEvent(new Event("online"));
+    });
+    await act(async () => finish());
+    expect(await screen.findByText("Uploaded")).toBeTruthy();
+    expect(startCalls).toHaveBeenCalledTimes(2);
+  });
+
   it("falls back to one plain upload on the same token when the resumable route is not there", async () => {
     startImpl = () => Promise.reject(Object.assign(new Error("404"), { routeMissing: true }));
     render(<PublicApplyPage kind="creator" />);

@@ -17,6 +17,7 @@ import {
 import { resolveTags, type PartialTags } from "../_shared/resolve-tags.ts";
 import { parsePlayCurve } from "../_shared/play-curve.ts";
 import { RECENT_WINDOW_DAYS, RETENTION_DAYS } from "../_shared/retention-config.ts";
+import { PHASE_1_BUDGET_MS } from "../_shared/sync-budget.ts";
 import { extractDestinationLink, normalizeDestinationUrl } from "../_shared/normalize-destination.ts";
 import { extractMetaIdentifiers } from "../_shared/meta-identifiers.ts";
 import {
@@ -451,6 +452,24 @@ export function countRealErrors(errs: { message?: string }[]): number {
 }
 
 /**
+ * Logs a database write failure AND records it in the sync's api_errors. Errors that only went to
+ * console.error left the sync "completed" while the ads involved lost their daily metrics.
+ */
+export function recordSyncError(ctx: { apiErrors: { timestamp: string; message: string }[] }, message: string): void {
+  console.error(message);
+  ctx.apiErrors.push({ timestamp: new Date().toISOString(), message });
+}
+
+/**
+ * Phase 4 is resuming when a chunk offset was saved, including chunk 0. A falsy check treated a
+ * saved offset of 0 as a fresh start and recomputed the window, so the saved since-date and page
+ * cursor no longer matched the chunks.
+ */
+export function isPhase4Resume(state: { daily_chunk_offset?: number | null }): boolean {
+  return state.daily_chunk_offset !== undefined && state.daily_chunk_offset !== null;
+}
+
+/**
  * Write a sync_logs row only while it is still running (audit 5.4). A sync the user
  * cancelled mid-phase used to be set back to "running" by its own next save, so it
  * came back. Returns true when the row was updated.
@@ -769,7 +788,8 @@ async function runSnapshotAlerts(supabase: any, account: any, accountId: string)
 // Do NOT set above 110s unless Supabase function timeout is confirmed > 150s.
 // NOTE: Phase 1 (metadata fetch) uses PHASE_1_BUDGET_MS for large account safety
 const PHASE_BUDGET_MS = 110 * 1000;
-const PHASE_1_BUDGET_MS = 100 * 1000; // Must stay under platform's ~150s hard wall-clock limit
+// PHASE_1_BUDGET_MS (100s, must stay under the platform's ~150s hard wall-clock limit) lives in
+// _shared/sync-budget.ts so scheduled-sync can wait longer than an inline Phase 1 takes.
 const HEARTBEAT_INTERVAL_MS = 20 * 1000;
 
 // ─── Auto-Continue: Self-Invocation ──────────────────────────────────────────
@@ -845,22 +865,41 @@ async function promoteNextQueued(supabase: any): Promise<PromoteResult> {
     }
   }
 
-  const { data: next } = await supabase.from("sync_logs")
-    .select("id, sync_state")
-    .eq("status", "queued")
-    .order("started_at", { ascending: true })
-    .limit(1);
-  if (!next?.length) return { kind: "empty" };
+  // A few tries: if another caller promoted (or someone cancelled) the oldest row between the
+  // read and the update, look again for the next one.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { data: next } = await supabase.from("sync_logs")
+      .select("id, sync_state")
+      .eq("status", "queued")
+      .order("started_at", { ascending: true })
+      .limit(1);
+    if (!next?.length) return { kind: "empty" };
+    if (await promoteQueuedSync(supabase, next[0])) {
+      console.log(`Promoted queued sync ${next[0].id} to running`);
+      return { kind: "promoted", id: next[0].id };
+    }
+  }
+  return { kind: "empty" };
+}
 
+/**
+ * Moves one sync from queued to running, only if it is still queued. Without the status guard a
+ * sync cancelled after the read was revived, and a race with the guarded promote in POST /sync
+ * could start the same sync twice. Returns true only when this call changed the row.
+ */
+export async function promoteQueuedSync(supabase: any, row: { id: number | string; sync_state?: Record<string, unknown> | null }): Promise<boolean> {
   // Clear any claim left from an earlier run (e.g. a requeued retry) so the
-  // fresh /continue kick below can claim it immediately.
-  const { claim_id: _staleClaim, ...restState } = next[0].sync_state || {};
-  await supabase.from("sync_logs").update({
+  // fresh /continue kick can claim it immediately.
+  const { claim_id: _staleClaim, ...restState } = row.sync_state || {};
+  const { data, error } = await supabase.from("sync_logs").update({
     status: "running",
     sync_state: { ...restState, last_activity: new Date().toISOString() },
-  }).eq("id", next[0].id);
-  console.log(`Promoted queued sync ${next[0].id} to running`);
-  return { kind: "promoted", id: next[0].id };
+  }).eq("id", row.id).eq("status", "queued").select("id");
+  if (error) {
+    console.error(`Promote of queued sync ${row.id} failed:`, error.message);
+    return false;
+  }
+  return Array.isArray(data) && data.length > 0;
 }
 
 // ─── Sync Worker: Resumable Phase Execution ──────────────────────────────────
@@ -1190,7 +1229,9 @@ async function runSyncPhase(supabase: any, syncLog: any, metaToken: string) {
 
           const { error } = await supabase.from("creatives").upsert(upsertBatch, { onConflict: "ad_id" });
           if (error) {
-            console.error("Phase 1 upsert error:", error.message);
+            // A failed creatives upsert means Phase 4 later drops (or auto-creates as placeholders)
+            // these ads, so record it where the final status is decided.
+            recordSyncError(ctx, `Phase 1: creatives upsert failed for ${upsertBatch.length} ads: ${error.message}`);
           } else if (!existingErr) {
             // Only enqueue after a clean upsert AND a reliable existing-id read.
             const newAdIds = newlyInsertedAdIds(batchAdIds, existingAdIds);
@@ -1212,7 +1253,7 @@ async function runSyncPhase(supabase: any, syncLog: any, metaToken: string) {
         if (metadataBatch.length > 0) {
           const rpcPayload = metadataBatch.map(({ ad_id, data }) => ({ ad_id, ...data }));
           const { error } = await supabase.rpc("bulk_update_creative_metadata", { payload: JSON.stringify(rpcPayload) });
-          if (error) console.error("Phase 1 metadata RPC error:", error.message);
+          if (error) recordSyncError(ctx, `Phase 1: creative metadata update failed for ${metadataBatch.length} ads: ${error.message}`);
         }
 
         // US-004: write the ordered creative_frames ledger for the multi-frame ads in
@@ -1552,7 +1593,7 @@ async function runSyncPhase(supabase: any, syncLog: any, metaToken: string) {
       const CHUNK_DAYS = 15;
       const endDate = new Date();
 
-      if (!state.daily_chunk_offset) {
+      if (!isPhase4Resume(state)) {
         // Rolling optimization is only safe once history exists locally: an
         // already-backfilled account (daily_backfilled_since set) on a
         // scheduled/incremental (non-initial) sync. Initial syncs and
@@ -1680,7 +1721,9 @@ async function runSyncPhase(supabase: any, syncLog: any, metaToken: string) {
                 .from("creatives")
                 .upsert(newCreatives, { onConflict: "ad_id", ignoreDuplicates: true });
               if (insertErr) {
-                console.error(`Auto-create creatives error: ${insertErr.message}`);
+                // These ads' daily rows are dropped below (not in validAdIds), so the sync must
+                // not report a clean "completed".
+                recordSyncError(ctx, `Phase 4: auto-create of ${missingAdIds.length} missing creatives failed, their daily metrics were skipped: ${insertErr.message}`);
               } else {
                 console.log(`    Auto-created ${missingAdIds.length} missing creatives from daily metrics`);
                 // Add them to valid set so their daily rows get upserted

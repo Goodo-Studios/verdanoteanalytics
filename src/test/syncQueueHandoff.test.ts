@@ -51,9 +51,14 @@ describe("sync /continue handoff wiring", () => {
   });
 
   it("promotion clears a stale claim so a fresh kick can claim the sync", () => {
-    const fn = syncSrc.match(/async function promoteNextQueued[\s\S]*?\n\}/);
-    expect(fn, "promoteNextQueued not found").not.toBeNull();
+    const next = syncSrc.match(/async function promoteNextQueued[\s\S]*?\n\}/);
+    expect(next, "promoteNextQueued not found").not.toBeNull();
+    expect(next![0]).toContain("promoteQueuedSync(supabase,");
+    const fn = syncSrc.match(/async function promoteQueuedSync[\s\S]*?\n\}/);
+    expect(fn, "promoteQueuedSync not found").not.toBeNull();
     expect(fn![0]).toContain("claim_id: _staleClaim");
+    // Only a row that is still queued may be promoted (a cancelled sync must stay cancelled).
+    expect(fn![0]).toContain('.eq("status", "queued")');
   });
 
   it("the no-running branch waits out the cooldown and re-fires /continue", () => {

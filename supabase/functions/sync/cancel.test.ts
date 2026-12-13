@@ -77,6 +77,24 @@ Deno.test("cancelling with no account still cancels every active sync (explicit 
   assertEquals(rows.map((r) => r.status), ["cancelled", "cancelled"]);
 });
 
+Deno.test("promoting a queued sync that was cancelled after the read does not revive it", async () => {
+  const rows: Row[] = [{ id: "s1", account_id: "act_1", status: "cancelled", sync_state: { claim_id: "old" } }];
+  const promoted = await mod.promoteQueuedSync(memDb(rows), { id: "s1", sync_state: { claim_id: "old" } });
+  assertEquals(promoted, false);
+  assertEquals(rows[0].status, "cancelled");
+});
+
+Deno.test("a sync another caller already promoted is not reported as promoted twice", async () => {
+  const rows: Row[] = [{ id: "s1", account_id: "act_1", status: "queued", sync_state: { claim_id: "old", sync_scope: "full" } }];
+  const db = memDb(rows);
+  assertEquals(await mod.promoteQueuedSync(db, { id: "s1", sync_state: rows[0].sync_state as Row }), true);
+  assertEquals(rows[0].status, "running");
+  assertEquals((rows[0].sync_state as Row).claim_id, undefined, "a stale claim is cleared");
+  assertEquals((rows[0].sync_state as Row).sync_scope, "full");
+  // The second promoter loses: the row is running now, so nothing comes back.
+  assertEquals(await mod.promoteQueuedSync(db, { id: "s1", sync_state: {} }), false);
+});
+
 Deno.test("cancel never touches a sync that finished in the meantime", async () => {
   const rows = [{ id: "s1", account_id: "act_1", status: "completed" }];
   const n = await mod.cancelActiveSyncs(memDb(rows), "act_1");

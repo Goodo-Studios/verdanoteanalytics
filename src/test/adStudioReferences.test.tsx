@@ -50,6 +50,11 @@ vi.mock("@/features/ad-studio/useBrandKit", () => ({
   useBrandKit: () => ({ brand: null, loading: false, error: null, failedFonts: [] }),
 }));
 vi.mock("@/features/ad-studio/AdCanvas", () => ({ AdCanvas: () => <div data-testid="ad-canvas" /> }));
+const gen = vi.hoisted(() => ({ generateAd: vi.fn() }));
+vi.mock("@/features/ad-studio/engine/decompose", async (orig) => ({
+  ...(await orig<typeof import("@/features/ad-studio/engine/decompose")>()),
+  generateAd: gen.generateAd,
+}));
 
 const ACCOUNT = "act_staging_bearaby";
 
@@ -331,6 +336,26 @@ describe("Ad Studio library strip", () => {
     // Removing it makes it addable again.
     fireEvent.click(screen.getByRole("button", { name: "Remove Cloud blanket" }));
     expect(await screen.findByRole("button", { name: "Add Cloud blanket" })).toBeEnabled();
+  });
+});
+
+describe("Ad Studio client picker during a run", () => {
+  it("is locked while a generation runs, so one client's result cannot be exported under another", async () => {
+    const gate = deferred();
+    gen.generateAd.mockImplementation(async () => {
+      await gate.promise;
+      throw new Error("stopped for the test");
+    });
+    const { default: AdStudioPage } = await import("@/features/ad-studio/AdStudioPage");
+    render(<AdStudioPage />);
+    const picker = screen.getByTestId("ad-studio-client");
+    fireEvent.change(picker, { target: { value: ACCOUNT } });
+    expect(picker).toBeEnabled();
+    fireEvent.click(screen.getByTestId("ad-studio-generate"));
+    await waitFor(() => expect(gen.generateAd).toHaveBeenCalledTimes(1));
+    expect(picker).toBeDisabled();
+    gate.resolve();
+    await waitFor(() => expect(picker).toBeEnabled());
   });
 });
 

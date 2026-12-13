@@ -12,6 +12,7 @@ import { useAccountContext } from "@/contexts/AccountContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { getLandingPages, type LandingPageRow } from "@/lib/api";
 import { downloadCSV } from "@/lib/csv";
+import { sortLandingPages, type LandingPageSortKey } from "@/lib/landingPageSort";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ import { LandingPageCreativesDialog } from "@/components/landing-pages/LandingPa
 
 const WINDOWS = [7, 14, 30, 90] as const;
 
-type SortKey = "spend" | "roas" | "cpa" | "cvr" | "purchases";
+type SortKey = LandingPageSortKey;
 const SORT_LABELS: Record<SortKey, string> = {
   spend: "Spend", roas: "ROAS", cpa: "CPA", cvr: "CVR", purchases: "Purchases",
 };
@@ -109,9 +110,8 @@ export default function LandingPagesPage() {
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     const filtered = q ? rows.filter((r) => r.destination_key.toLowerCase().includes(q)) : rows;
-    const dir = sortKey === "cpa" ? 1 : -1; // CPA ascending (lower is better), others descending
-    const key = sortKey === "purchases" ? "purchases" : sortKey;
-    return [...filtered].sort((a, b) => (Number(a[key]) - Number(b[key])) * dir);
+    // CPA ascending with no-purchase pages last; the others descending.
+    return sortLandingPages(filtered, sortKey);
   }, [rows, search, sortKey]);
 
   const exportCsv = () => {

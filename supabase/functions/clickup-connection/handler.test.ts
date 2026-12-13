@@ -5,7 +5,8 @@ const token = "pk_fixture-example";
 const metadata = { clickup_user_id: "123", clickup_username: "Ada", connected_at: "2026-12-12T00:00:00Z" };
 const unused = () => Promise.reject(new Error("Unexpected call"));
 const deps: ConnectionDeps = {
-  userId: (jwt) => Promise.resolve(jwt === "fixture-jwt" ? "current-user" : null),
+  userId: (jwt) => Promise.resolve(jwt === "fixture-jwt" ? "current-user" : jwt === "client-jwt" ? "client-user" : null),
+  isStaff: (userId) => Promise.resolve(userId === "current-user"),
   status: unused,
   connect: unused,
   disconnect: unused,
@@ -56,6 +57,23 @@ Deno.test("invalid credentials and upstream bodies cannot reach storage or be ec
   });
   assertEquals(res.status, 400);
   assert(!(await res.text()).includes(token));
+});
+
+Deno.test("a client (non-staff) login cannot connect a ClickUp token or read status, but can disconnect", async () => {
+  // deps.fetch and deps.connect reject: reaching either would fail the test.
+  const connect = await handler(request({ action: "connect", token }, "client-jwt"), deps);
+  assertEquals(connect.status, 403);
+  assert(!(await connect.text()).includes(token));
+  const status = await handler(request({ action: "status" }, "client-jwt"), deps);
+  assertEquals(status.status, 403);
+  const removed = await handler(request({ action: "disconnect" }, "client-jwt"), {
+    ...deps,
+    disconnect: (userId) => {
+      assertEquals(userId, "client-user");
+      return Promise.resolve();
+    },
+  });
+  assertEquals(removed.status, 200);
 });
 
 Deno.test("status and disconnect operate on the authenticated login", async () => {

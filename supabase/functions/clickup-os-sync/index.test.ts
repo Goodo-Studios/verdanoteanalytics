@@ -348,6 +348,18 @@ Deno.test("a list that cannot be read stops the delete and marks the run not ok"
   assertEquals(runRow.ok, false);
 });
 
+Deno.test("a list that hits the page cap without last_page counts as failed and blocks the delete", async () => {
+  // ClickUp keeps saying there is another page: the read is cut short at the cap, so the tasks past
+  // it were never seen and must not be deleted as gone.
+  const { tasks, body } = await run("full", {
+    overrides: { "/list/l-rpv/task": { last_page: false, tasks: [{ id: "t5", name: "September Asset 2", status: { status: "complete" } }] } },
+  });
+  assertEquals(body.success, false);
+  assertEquals(body.failedLists, ["Royo Project View"]);
+  assertEquals(body.deleteSkipped, true);
+  assertEquals(tasks.has("gone-1"), true);
+});
+
 Deno.test("a failed task upsert stops the delete", async () => {
   const { body, db } = await run("full", { fail: ["os_tasks:upsert"] });
   assertEquals(body.success, false);
