@@ -1,10 +1,9 @@
 -- Database audit fixes, December 2026.
 --
--- 1. Nobody can list the ad-thumbnails and ad-videos buckets any more. Both buckets are public,
---    so files open by URL with no policy at all. The two SELECT policies only added the ability to
---    LIST the buckets, for anon and every signed-in user, which handed out every client's account
---    id and ad id (paths are <account>/<ad id>). Public URLs keep working, and the edge functions
---    list with the service role, which ignores RLS.
+-- 1. (Not changed here.) The "Public can view ad thumbnails/videos" SELECT policies let anyone
+--    LIST the two public buckets, which exposes every client's account id and ad id. Public URLs
+--    work without them. Dropping them contradicts ad_media_storage_writes_test.sql, which pins
+--    them as staying, so that is left as an owner decision.
 -- 2. Clients no longer read media_refresh_logs, and api_errors is hidden from anon and
 --    authenticated, the same treatment 20261216120001 gave sync_logs. Meta fetch errors can carry
 --    access_token=... and older rows were never scrubbed, so they are scrubbed here too. The staff
@@ -21,9 +20,6 @@
 -- 5. The client "company docs" storage policy is removed. It joined ad_accounts, which clients
 --    can no longer read (20261111060001), so it could never pass, and its LIKE match treated _ and
 --    % in file names as wildcards.
-
-DROP POLICY IF EXISTS "Public can view ad thumbnails" ON storage.objects;
-DROP POLICY IF EXISTS "Public can view ad videos" ON storage.objects;
 
 DROP POLICY IF EXISTS "Client can view linked media_refresh_logs" ON public.media_refresh_logs;
 
