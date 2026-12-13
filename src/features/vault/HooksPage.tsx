@@ -97,7 +97,7 @@ export default function HooksPage() {
            hook_verbal_saved, hook_text_saved, hook_visual_saved,
            inspiration_frameworks(id, hook_verbal, hook_text, hook_visual)`,
         )
-        .eq("user_id", user!.id)
+        // Team-wide: staff read every vault item, so hooks are not narrowed to who saved them.
         .or("hook_verbal_saved.eq.true,hook_text_saved.eq.true,hook_visual_saved.eq.true")
         .order("created_at", { ascending: false });
       if (error) throw error;

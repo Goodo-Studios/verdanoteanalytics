@@ -65,7 +65,6 @@ export default function BoardDetailPage() {
         .from("boards")
         .select("*")
         .eq("id", id!)
-        .eq("user_id", user!.id)
         .single();
       if (error) throw error;
       return data as Board;

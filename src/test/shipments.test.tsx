@@ -193,6 +193,11 @@ describe("Shipments page", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Studio shipments/ }));
     fireEvent.click(within(screen.getByTestId("shipment-studio:s1")).getByText("Delivered today"));
     await waitFor(() => expect(api.setStudioDelivered).toHaveBeenCalledWith("s1", TODAY));
+    // The page disables its buttons while a change saves, then reloads the list. A click that lands
+    // before that finishes is ignored, so wait for the reload and for Delete to be usable again
+    // (on a busy CI runner the old test clicked too early and never saw the confirm dialog).
+    await waitFor(() => expect(api.loadShipments).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect((within(screen.getByTestId("shipment-studio:s1")).getByText("Delete") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(screen.getByTestId("shipment-studio:s1")).getByText("Delete"));
     await answerConfirm("Delete");
     await waitFor(() => expect(api.deleteStudioShipment).toHaveBeenCalledWith("s1"));

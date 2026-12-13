@@ -38,7 +38,7 @@ export default function BoardsPage() {
       const { data, error } = await supabase
         .from("boards")
         .select("*, board_items(item_id)")
-        .eq("user_id", user!.id)
+        // Team-wide: staff see every board (row rules), not just the ones they created.
         .order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []).map(
