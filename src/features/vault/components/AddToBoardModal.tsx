@@ -39,7 +39,6 @@ export function AddToBoardModal({ itemId, open, onOpenChange }: Props) {
       const { data, error } = await supabase
         .from("boards")
         .select("*")
-        .eq("user_id", user!.id)
         .order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as Board[];
