@@ -4,15 +4,19 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import type { Database } from "@/integrations/supabase/types";
 
-export type MediaRefreshLog = Database["public"]["Tables"]["media_refresh_logs"]["Row"];
+// api_errors is hidden from signed-in users (it can hold Meta error text), so the browser names
+// the columns it reads; select("*") would be refused for the whole row.
+export type MediaRefreshLog = Omit<Database["public"]["Tables"]["media_refresh_logs"]["Row"], "api_errors">;
+const LOG_COLUMNS =
+  "id, account_id, status, current_phase, thumbs_total, thumbs_cached, thumbs_failed, videos_total, videos_cached, videos_failed, started_at, completed_at, duration_ms";
 
 export function useMediaRefreshLogs() {
   return useQuery({
     queryKey: ["media-refresh-logs"],
-    queryFn: async () => {
+    queryFn: async (): Promise<MediaRefreshLog[]> => {
       const { data } = await supabase
         .from("media_refresh_logs")
-        .select("*")
+        .select(LOG_COLUMNS)
         .order("started_at", { ascending: false })
         .limit(10);
       return data || [];
