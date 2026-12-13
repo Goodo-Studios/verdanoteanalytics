@@ -23,7 +23,24 @@
 
 DROP POLICY IF EXISTS "Client can view linked media_refresh_logs" ON public.media_refresh_logs;
 
-REVOKE SELECT (api_errors) ON public.media_refresh_logs FROM anon, authenticated;
+-- A column-level REVOKE does nothing while a table-level SELECT grant exists (see
+-- 20261215140001), so remove the table-level grant and grant every column except api_errors.
+REVOKE SELECT ON public.media_refresh_logs FROM anon, authenticated;
+
+DO $$
+DECLARE
+  cols text;
+BEGIN
+  SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position)
+    INTO cols
+    FROM information_schema.columns
+   WHERE table_schema = 'public'
+     AND table_name = 'media_refresh_logs'
+     AND column_name <> 'api_errors';
+
+  EXECUTE format('GRANT SELECT (%s) ON public.media_refresh_logs TO anon, authenticated', cols);
+END
+$$;
 
 UPDATE public.media_refresh_logs
    SET api_errors = regexp_replace(
