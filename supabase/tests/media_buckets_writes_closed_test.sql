@@ -49,15 +49,17 @@ SELECT is(
   (SELECT count(*)::int FROM storage.objects WHERE bucket_id = 'ad-thumbnails' AND name = 'c11/existing.jpg'),
   1, 'a signed-in client cannot overwrite an existing thumbnail (the update matches nothing)');
 
--- ---------------------------------------------------------------- public read stays (7-8)
--- Files are served through the public URL of a public bucket. A direct SQL read as anon is not
--- a usable probe (other storage policies call has_role, which anon may not execute), so check
--- the read policies and the public flag instead.
+-- ---------------------------------------------------------------- public URLs stay, listing is closed (7-8)
+-- Files are served through the public URL of a public bucket, which needs no policy. The old
+-- "Public can view" SELECT policies only allowed LISTING the buckets (every client's account id
+-- and ad id), and were dropped by 20261221170002. A direct SQL read as anon is not a usable probe
+-- (other storage policies call has_role, which anon may not execute), so check the policies and
+-- the public flag instead.
 SELECT is(
   (SELECT count(*)::int FROM pg_policies
     WHERE schemaname = 'storage' AND tablename = 'objects' AND cmd = 'SELECT'
       AND policyname IN ('Public can view ad thumbnails', 'Public can view ad videos')),
-  2, 'the public read policies for both buckets remain');
+  0, 'the listing policies for both buckets are gone');
 SELECT is(
   (SELECT count(*)::int FROM storage.buckets WHERE id IN ('ad-thumbnails', 'ad-videos') AND public),
   2, 'both buckets stay public');

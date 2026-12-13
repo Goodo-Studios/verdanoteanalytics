@@ -78,16 +78,19 @@ SELECT is(
   'the six open write policies on ad-thumbnails, ad-videos and annotations are dropped'
 );
 
--- Reads that stay: the two ad media buckets are still public.
+-- Reads: the two ad media buckets are still public, so files open by URL. The listing policies
+-- were dropped by 20261221170002 (they only let anyone list every client's account and ad ids).
 SELECT ok(
-  EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
-            AND policyname = 'Public can view ad thumbnails'),
-  'public read of ad thumbnails stays'
+  NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
+                AND policyname = 'Public can view ad thumbnails')
+  AND (SELECT public FROM storage.buckets WHERE id = 'ad-thumbnails'),
+  'ad thumbnails are served by URL from a public bucket, with no listing policy'
 );
 SELECT ok(
-  EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
-            AND policyname = 'Public can view ad videos'),
-  'public read of ad videos stays'
+  NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
+                AND policyname = 'Public can view ad videos')
+  AND (SELECT public FROM storage.buckets WHERE id = 'ad-videos'),
+  'ad videos are served by URL from a public bucket, with no listing policy'
 );
 
 -- As the client.
