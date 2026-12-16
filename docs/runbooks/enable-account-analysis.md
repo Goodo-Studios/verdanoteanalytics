@@ -75,15 +75,16 @@ UPDATE public.creatives SET analysis_status = 'pending'
 All three are service-role calls. Run them from the repo folder with the project's service
 role key supplied by `hq secrets exec`, never pasted into a command.
 
-Video length for ads synced before the length column existed (Meta video length). Repeat with
-`offset` set to the returned `next_offset` until `done` is true:
+Video length for ads synced before the length column existed (Meta video length). It reads the
+account's video library from Meta once and fills every ad it finds. Call it again if the answer
+says `done: false`:
 
 ```
-POST /functions/v1/backfill-video-length   {"account_id": "act_XXXXXXXXXXXX", "limit": 200, "offset": 0}
+POST /functions/v1/backfill-video-length   {"account_id": "act_XXXXXXXXXXXX"}
 ```
 
-Videos Meta will not answer for stay empty here and get their length from the transcription
-the next time they are analyzed.
+Videos that are not in the account's library (Page-owned videos) stay empty here and get their
+length from the transcription the next time they are analyzed. The answer lists how many.
 
 Pain point and promise for ads that were analyzed before those fields existed. It asks only for
 the two new fields from the stored analysis (the image for a static), leaves the hook fields,
