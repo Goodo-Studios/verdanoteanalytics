@@ -86,7 +86,11 @@ const analyzed: CreativeAiDetail = {
   ai_cta_notes: "CTA is clear and product-focused.",
   ai_visual_notes: "Clean studio lighting with product hero.",
   analysis_status: "done",
+  analysis_error: null,
   analyzed_at: "2026-07-22T00:00:00Z",
+  video_length_seconds: 83,
+  pain_point: "sore knees",
+  promise: "walk pain-free again",
   transcript: "Hey there friend now",
   transcript_status: "ready",
 };

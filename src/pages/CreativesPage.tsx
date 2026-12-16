@@ -19,7 +19,7 @@ import { ColumnPicker } from "@/components/ColumnPicker";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RefreshCw, LayoutGrid, Download, Search, X, CalendarDays, SlidersHorizontal } from "lucide-react";
+import { RefreshCw, LayoutGrid, Download, Search, X, EyeOff, CalendarDays, SlidersHorizontal } from "lucide-react";
 import { useMemo, useState, useCallback, useEffect } from "react";
 import { useRoleNavigate } from "@/hooks/useRolePath";
 import { useCreatives, CREATIVES_PAGE_SIZE, useCreativeFilters } from "@/hooks/useCreatives";
@@ -60,6 +60,7 @@ const CreativesPage = () => {
     filters, updateFilter, dateFrom, dateTo, setDateRange,
     selectedCreativeId, setSelectedCreativeId, groupBy, setGroupBy,
     sort, handleSort, page, setPage, searchInput, setSearchInput, search,
+    excludeInput, setExcludeInput,
     selectedAccountId, allFilters,
     advancedConditions, setAdvancedConditions,
   } = state;
@@ -269,6 +270,16 @@ const CreativesPage = () => {
             </button>
           ) : (
             <kbd className="absolute right-2.5 top-1/2 -translate-y-1/2 hidden sm:inline-flex items-center px-1.5 py-0.5 rounded border border-border-light bg-muted text-[10px] font-mono text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity">/</kbd>
+          )}
+        </div>
+        {/* Exclude: hides ads whose name, code or campaign holds any of these words. */}
+        <div className="relative max-w-sm flex-1">
+          <EyeOff className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <Input id="creatives-exclude" aria-label="Exclude ads by name" placeholder="Exclude words, e.g. sale, BFCM" value={excludeInput} onChange={(e) => setExcludeInput(e.target.value)} className="h-8 font-body text-[13px] pl-8 pr-8 placeholder:text-sage" />
+          {excludeInput && (
+            <button aria-label="Clear exclude" onClick={() => setExcludeInput("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+              <X className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
       </div>

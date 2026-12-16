@@ -1337,7 +1337,12 @@ export type Database = {
           ai_hook_analysis: string | null
           ai_visual_notes: string | null
           analysis_status: string | null
+          analysis_error: string | null
           analyzed_at: string | null
+          video_length_seconds: number | null
+          pain_point: string | null
+          promise: string | null
+          pain_promise_checked_at: string | null
           campaign_name: string | null
           clicks: number | null
           cost_per_add_to_cart: number | null
@@ -1428,7 +1433,12 @@ export type Database = {
           ai_hook_analysis?: string | null
           ai_visual_notes?: string | null
           analysis_status?: string | null
+          analysis_error?: string | null
           analyzed_at?: string | null
+          video_length_seconds?: number | null
+          pain_point?: string | null
+          promise?: string | null
+          pain_promise_checked_at?: string | null
           campaign_name?: string | null
           clicks?: number | null
           cost_per_add_to_cart?: number | null
@@ -1519,7 +1529,12 @@ export type Database = {
           ai_hook_analysis?: string | null
           ai_visual_notes?: string | null
           analysis_status?: string | null
+          analysis_error?: string | null
           analyzed_at?: string | null
+          video_length_seconds?: number | null
+          pain_point?: string | null
+          promise?: string | null
+          pain_promise_checked_at?: string | null
           campaign_name?: string | null
           clicks?: number | null
           cost_per_add_to_cart?: number | null

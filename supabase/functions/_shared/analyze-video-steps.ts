@@ -6,6 +6,7 @@ import {
   buildFrameworkColumns,
   buildTagSuggestions,
   metadataColumns,
+  painPromiseColumns,
 } from "./analyze-creative-logic.ts";
 import { parseLooseJson } from "./vault-analyze-logic.ts";
 
@@ -15,12 +16,17 @@ export interface ChatResult {
 }
 
 export interface VideoStepDeps {
-  transcribe(videoUrl: string): Promise<{ text: string | null; costUsd: number }>;
+  // durationSeconds: audio length the provider reported (Deepgram metadata.duration). It is
+  // the fallback source for creatives.video_length_seconds when Meta gave no length.
+  transcribe(videoUrl: string): Promise<{ text: string | null; costUsd: number; durationSeconds?: number | null }>;
   chat(model: string, system: string, userContent: unknown, maxTokens: number, imageCount?: number): Promise<ChatResult>;
   fetchImageAsDataUrl(url: string): Promise<string | null>;
   frameAnalysis(): Promise<{ notes: string; costUsd: number; hadFrames: boolean }>;
   onSpend(usd: number): Promise<void>;
   saveTranscript(text: string | null): Promise<void>;
+  // Stores the transcription duration as the ad's length when no length is known yet.
+  // Called right after transcription so a retry after a timeout does not lose it.
+  saveVideoLength?(seconds: number): Promise<void>;
 }
 
 export interface VideoPrompts {
@@ -61,6 +67,9 @@ export async function analyzeVideo(
   if (!raw && !noSpeech && c.video_url) {
     const t = await paid(deps.transcribe(c.video_url));
     raw = t.text;
+    if (t.durationSeconds && t.durationSeconds > 0 && deps.saveVideoLength) {
+      await deps.saveVideoLength(t.durationSeconds);
+    }
     if (raw) {
       // Saved before any AI call, so a retry after a timeout reuses it.
       await deps.saveTranscript(raw);
@@ -119,6 +128,8 @@ export async function analyzeVideo(
       // style + person ride in framework_json + tag_suggestions (auto-tag layer promotes
       // them to the style/person tag columns).
       ...metadataColumns(brand),
+      // Free-text pain point and promise (account audit story 4); null when unclear.
+      ...painPromiseColumns(fw),
       transcript: cleaned || raw || null,
       transcript_status: cleaned || raw ? "ready" : noSpeech ? "no_speech" : "none",
       ai_analysis: scriptR.text.trim() || null,

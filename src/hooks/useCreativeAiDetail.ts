@@ -40,7 +40,12 @@ export interface CreativeAiDetail {
   ai_cta_notes: string | null;
   ai_visual_notes: string | null;
   analysis_status: string | null;
+  analysis_error: string | null;
   analyzed_at: string | null;
+  // ── Account audit: length and the AI's free-text pain point and promise ──
+  video_length_seconds: number | null;
+  pain_point: string | null;
+  promise: string | null;
   // ── Cleaned script / transcript ──
   transcript: string | null;
   transcript_status: string | null;
@@ -70,7 +75,11 @@ const AI_COLS = [
   "ai_cta_notes",
   "ai_visual_notes",
   "analysis_status",
+  "analysis_error",
   "analyzed_at",
+  "video_length_seconds",
+  "pain_point",
+  "promise",
   "transcript",
   "transcript_status",
 ].join(", ");

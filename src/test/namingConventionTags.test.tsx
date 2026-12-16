@@ -46,7 +46,7 @@ vi.mock("@/components/ui/select", async () => {
 import { CreativesTable } from "@/components/creatives/CreativesTable";
 import {
   TABLE_COLUMNS, HEAD_LABELS, GROUP_BY_OPTIONS, migrateColumnPrefs, loadColumnPrefs,
-  COLUMN_VISIBLE_KEY, COLUMN_ORDER_KEY, COLUMN_PREFS_VERSION_KEY, NAMING_TAG_COLUMNS,
+  COLUMN_VISIBLE_KEY, COLUMN_ORDER_KEY, COLUMN_PREFS_VERSION_KEY, NAMING_TAG_COLUMNS, ANALYSIS_COLUMNS,
 } from "@/components/creatives/constants";
 import { displayAdType, withDisplayTags, withDisplayTagsAll, TAG_FIELD_LABELS } from "@/lib/tagDisplay";
 import { TAG_OPTIONS_MAP } from "@/lib/tagOptions";
@@ -106,8 +106,19 @@ describe("labels and column order", () => {
 describe("saved column prefs migration", () => {
   it("adds the tag columns to saved visibility once and keeps the user's other choices", () => {
     const out = migrateColumnPrefs({ visible: ["creative", "spend"], order: null }, 1);
-    expect(out.visible).toEqual(["creative", "spend", ...NAMING_TAG_COLUMNS]);
+    // v2 adds the tag columns; v3 then adds the analysis status and length columns.
+    expect(out.visible).toEqual(["creative", "spend", ...NAMING_TAG_COLUMNS, "analysis_status", "video_length"]);
     expect(out.order).toBeNull();
+  });
+
+  it("v3 gives a saved column order the analysis columns so the picker can switch them on", () => {
+    const out = migrateColumnPrefs({ visible: ["creative"], order: ["creative", "spend"] }, 2);
+    expect(out.order).toEqual(["creative", "spend", ...ANALYSIS_COLUMNS]);
+    expect(out.visible).toEqual(["creative", "analysis_status", "video_length"]);
+    // A user who already hid the Length column in v3 is not migrated again.
+    expect(migrateColumnPrefs({ visible: ["creative"], order: ["creative"] }, 3)).toEqual({
+      visible: ["creative"], order: ["creative"],
+    });
   });
 
   it("re-sequences tag columns into the new order within their saved slots", () => {
@@ -115,14 +126,16 @@ describe("saved column prefs migration", () => {
       { visible: null, order: ["creative", "type", "hook", "spend", "person", "style", "product", "theme"] },
       1,
     );
-    expect(out.order).toEqual(["creative", "type", "person", "spend", "style", "product", "hook", "theme"]);
+    expect(out.order).toEqual([
+      "creative", "type", "person", "spend", "style", "product", "hook", "theme", ...ANALYSIS_COLUMNS,
+    ]);
   });
 
   it("runs once: persists the migration and a version, then leaves later edits alone", () => {
     localStorage.setItem(COLUMN_VISIBLE_KEY, JSON.stringify(["creative"]));
     const first = loadColumnPrefs();
     expect(first.visible).toContain("style");
-    expect(localStorage.getItem(COLUMN_PREFS_VERSION_KEY)).toBe("2");
+    expect(localStorage.getItem(COLUMN_PREFS_VERSION_KEY)).toBe("3");
     // User hides Creative Type afterwards — must stick.
     localStorage.setItem(COLUMN_VISIBLE_KEY, JSON.stringify(["creative"]));
     expect(loadColumnPrefs().visible).toEqual(["creative"]);

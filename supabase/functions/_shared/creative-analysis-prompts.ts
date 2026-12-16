@@ -19,6 +19,24 @@
 // Only the MODEL + provider routing differ from the Vault: analyze-creative routes
 // these through cheap OpenRouter models per US-000; the vault uses Claude direct.
 
+// Account audit: one short free-text pain point and one short free-text promise per ad.
+// Deliberately NOT a fixed list of categories: the strategist reads the phrase itself.
+// Shared by the video and the static prompt so both ask for exactly the same thing.
+export const PAIN_PROMISE_FIELDS =
+  `"pain_point": "The single problem, frustration or fear this ad speaks to, in the viewer's terms, as ONE short plain-words phrase of at most 20 words (e.g. 'sore knees that make morning walks a chore'). Write it from what the ad actually says or shows. Use null if the ad has no clear pain point. Never guess.",
+  "promise": "The single outcome or benefit this ad promises the viewer, as ONE short plain-words phrase of at most 20 words (e.g. 'walk pain-free again within two weeks'). Write it from what the ad actually says or shows. Use null if the ad makes no clear promise. Never guess."`;
+
+// One-time backfill for ads analyzed before pain point and promise existed: the same two
+// fields, asked of the analysis already stored for the ad (or of its image for a static).
+export const PAIN_PROMISE_BACKFILL_PROMPT =
+  `You are reading what is already known about ONE ad (its script, hook and analysis, or its image) to name the ad's pain point and promise.
+
+Respond with ONLY valid JSON (no markdown fences, no explanation):
+
+{
+  ${PAIN_PROMISE_FIELDS}
+}`;
+
 export const CLEAN_TRANSCRIPT_PROMPT =
   `You are editing a raw speech-to-text transcript from a short-form social video.
 
@@ -112,7 +130,8 @@ Extract the following and respond with ONLY valid JSON (no markdown fences, no e
   "cta_formula": "Fill-in-the-blank CTA using [KEYWORD], [PLATFORM], [RESOURCE], [ACTION] as placeholders.",
   "fill_in_blank_script": "The full script rewritten as a fill-in-the-blank template. Replace brand-specific details with [BRAND], [CLAIM], [SPECIFIC_EXAMPLE], [RESULT], [CTA_ACTION]. Keep structure, pacing, and sentence rhythm exactly as the original.",
   "style": "The creative/production style, as a short tag — e.g. 'Raw UGC', 'Polished Branded', 'Cinematic', 'Voiceover B-roll', 'Talking Head', 'Meme / Text-on-screen', 'Street Interview'. Use null if unclear.",
-  "person": "Who is on camera / the creator persona — e.g. 'Female founder, 30s', 'Male doctor', 'Street interviewer + passersby', 'No person (product only)'. Use null if unclear."
+  "person": "Who is on camera / the creator persona — e.g. 'Female founder, 30s', 'Male doctor', 'Street interviewer + passersby', 'No person (product only)'. Use null if unclear.",
+  ${PAIN_PROMISE_FIELDS}
 }`;
 
 // Static image ad (no transcript): a SINGLE vision call that returns framework +
@@ -143,6 +162,7 @@ Respond with ONLY valid JSON (no markdown fences, no explanation):
   "target_audience": "One sentence describing who this ad targets. Use null if unclear.",
   "style": "The creative/production style, as a short tag — e.g. 'Product Hero', 'Lifestyle', 'Minimal Studio', 'UGC Screenshot', 'Infographic', 'Meme / Text-on-image'. Use null if unclear.",
   "person": "Who appears in the image — e.g. 'Female model, 20s', 'Hands only', 'No person (product only)'. Use null if unclear.",
+  ${PAIN_PROMISE_FIELDS},
   "visual_analysis": "2-3 sentences describing the actual visual: layout, imagery, color, product presentation, and how the design supports the message.",
   "copy_analysis": "3-4 sentences analyzing the written copy: headline/hook effectiveness, clarity of the value proposition, and CTA strength. Tactical and specific, no headers or bullet lists."
 }`;
