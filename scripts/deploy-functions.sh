@@ -32,6 +32,7 @@ FUNCTIONS=(
   backfill-launch-dates
   backfill-play-curves
   backfill-post-urls
+  backfill-video-length
   backfill-retag
   backfill-ai-tags
   backfill-thumbnail-storage-path

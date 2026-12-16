@@ -44,7 +44,21 @@ export const TABLE_COLUMNS: ColumnDef[] = [
   // Context
   { key: "campaign", label: "Campaign", defaultVisible: false, group: "Context" },
   { key: "adset", label: "Ad Set", defaultVisible: false, group: "Context" },
+  // Analysis (AI), account audit. `hook` above stays the hook category tag; these are the
+  // words of each ad's hook, so they are named by what they hold.
+  { key: "analysis_status", label: "Analysis", defaultVisible: true, group: "Analysis" },
+  { key: "hook_verbal", label: "Hook said", defaultVisible: false, group: "Analysis" },
+  { key: "hook_visual", label: "Hook shown", defaultVisible: false, group: "Analysis" },
+  { key: "hook_text", label: "Hook text", defaultVisible: false, group: "Analysis" },
+  { key: "video_length", label: "Length", defaultVisible: true, group: "Analysis" },
+  { key: "pain_point", label: "Pain point", defaultVisible: false, group: "Analysis" },
+  { key: "promise", label: "Promise", defaultVisible: false, group: "Analysis" },
 ];
+
+/** Analysis columns that show free text; cut to fit the cell, full text on hover. */
+export const ANALYSIS_TEXT_COLS = ["hook_verbal", "hook_visual", "hook_text", "pain_point", "promise"] as const;
+/** Every analysis column, in display order. */
+export const ANALYSIS_COLUMNS = ["analysis_status", "hook_verbal", "hook_visual", "hook_text", "video_length", "pain_point", "promise"];
 
 export const GROUP_BY_OPTIONS = [
   { value: "__none__", label: "No grouping" },
@@ -70,6 +84,8 @@ export const SORT_FIELD_MAP: Record<string, string> = {
   result_type: "result_type", cpmr: "_cpmr",
   campaign: "campaign_name", adset: "adset_name", ad_status: "ad_status",
   grade: "_grade",
+  // Not sortable on the server: these sort the rows loaded on the page.
+  video_length: "video_length_seconds",
 };
 
 export const HEAD_LABELS: Record<string, string> = {
@@ -86,6 +102,8 @@ export const HEAD_LABELS: Record<string, string> = {
   purchases: "Purchases", purchase_value: "Purchase Value",
   adds_to_cart: "Adds to Cart", cost_per_atc: "Cost/ATC",
   campaign: "Campaign", adset: "Ad Set",
+  analysis_status: "Analysis", hook_verbal: "Hook said", hook_visual: "Hook shown",
+  hook_text: "Hook text", video_length: "Length", pain_point: "Pain point", promise: "Promise",
 };
 
 export const NUMERIC_COLS = new Set([
@@ -103,6 +121,7 @@ export const MOBILE_HIDDEN_COLS = new Set([
   "retention_p25", "retention_p50", "retention_p75", "retention_p100",
   "tags", "type", "person", "style", "hook", "product", "theme",
   "campaign", "adset", "ad_status", "result_type",
+  "hook_verbal", "hook_visual", "hook_text", "pain_point", "promise", "video_length",
 ]);
 
 /**
@@ -189,8 +208,12 @@ export const COLUMN_PREFS_VERSION_KEY = "creatives_columns_prefs_version";
 /** The naming-convention tag columns, in display order. */
 export const NAMING_TAG_COLUMNS = ["type", "person", "style", "product", "hook", "theme"];
 
-/** Current prefs version. v2 = naming-convention tag columns shown + reordered. */
-export const COLUMN_PREFS_VERSION = 2;
+/**
+ * Current prefs version. v2 = naming-convention tag columns shown + reordered.
+ * v3 = the analysis columns exist: they join a saved order (so the column picker can switch
+ * them on) and the status and length columns join a saved visible list.
+ */
+export const COLUMN_PREFS_VERSION = 3;
 
 export interface ColumnPrefs {
   visible: string[] | null;
@@ -225,6 +248,10 @@ export function migrateColumnPrefs(prefs: ColumnPrefs, fromVersion: number): Col
   if (fromVersion < 2) {
     if (visible) visible = [...new Set([...visible, ...NAMING_TAG_COLUMNS])];
     if (order) order = reorderInPlace(order, NAMING_TAG_COLUMNS);
+  }
+  if (fromVersion < 3) {
+    if (visible) visible = [...new Set([...visible, "analysis_status", "video_length"])];
+    if (order) order = [...order, ...ANALYSIS_COLUMNS.filter((k) => !order!.includes(k))];
   }
   return { visible, order };
 }

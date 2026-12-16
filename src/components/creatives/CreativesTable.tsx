@@ -8,7 +8,9 @@ import { TagSourceBadge } from "@/components/TagSourceBadge";
 import { InlineTagSelect, InlineTagText } from "@/components/InlineTagSelect";
 import { Checkbox } from "@/components/ui/checkbox";
 import { LayoutGrid } from "lucide-react";
-import { HEAD_LABELS, NUMERIC_COLS, fmt, CELL_CONFIG, MOBILE_HIDDEN_COLS } from "./constants";
+import { HEAD_LABELS, NUMERIC_COLS, fmt, CELL_CONFIG, MOBILE_HIDDEN_COLS, ANALYSIS_TEXT_COLS } from "./constants";
+import { AnalysisStatusBadge } from "./AnalysisStatusBadge";
+import { formatVideoLength } from "@/lib/creativeAnalysisDisplay";
 import { useCachedMedia } from "@/hooks/useCachedMedia";
 import { cn } from "@/lib/utils";
 import { KIT_STICKY_HEADER } from "@/components/page-kit/DataTable";
@@ -89,6 +91,23 @@ function renderCell(c: any, key: string, wowTrends?: Map<string, WoWTrend>, grad
     return <TableCell key={key} className={`text-center ${mobileHide}`}>{gi ? <GradeBadge grade={gi.grade} /> : <span className="text-muted-foreground text-xs">—</span>}</TableCell>;
   }
   if (key === "tags") return <TableCell key={key} className={mobileHide}><TagSourceBadge source={c.tag_source} /></TableCell>;
+  if (key === "analysis_status") {
+    return <TableCell key={key} className={mobileHide}><AnalysisStatusBadge status={c.analysis_status} error={c.analysis_error} /></TableCell>;
+  }
+  if (key === "video_length") {
+    const len = formatVideoLength(c.video_length_seconds);
+    return <TableCell key={key} className={`font-data text-xs tabular-nums ${mobileHide}`}>{len}</TableCell>;
+  }
+  if ((ANALYSIS_TEXT_COLS as readonly string[]).includes(key)) {
+    // Free text from the AI analysis: cut to fit, full text on hover. An ad without an
+    // analysis has no value, so the cell stays empty.
+    const text: string = c[key] ?? "";
+    return (
+      <TableCell key={key} className={`text-xs max-w-[220px] ${mobileHide}`}>
+        <span className="block truncate" title={text || undefined}>{text}</span>
+      </TableCell>
+    );
+  }
   if (key in TAG_SELECT_FIELDS) {
     const field = TAG_SELECT_FIELDS[key];
     return <TableCell key={key} className={mobileHide} onClick={(e) => e.stopPropagation()}><InlineTagSelect adId={c.ad_id} field={field} currentValue={c[field] ?? null} /></TableCell>;

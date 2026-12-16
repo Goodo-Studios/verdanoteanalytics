@@ -8,6 +8,7 @@ import { Layers, Filter, ChevronDown, ChevronUp } from "lucide-react";
 import { GROUP_BY_OPTIONS } from "./constants";
 import { TAG_FIELD_LABELS } from "@/lib/tagDisplay";
 import { useDistinctHooks } from "@/hooks/useCreatives";
+import { LENGTH_FILTER_OPTIONS } from "@/lib/creativeAnalysisDisplay";
 
 interface CreativesFiltersProps {
   dateFrom?: string;
@@ -62,6 +63,19 @@ export function CreativesFilters({
           ))}
         </>
       )}
+      {/* Video length range (real length from the Meta video). Static ads and ads with no
+          known length never match a range. */}
+      <Select value={filters.length || "__all__"} onValueChange={(v) => updateFilter("length", v)}>
+        <SelectTrigger aria-label="Filter by video length" className={`w-full sm:w-36 h-8 font-body text-[12px] font-medium bg-background rounded-[6px] border ${filters.length && filters.length !== "__all__" ? "border-verdant text-forest bg-sage-light" : "border-border-light text-slate"}`}>
+          <SelectValue placeholder="Length" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__all__">Any length</SelectItem>
+          {LENGTH_FILTER_OPTIONS.map((opt) => (
+            <SelectItem key={opt.value} value={opt.value}>{opt.label}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       {viewMode === "table" && (
         <Select value={groupBy} onValueChange={setGroupBy}>
           <SelectTrigger className="w-full sm:w-36 h-8 font-body text-[12px] font-medium text-slate bg-background rounded-[6px] border border-border-light">

@@ -117,6 +117,32 @@ export function metadataColumns(src: Record<string, unknown>): {
   };
 }
 
+const MAX_PAIN_PROMISE_WORDS = 20;
+const EMPTY_ANSWERS = new Set(["null", "none", "n/a", "na", "unknown", "unclear", "no clear pain point", "no clear promise"]);
+
+/** One short free-text phrase, at most 20 words; empty or "none"-like answers become null. */
+export function shortPhrase(v: unknown): string | null {
+  const s = strField(v);
+  if (!s) return null;
+  const oneLine = s.replace(/\s+/g, " ").trim();
+  if (!oneLine || EMPTY_ANSWERS.has(oneLine.toLowerCase().replace(/[.!]+$/, ""))) return null;
+  const words = oneLine.split(" ");
+  return words.length > MAX_PAIN_PROMISE_WORDS ? words.slice(0, MAX_PAIN_PROMISE_WORDS).join(" ") : oneLine;
+}
+
+/**
+ * Pain point and promise as first-class creatives columns (account audit story 4).
+ * Free text, no fixed categories. An ad with no clear pain point or promise stores NULL
+ * (empty), never a guess. Pure.
+ */
+export function painPromiseColumns(src: Record<string, unknown>): {
+  pain_point: string | null;
+  promise: string | null;
+} {
+  const o = src && typeof src === "object" ? src : {};
+  return { pain_point: shortPhrase(o.pain_point), promise: shortPhrase(o.promise) };
+}
+
 export interface TagSuggestion {
   value: string;
   confidence: number;
