@@ -32,6 +32,8 @@ import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCreativeVaultState } from "@/hooks/useCreativeVaultState";
 import { useCreativeAiDetail } from "@/hooks/useCreativeAiDetail";
+import { AnalysisStatusBadge } from "@/components/creatives/AnalysisStatusBadge";
+import { formatVideoLength } from "@/lib/creativeAnalysisDisplay";
 import {
   CreativeAiHeader,
   CreativeScriptTab,
@@ -436,6 +438,24 @@ export const CreativeDetailModal = forwardRef<HTMLDivElement, CreativeDetailModa
           vaultItemId={vaultItemId}
           vaultShareToken={vaultShareToken}
         />
+        {/* AI analysis status (Failed shows its reason), length, pain point and promise. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mb-3 font-body text-[12px] text-muted-foreground" data-testid="analysis-summary">
+          <span>Analysis:</span>
+          <AnalysisStatusBadge
+            status={aiDetail.data?.analysis_status ?? creative.analysis_status}
+            error={aiDetail.data?.analysis_error ?? creative.analysis_error}
+          />
+          {!aiDetail.data?.analysis_status && !creative.analysis_status && <span>—</span>}
+          {formatVideoLength(aiDetail.data?.video_length_seconds ?? creative.video_length_seconds) && (
+            <span>Length {formatVideoLength(aiDetail.data?.video_length_seconds ?? creative.video_length_seconds)}</span>
+          )}
+          {(aiDetail.data?.pain_point ?? creative.pain_point) && (
+            <span>Pain point: <span className="text-foreground">{aiDetail.data?.pain_point ?? creative.pain_point}</span></span>
+          )}
+          {(aiDetail.data?.promise ?? creative.promise) && (
+            <span>Promise: <span className="text-foreground">{aiDetail.data?.promise ?? creative.promise}</span></span>
+          )}
+        </div>
         {canEdit && open && <ApprovedCut accountId={creative.account_id} adId={creative.ad_id} />}
         <Tabs defaultValue="details" className="w-full">
           <TabsList className="w-full flex-wrap h-auto">

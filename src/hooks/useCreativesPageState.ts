@@ -58,6 +58,11 @@ export function useCreativesPageState() {
   const [searchInput, setSearchInput] = useState(() => searchParams.get("q") || "");
   const [search, setSearch] = useState(() => searchParams.get("q") || "");
   const searchTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Exclude words (comma separated): ads whose name, code or campaign holds one are hidden.
+  // Kept in the page address (?exclude=) so a shared link keeps the filter.
+  const [excludeInput, setExcludeInput] = useState(() => searchParams.get("exclude") || "");
+  const [exclude, setExclude] = useState(() => searchParams.get("exclude") || "");
+  const excludeTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   // Advanced filters
   const [advancedConditions, setAdvancedConditionsState] = useState<AdvancedConditions>(() =>
@@ -76,21 +81,28 @@ export function useCreativesPageState() {
     return () => clearTimeout(searchTimeout.current);
   }, [searchInput]);
 
+  useEffect(() => {
+    clearTimeout(excludeTimeout.current);
+    excludeTimeout.current = setTimeout(() => { setExclude(excludeInput.trim()); setPage(0); }, 400);
+    return () => clearTimeout(excludeTimeout.current);
+  }, [excludeInput]);
+
   // Sync URL params. Start from the current params and only rewrite this page's own keys: building
   // them from scratch dropped ?account= before AccountContext read it, so a /creatives?account=B
   // link opened cold showed the stored account instead.
   useEffect(() => {
     setSearchParams((prev) => {
       const params = new URLSearchParams(prev);
-      for (const key of ["q", "group", "filters", "adv"]) params.delete(key);
+      for (const key of ["q", "exclude", "group", "filters", "adv"]) params.delete(key);
       if (search) params.set("q", search);
+      if (exclude) params.set("exclude", exclude);
       if (groupBy !== "__none__") params.set("group", groupBy);
       if (Object.keys(filters).length > 0) params.set("filters", JSON.stringify(filters));
       const advSerialized = serializeConditions(advancedConditions);
       if (advSerialized) params.set("adv", advSerialized);
       return params;
     }, { replace: true });
-  }, [search, groupBy, filters, advancedConditions, setSearchParams]);
+  }, [search, exclude, groupBy, filters, advancedConditions, setSearchParams]);
 
   const updateFilter = useCallback((key: string, val: string) => {
     setPage(0);
@@ -118,10 +130,11 @@ export function useCreativesPageState() {
     ...(dateFrom ? { date_from: dateFrom } : {}),
     ...(dateTo ? { date_to: dateTo } : {}),
     ...(search ? { search } : {}),
+    ...(exclude ? { exclude } : {}),
     ...serverSortParams(sort),
     // Advanced filters as the same JSON the URL keeps (audit 7.1 part 3).
     ...(advancedConditions.length > 0 ? { adv: serializeConditions(advancedConditions) } : {}),
-  }), [selectedAccountId, filters, dateFrom, dateTo, search, sort, advancedConditions]);
+  }), [selectedAccountId, filters, dateFrom, dateTo, search, exclude, sort, advancedConditions]);
 
   return {
     viewMode, setViewMode,
@@ -134,6 +147,7 @@ export function useCreativesPageState() {
     sort, handleSort,
     page, setPage,
     searchInput, setSearchInput, search,
+    excludeInput, setExcludeInput, exclude,
     selectedAccountId,
     allFilters,
     advancedConditions, setAdvancedConditions,

@@ -73,6 +73,7 @@ OTHER_FUNCTIONS=(
   api
   # api-auth is a shared library module (no serve() handler) — not an HTTP endpoint
   backfill-post-urls
+  backfill-video-length
   clear-media-cache
   client-insights
   competitor-ads

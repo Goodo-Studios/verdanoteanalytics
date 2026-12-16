@@ -5,6 +5,7 @@ import { Dna, FileText, Video, Image, Mic, Target, Lightbulb, Clock, Trophy } fr
 import { extractConceptRoot, groupByConcept } from "@/lib/conceptGrouping";
 import { DEFAULT_HIGH_SPEND_PERCENTILE, selectWinners } from "@/lib/winnerSelection";
 import { useRoleNavigate } from "@/hooks/useRolePath";
+import { analyzeVideoLength } from "@/lib/videoLengthBuckets";
 
 interface Props {
   creatives: any[];
@@ -36,32 +37,6 @@ function analyzeField(winners: any[], field: string): PatternResult[] {
   return Array.from(counts.entries())
     .map(([label, count]) => ({ label, count, pct: total > 0 ? (count / winners.length) * 100 : 0 }))
     .sort((a, b) => b.count - a.count);
-}
-
-function analyzeVideoLength(winners: any[]): { range: string; pct: number } | null {
-  const videos = winners.filter(
-    (c) => c.ad_type?.toLowerCase().includes("video") && Number(c.video_avg_play_time) > 0
-  );
-  if (videos.length < 3) return null;
-
-  const durations = videos.map((c) => Number(c.video_avg_play_time));
-  const buckets = [
-    { range: "0-15s", min: 0, max: 15, count: 0 },
-    { range: "15-30s", min: 15, max: 30, count: 0 },
-    { range: "30-45s", min: 30, max: 45, count: 0 },
-    { range: "45-60s", min: 45, max: 60, count: 0 },
-    { range: "60s+", min: 60, max: Infinity, count: 0 },
-  ];
-
-  for (const d of durations) {
-    const bucket = buckets.find((b) => d >= b.min && d < b.max);
-    if (bucket) bucket.count++;
-  }
-
-  const best = buckets.sort((a, b) => b.count - a.count)[0];
-  return best.count > 0
-    ? { range: best.range, pct: (best.count / videos.length) * 100 }
-    : null;
 }
 
 function PatternRow({ icon, label, value, pct }: { icon: React.ReactNode; label: string; value: string; pct: number }) {

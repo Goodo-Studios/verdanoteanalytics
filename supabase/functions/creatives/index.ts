@@ -16,6 +16,7 @@ import { chunk, fetchAllRows, validateTagUpdate } from "../_shared/creative-tag-
 import { workingAccountScope } from "../_shared/creative-account-scope.ts";
 import { TtlCache, makeCreativesCacheKey } from "../_shared/creatives-page-cache.ts";
 import { fetchAllCreatives as fetchAllCreativesPaged } from "./all-creatives.ts";
+import { parseExcludeWords, parseLengthRange } from "../_shared/creative-list-params.ts";
 
 // Caches the full computed (pre-pagination) result of the date-filtered
 // branch below — see creatives-page-cache.ts for why. 30s balances "page 2
@@ -45,6 +46,8 @@ const CREATIVE_COLS = [
   // video_url is the ambiguous 'no-video' sentinel, so the Meta preview embed
   // still renders a player instead of a static thumbnail.
   "video_url", "meta_video_ids",
+  // Account audit: real video length (Creative DNA length view) and the analysis status.
+  "video_length_seconds", "analysis_status",
 ].join(", ");
 
 // US-003: the strict 7-segment parseAdName + VALID_* allow-lists were removed.
@@ -270,6 +273,9 @@ serve(async (req) => {
           p_sort_dir: url.searchParams.get("sort_dir") === "asc" ? "asc" : "desc",
           // Advanced filter conditions, applied by the function to the whole set (audit 7.1).
           p_conditions: advancedConditions(url.searchParams.get("adv")),
+          // Account audit: words to hide (ad name, code or campaign) and a video length range.
+          p_exclude: parseExcludeWords(url.searchParams.get("exclude")),
+          p_length: parseLengthRange(url.searchParams.get("length")),
         });
         if (pageError) throw pageError;
         return new Response(JSON.stringify(pageResult), {

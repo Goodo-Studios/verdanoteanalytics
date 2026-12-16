@@ -48,6 +48,9 @@
     "backfill-post-urls": {
       "class": "service"
     },
+    "backfill-video-length": {
+      "class": "service"
+    },
     "backfill-retag": {
       "class": "service"
     },

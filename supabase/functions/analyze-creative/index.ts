@@ -38,7 +38,9 @@ import {
   buildFrameworkColumns,
   buildTagSuggestions,
   metadataColumns,
+  painPromiseColumns,
 } from "../_shared/analyze-creative-logic.ts";
+import { durationFromDeepgram } from "../_shared/video-length.ts";
 import {
   isRetriableResponse,
   isWallConfigSafe,
@@ -49,6 +51,7 @@ import {
   worstCaseInvocationMs,
 } from "../_shared/analyze-creative-concurrency.ts";
 import { NO_VIDEO_SENTINEL } from "../_shared/media-discovery.ts";
+import { outcomeAfterError } from "../_shared/analysis-retry.ts";
 import { analyzeVideo, type VideoStepDeps } from "../_shared/analyze-video-steps.ts";
 import {
   BRAND_METADATA_PROMPT,
@@ -57,6 +60,7 @@ import {
   frameAnalysisUserText,
   FRAMEWORK_PROMPT,
   IMAGE_ANALYSIS_PROMPT,
+  PAIN_PROMISE_BACKFILL_PROMPT,
   SCRIPT_ANALYSIS_PROMPT,
   VISUAL_ANALYSIS_PROMPT,
 } from "../_shared/creative-analysis-prompts.ts";
@@ -346,7 +350,9 @@ async function fetchImageAsDataUrl(url: string): Promise<string | null> {
 //    concurrency or batch size — was the steady-state throttle. Deepgram extracts
 //    audio server-side from the URL (no download+upload, no daily-audio cap), so
 //    the video path drains at the drain's own pace instead of Groq's daily budget. ──
-async function transcribe(videoUrl: string): Promise<{ text: string | null; costUsd: number }> {
+async function transcribe(
+  videoUrl: string,
+): Promise<{ text: string | null; costUsd: number; durationSeconds?: number | null }> {
   // PRIMARY: Deepgram prerecorded-by-URL.
   if (DEEPGRAM_KEY) {
     try {
@@ -364,8 +370,10 @@ async function transcribe(videoUrl: string): Promise<{ text: string | null; cost
       if (dg.ok) {
         // A 200 is authoritative — an empty transcript means genuinely no speech,
         // so DON'T fall through to Groq (which would re-burn its scarce quota).
-        const t = extractDeepgramTranscript(await dg.json());
-        return { text: t.trim() || null, costUsd: DEEPGRAM_FLAT_USD };
+        const dgJson = await dg.json();
+        const t = extractDeepgramTranscript(dgJson);
+        // metadata.duration is the video's real length, the fallback for video_length_seconds.
+        return { text: t.trim() || null, costUsd: DEEPGRAM_FLAT_USD, durationSeconds: durationFromDeepgram(dgJson) };
       }
       // Non-OK Deepgram (e.g. transient 5xx that exhausted retries) → try Groq.
       await dg.body?.cancel().catch(() => {});
@@ -420,12 +428,14 @@ interface CreativeRow {
   thumbnail_url: string | null;
   full_res_url: string | null;
   video_url: string | null;
+  // Claim count INCLUDING this claim (claim_creatives_for_analysis increments it).
+  analysis_attempts?: number | null;
 }
 
 // Analyze one claimed creative. Returns the columns to write + the USD spent.
 async function analyzeOne(
   c: CreativeRow,
-  hooks: Pick<VideoStepDeps, "onSpend" | "saveTranscript">,
+  hooks: Pick<VideoStepDeps, "onSpend" | "saveTranscript" | "saveVideoLength">,
 ): Promise<{ update: Record<string, unknown>; costUsd: number }> {
   let cost = 0;
   // Respect the media sentinels: video_url can be the "no-video" sentinel (an
@@ -468,6 +478,8 @@ async function analyzeOne(
         // brand_name/industry/ad_format/target_audience inline). style + person ride
         // in framework_json + tag_suggestions (auto-tag layer promotes to columns).
         ...metadataColumns(brand),
+        // Free-text pain point and promise (account audit story 4); null when unclear.
+        ...painPromiseColumns(fw),
         ai_analysis: (fw.copy_analysis as string) ?? null,
         ai_hook_analysis: hookAnalysis || null,
         ai_cta_notes: [fw.cta_type, fw.cta_formula].filter(Boolean).join(" | ") || null,
@@ -558,6 +570,7 @@ async function analyzeOne(
       frameAnalysis,
       onSpend: hooks.onSpend,
       saveTranscript: hooks.saveTranscript,
+      saveVideoLength: hooks.saveVideoLength,
     },
   );
 }
@@ -591,6 +604,124 @@ async function embedCreative(
   return cost;
 }
 
+// One-time backfill of pain_point + promise for ads that were analyzed BEFORE those fields
+// existed (account audit story 4). Started on ONE account at a time:
+//   { account_id, backfill: "pain_promise", limit?: number }
+// It asks only for the two new fields, from what is already stored for the ad (script, hook
+// and analysis text for a video; the image for a static), so the hook fields, framework and
+// transcript stay exactly as they were. Each ad is marked pain_promise_checked_at whether or
+// not an answer came back, so an ad with no clear pain point is not paid for twice. Spend
+// goes through the same per-account ledger and cap as normal analysis. Call it again until
+// remaining is 0; it never self-chains, so cost stays under the caller's control.
+async function backfillPainPromise(accountId: string, limit: number): Promise<Response> {
+  const { data: ledger } = await db
+    .from("creative_analysis_spend")
+    .select("spent_usd, cap_usd")
+    .eq("account_id", accountId)
+    .maybeSingle();
+  const cap = Number(ledger?.cap_usd ?? 10);
+  let spent = Number(ledger?.spent_usd ?? 0);
+  if (spent >= cap) {
+    return json({ ok: true, capped: true, account_id: accountId, spent_usd: spent, cap_usd: cap, processed: 0 });
+  }
+
+  const { data: rows, error: readErr } = await db
+    .from("creatives")
+    .select("ad_id, transcript, hook_verbal, hook_text, hook_visual, ai_analysis, ai_visual_notes, thumbnail_url, full_res_url, video_url")
+    .eq("account_id", accountId)
+    .eq("analysis_status", "done")
+    .is("pain_promise_checked_at", null)
+    .order("spend", { ascending: false, nullsFirst: false })
+    .limit(limit);
+  if (readErr) return json({ error: readErr.message }, 500);
+
+  let filled = 0;
+  let empty = 0; // answered, but the ad has no clear pain point or promise
+  let errored = 0; // left unchecked so a later call retries them
+  const startedMs = Date.now();
+
+  type Row = NonNullable<typeof rows>[number];
+  const worker = async (r: Row): Promise<void> => {
+    try {
+      const hasVideo = !!r.video_url && r.video_url !== NO_VIDEO_SENTINEL;
+      const rawThumb = r.full_res_url || r.thumbnail_url;
+      const thumb = rawThumb && rawThumb !== "no-thumbnail" ? rawThumb : null;
+      let text = "";
+      let costUsd = 0;
+      const known = [
+        r.transcript ? `Script:\n${String(r.transcript).slice(0, 4000)}` : "",
+        r.hook_verbal ? `Hook said: ${r.hook_verbal}` : "",
+        r.hook_text ? `Hook text on screen: ${r.hook_text}` : "",
+        r.hook_visual ? `Hook shown: ${r.hook_visual}` : "",
+        r.ai_analysis ? `Analysis:\n${String(r.ai_analysis).slice(0, 2000)}` : "",
+        r.ai_visual_notes ? `Visual notes: ${String(r.ai_visual_notes).slice(0, 800)}` : "",
+      ].filter(Boolean).join("\n\n");
+      if (!hasVideo && thumb) {
+        const dataUrl = await fetchImageAsDataUrl(thumb);
+        if (dataUrl) {
+          ({ text, costUsd } = await orChat(
+            VISION_MODEL,
+            PAIN_PROMISE_BACKFILL_PROMPT,
+            [
+              ...(known ? [{ type: "text", text: known }] : []),
+              { type: "image_url", image_url: { url: dataUrl, detail: "low" } },
+            ],
+            512,
+            1,
+          ));
+        }
+      }
+      if (!text && known) {
+        ({ text, costUsd } = await orChat(TEXT_MODEL, PAIN_PROMISE_BACKFILL_PROMPT, known, 512));
+      }
+      if (costUsd > 0) {
+        const { data: newTotal } = await db.rpc("add_creative_analysis_spend", { p_account_id: accountId, p_usd: costUsd });
+        spent = Number(newTotal ?? spent + costUsd);
+      }
+      // Nothing to read (no media, no stored analysis): checked, left empty.
+      const { pain_point, promise } = text ? painPromiseColumns(parseLooseJson(text)) : { pain_point: null, promise: null };
+      const { error } = await db
+        .from("creatives")
+        .update({ pain_point, promise, pain_promise_checked_at: new Date().toISOString() })
+        .eq("ad_id", r.ad_id);
+      if (error) throw new Error(error.message);
+      if (pain_point || promise) filled++;
+      else empty++;
+    } catch (e) {
+      errored++;
+      console.error(`pain_promise backfill failed for ${r.ad_id}: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+
+  const { skipped } = await runPool(
+    rows ?? [],
+    CONCURRENCY,
+    worker,
+    () => Date.now() - startedMs > TIME_BUDGET_MS || spent >= cap,
+  );
+
+  const { count: remaining } = await db
+    .from("creatives")
+    .select("ad_id", { count: "exact", head: true })
+    .eq("account_id", accountId)
+    .eq("analysis_status", "done")
+    .is("pain_promise_checked_at", null);
+
+  return json({
+    ok: true,
+    backfill: "pain_promise",
+    account_id: accountId,
+    processed: (rows ?? []).length - skipped.length,
+    filled,
+    empty,
+    errored,
+    capped: spent >= cap,
+    spent_usd: Math.round(spent * 10000) / 10000,
+    cap_usd: cap,
+    remaining: remaining ?? 0,
+  });
+}
+
 Deno.serve(async (req) => {
   // verify_jwt = false: the Supabase gateway does NOT authenticate this endpoint,
   // so this check is the only gate. pg_cron and function-to-function calls forward
@@ -606,6 +737,12 @@ Deno.serve(async (req) => {
   // no_chain: process a single bounded batch and stop (controlled validation runs).
   const noChain: boolean = body.no_chain === true;
   const chainDepth = Number(body.chain ?? url.searchParams.get("chain") ?? 0);
+
+  // One-time pain point + promise backfill, one account per call (account audit story 4).
+  if (body.backfill === "pain_promise") {
+    if (!body.account_id) return json({ error: "account_id required for backfill" }, 400);
+    return await backfillPainPromise(String(body.account_id), limit);
+  }
 
   // Single-flight (global): a fresh poke (chain=0, e.g. the 5-min cron or a manual
   // run) must NOT start a new drain while another is already active — overlapping
@@ -672,6 +809,7 @@ Deno.serve(async (req) => {
 
   let analyzed = 0;
   let failed = 0;
+  let retried = 0; // errored but under the 3-attempt cap, so back to 'pending'
   let recycled = 0; // items abandoned at the per-item deadline and released to 'pending'
   const errors: string[] = [];
 
@@ -720,6 +858,14 @@ Deno.serve(async (req) => {
             .update(text ? { transcript: text, transcript_status: "ready" } : { transcript_status: "no_speech" })
             .eq("ad_id", c.ad_id);
         },
+        // Meta's length (sync / backfill-video-length) wins; this only fills an empty one.
+        saveVideoLength: async (seconds: number) => {
+          await db
+            .from("creatives")
+            .update({ video_length_seconds: seconds })
+            .eq("ad_id", c.ad_id)
+            .is("video_length_seconds", null);
+        },
       };
       const { update, costUsd } = await withTimeout(analyzeOne(c, hooks), ITEM_TIMEOUT_MS, c.ad_id);
       const scriptText = update._script_text as string | null;
@@ -727,7 +873,11 @@ Deno.serve(async (req) => {
       delete update._script_text;
       delete update._visual_text;
 
-      const { error: upErr } = await db.from("creatives").update(update).eq("ad_id", c.ad_id);
+      // A success clears any reason left by an earlier failed attempt.
+      const { error: upErr } = await db
+        .from("creatives")
+        .update({ ...update, analysis_error: null, pain_promise_checked_at: new Date().toISOString() })
+        .eq("ad_id", c.ad_id);
       if (upErr) throw new Error(upErr.message);
 
       const embedCost = await embedCreative(c, scriptText, visualText);
@@ -743,12 +893,14 @@ Deno.serve(async (req) => {
         await db.from("creatives").update({ analysis_status: "pending" }).eq("ad_id", c.ad_id);
         return;
       }
-      failed++;
-      errors.push(`${c.ad_id}: ${e instanceof Error ? e.message : String(e)}`);
-      // Terminal 'failed' (NOT stuck 'analyzing') so it never blocks the queue; a
-      // genuine crash mid-item is instead recovered by the stale-'analyzing'
-      // reclaim in claim_creatives_for_analysis, so failures don't retry-storm.
-      await db.from("creatives").update({ analysis_status: "failed" }).eq("ad_id", c.ad_id);
+      // Retry up to the cap of 3 claims: an error on attempt 1 or 2 puts the row back to
+      // 'pending' (the 2-minute cron picks it up again), an error on attempt 3 marks it
+      // 'failed'. Both keep the reason in analysis_error so the table can show it.
+      const outcome = outcomeAfterError(c.analysis_attempts, e);
+      if (outcome.analysis_status === "failed") failed++;
+      else retried++;
+      errors.push(`${c.ad_id}: ${outcome.analysis_error}`);
+      await db.from("creatives").update(outcome).eq("ad_id", c.ad_id);
     }
   };
 
@@ -844,6 +996,7 @@ Deno.serve(async (req) => {
     account_id: accountId,
     analyzed,
     failed,
+    retried,
     recycled,
     capped: cappedMid || spent >= cap,
     spent_usd: Math.round(spent * 10000) / 10000,
