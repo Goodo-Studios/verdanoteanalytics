@@ -201,15 +201,21 @@ export const sectionPath = (section: SectionDef, tab?: TabDef): string => `/${se
 
 // ---------------------------------------------------------------- Sidebar items
 
-export type StaffNavId = "home" | "clients" | "time" | "ad-studio" | SectionId;
+export type StaffNavId = "home" | "clients" | "time" | "ad-studio" | "review" | SectionId;
 export interface StaffNavEntry {
   id: StaffNavId;
   label: string;
-  /** Role-relative path. */
+  /** Role-relative path, or a full https:// address for a Goodo tool on its own site. */
   url: string;
 }
 
-/** The twelve items of the staff menu, in order. Ad Studio is one page, not a section with tabs. */
+/** The Review App: Goodo's own site where every revision is reviewed before delivery (its own Google sign-in). */
+export const REVIEW_APP_URL = "https://review.goodostudios.synology.me";
+
+/** Menu items that open another site instead of a page of this app. */
+export const isExternalNav = (url: string): boolean => /^https?:\/\//.test(url);
+
+/** The thirteen items of the staff menu, in order. Ad Studio is one page, not a section with tabs; Review opens the Review App. */
 export const STAFF_NAV: StaffNavEntry[] = [
   { id: "home", label: "Home", url: "/" },
   { id: "clients", label: "Clients", url: "/clients" },
@@ -221,6 +227,7 @@ export const STAFF_NAV: StaffNavEntry[] = [
   { id: "growth", label: "Growth Dashboard", url: "/growth" },
   { id: "tools", label: "Ad Name Generator", url: "/tools" },
   { id: "ad-studio", label: "Ad Studio", url: "/ad-studio" },
+  { id: "review", label: "Review", url: REVIEW_APP_URL },
   { id: "time", label: "Time", url: "/time" },
   { id: "admin", label: "Admin", url: "/admin" },
 ];
