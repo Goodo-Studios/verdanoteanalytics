@@ -1,6 +1,6 @@
 /**
  * The sidebar no longer links out to Goodo Time or Attio. Time is its own menu item inside the app.
- * The one outside link is Review, which opens the Review App (Goodo's revision review site).
+ * The outside links are Review (the Review App, Goodo's revision review site) and Rolka (Goodo's footage library).
  */
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
@@ -20,7 +20,7 @@ vi.mock("@/contexts/AccountContext", () => ({
 }));
 
 import { AppSidebar } from "@/components/AppSidebar";
-import { REVIEW_APP_URL } from "@/lib/sections";
+import { REVIEW_APP_URL, ROLKA_URL } from "@/lib/sections";
 
 type Role = "builder" | "employee" | "client";
 
@@ -47,7 +47,7 @@ describe("staff sidebar has no outside links", () => {
     expect(screen.getByRole("link", { name: "Time" }).getAttribute("href")).toBe(`/${role}/time`);
     expect(screen.queryByRole("link", { name: "Goodo Time" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Attio" })).toBeNull();
-    expect(Array.from(document.querySelectorAll('a[target="_blank"]')).map((a) => a.getAttribute("href"))).toEqual([REVIEW_APP_URL]);
+    expect(Array.from(document.querySelectorAll('a[target="_blank"]')).map((a) => a.getAttribute("href"))).toEqual([REVIEW_APP_URL, ROLKA_URL]);
   });
 
   it("a client sees neither", () => {

@@ -31,7 +31,7 @@ vi.mock("@/contexts/AccountContext", () => ({
 vi.mock("@/components/PresenceAvatars", () => ({ PresenceAvatars: () => null }));
 
 import { AppSidebar, staffNavItems } from "@/components/AppSidebar";
-import { REVIEW_APP_URL } from "@/lib/sections";
+import { REVIEW_APP_URL, ROLKA_URL } from "@/lib/sections";
 import { RequireOneAccount } from "@/components/RequireOneAccount";
 import { WithClient } from "@/test/clientSelection";
 
@@ -58,7 +58,7 @@ function renderSidebar(role: Role) {
   );
 }
 
-const TEN = ["Home", "Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Ad Studio", "Review", "Time", "Admin"];
+const TEN = ["Home", "Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Ad Studio", "Review", "Rolka", "Time", "Admin"];
 // An employee does not see the builder-only Growth Dashboard.
 const EMPLOYEE_MENU = TEN.filter((t) => t !== "Growth Dashboard" && t !== "Admin");
 
@@ -109,6 +109,13 @@ describe("staff sidebar", () => {
     expect(link.getAttribute("href")).toBe(REVIEW_APP_URL);
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it.each(["builder", "employee"] as const)("%s gets Rolka, which opens Rolka in a new tab", (role) => {
+    renderSidebar(role);
+    const link = screen.getByRole("link", { name: "Rolka" });
+    expect(link.getAttribute("href")).toBe(ROLKA_URL);
+    expect(link.getAttribute("target")).toBe("_blank");
   });
 
   it("keeps Settings in the footer", () => {

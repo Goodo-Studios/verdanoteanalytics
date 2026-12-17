@@ -25,6 +25,7 @@ import {
   Download,
   ImagePlus,
   ClipboardCheck,
+  Film,
 } from "lucide-react";
 import { STAFF_NAV, isExternalNav, type StaffNavId } from "@/lib/sections";
 import { GoodoOsMark } from "@/components/GoodoOsMark";
@@ -60,12 +61,13 @@ const STAFF_ICONS: Record<StaffNavId, typeof LayoutGrid> = {
   tools: Wrench,
   "ad-studio": ImagePlus,
   review: ClipboardCheck,
+  rolka: Film,
   time: Clock,
   admin: ShieldCheck,
 };
 
 /**
- * Staff menu: thirteen items. Everything except Home and Clients is a page with tabs (see
+ * Staff menu: fourteen items. Everything except Home and Clients is a page with tabs (see
  * src/lib/sections.ts). Admin shows for builders and employees; the tabs inside it that are
  * builder only stay hidden from employees. Growth Dashboard is a builder only item.
  */
@@ -198,7 +200,7 @@ export function AppSidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
         <div className="space-y-1">
           {navItems.map((item) => isExternalNav(item.url) ? (
-            // Review: the Review App is its own site with its own sign-in, so it opens in a new tab
+            // Review and Rolka: Goodo's own sites with their own sign-in, so they open in a new tab
             <a
               key={item.url}
               href={item.url}
