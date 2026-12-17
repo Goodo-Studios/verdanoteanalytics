@@ -257,9 +257,9 @@ const SHARED_OLD_PAGES = [
 ];
 
 describe("every menu item, tab and old address is covered", () => {
-  it("has thirteen staff menu items, with Time before Admin", () => {
-    expect(staffNavItems.map((i) => i.title)).toEqual(["Home", "Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Ad Studio", "Review", "Time", "Admin"]);
-    expect(staffNavItems).toHaveLength(13);
+  it("has fourteen staff menu items, with Time before Admin", () => {
+    expect(staffNavItems.map((i) => i.title)).toEqual(["Home", "Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Ad Studio", "Review", "Rolka", "Time", "Admin"]);
+    expect(staffNavItems).toHaveLength(14);
     // OS-019 added Briefs, Review and Assets to the client menu.
     expect(clientNavItems).toHaveLength(8);
   });
