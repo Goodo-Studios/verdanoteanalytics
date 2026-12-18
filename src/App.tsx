@@ -72,6 +72,7 @@ const PublicVaultItemPage = lazy(() => import("./pages/PublicVaultItemPage"));
 // the first load, and they pull in nothing from the staff area.
 const PublicBoardPage = lazy(() => import("./features/public-links/PublicBoardPage"));
 const PublicTrackingPage = lazy(() => import("./features/public-links/PublicTrackingPage"));
+const PublicCreatorNeedsPage = lazy(() => import("./features/public-links/PublicCreatorNeedsPage"));
 const PublicLocationBoardPage = lazy(() => import("./features/public-links/PublicLocationBoardPage"));
 const PublicCallSheetPage = lazy(() => import("./features/public-links/PublicCallSheetPage"));
 const PublicTalentPage = lazy(() => import("./features/public-links/PublicTalentPage"));
@@ -310,6 +311,11 @@ const App = () => {
                   <Route path="/add-tracking/:token" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicTrackingPage />
+                    </Suspense>
+                  } />
+                  <Route path="/creator-needs/:token" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicCreatorNeedsPage />
                     </Suspense>
                   } />
                   <Route path="/cast/:token" element={

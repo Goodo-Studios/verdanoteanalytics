@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { CreatorNeedsPanel } from "./CreatorNeedsPanel";
 import { DataTable, EmptyState, ErrorState, FilterBar, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm, type DataColumn } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
@@ -224,6 +225,7 @@ export default function CreatorsPage() {
         <TextField label="Email" aria-label="New creator email" type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
         <Button type="submit" variant="outline" disabled={adding}>{adding ? "Adding..." : "Add creator"}</Button>
       </form>
+      <CreatorNeedsPanel clients={brands.filter((b) => b.active && b.does_creators).map((b) => ({ slug: b.slug, name: b.name }))} />
 
       <FilterBar search={{ value: filters.search, onChange: (v) => set({ search: v }), label: "Search creators", placeholder: "Search name, email, location, category" }}>
         <SelectField label="Category" hideLabel value={filters.category} onChange={(e) => set({ category: e.target.value })} placeholder="Any category" options={CREATOR_CATEGORIES.map((c) => ({ value: c, label: c }))} />
