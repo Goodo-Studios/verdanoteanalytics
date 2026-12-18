@@ -61,6 +61,7 @@ FUNCTIONS=(
   matrix
   portfolio
   public-link
+  shot-check
   public-apply
   cleanup-application-uploads
   refresh-thumbnails

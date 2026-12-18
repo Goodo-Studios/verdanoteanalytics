@@ -22,6 +22,8 @@ import { useParams } from "react-router-dom";
 import { PublicLinkFailure } from "./PublicLinkFailure";
 import { PublicShell } from "./PublicShell";
 import { usePublicLink } from "./usePublicLink";
+import { useShotChecks } from "./useShotChecks";
+import { ShotCheck } from "./ShotCheck";
 import { callPublicLink, publicLinkUrl } from "./publicLinkApi";
 import { shotTechnicalSummary, type ShotTechnicalFields } from "@/lib/shotTechnicalFields";
 import { invoiceFormLink } from "@/features/dashboard/invoicesModel";
@@ -221,6 +223,7 @@ export default function PublicCallSheetPage() {
   const { data, failure, reload, refresh, setData } = usePublicLink<Sheet>("call-sheet", token, { pollMs: POLL_MS });
   const [open, setOpen] = useState<Record<string, boolean>>(() => readOpenState(token));
   const [tickError, setTickError] = useState<string | null>(null);
+  const shotChecks = useShotChecks(token);
   const toggle = (id: string, now: boolean) => setOpen((o) => { const next = { ...o, [id]: now }; writeOpenState(token, next); return next; });
   const isOpen = (id: string) => open[id] ?? true;
 
@@ -383,6 +386,7 @@ export default function PublicCallSheetPage() {
                       {start && ` · ${clock(start)}`}
                       {shot.est_minutes != null && ` · about ${shot.est_minutes} min`}
                     </p>
+                    <ShotCheck shotId={shot.id} checks={shotChecks.checks} ask={shotChecks.ask} />
                   </div>
                 </li>
               ))}

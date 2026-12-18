@@ -324,6 +324,11 @@
       "gate": "token",
       "note": "Public approval boards and casting links (parts 2 and 3 add location boards, call sheets and application forms). No login. The secret token is hashed and looked up in public_link_registry; unknown, malformed and wrong-type tokens all answer 404; revoked or expired answers 410 to a real token only. Per-address and per-token rate limits, 8 KB body cap, service-only database functions, writes only to the vote table for that link type."
     },
+    "shot-check": {
+      "class": "public",
+      "gate": "token",
+      "note": "US-058 on-set check with the strategist. No login: the call sheet link token is hashed and looked up in public_link_registry (unknown, malformed and wrong-type tokens all answer 404, a revoked sheet answers 410 to a real token). Per-address and per-token rate limits, writes per address, 450 KB body cap (one downsized JPEG, signature and size checked), service-only database functions scoped to the sheet behind the token, a private photo bucket read only through a signed address. Posts to Slack only when SLACK_BOT_TOKEN, SLACK_SHOT_CHECK_CHANNEL_ID and the shot_check_slack switch are all set; user text is made inert so it cannot ping a channel. Sends no email."
+    },
     "public-apply": {
       "class": "public",
       "gate": "form",
