@@ -215,6 +215,29 @@ describe("live public call sheet", () => {
     expect(tick).toEqual({ type: "call-sheet", action: "tick", token: "tok", shot_id: UUID(3), got_it: true });
   });
 
+  it("lets someone on set ask the strategist about one shot through the shot-check function, and shows the answer (US-058)", async () => {
+    const answered = { id: "c1", shot_id: UUID(3), question: "Is this lens ok?", status: "answered", reply: "Go with the 35.", slack: "posted", created_at: "2026-12-20T10:00:00Z" };
+    fetchMock.mockImplementation((url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body);
+      if (String(url).endsWith("/functions/v1/shot-check")) return body.action === "ask" ? reply(200, { ok: true, slack: "posted" }) : reply(200, { checks: [answered] });
+      return reply(200, LIVE);
+    });
+    renderAt("/call-sheet/tok");
+    const shots = await screen.findByRole("region", { name: "Shot list" });
+    // One button per shot, and the answer sits under the shot it is about.
+    expect(within(shots).getAllByRole("button", { name: "Check with strategist" }).length).toBeGreaterThan(1);
+    expect(await within(within(shots).getByTestId(`shot-${UUID(3)}`)).findByText(/Go with the 35\./)).toBeTruthy();
+    expect(within(within(shots).getByTestId(`shot-${UUID(2)}`)).queryByText(/Go with the 35\./)).toBeNull();
+
+    fireEvent.click(within(within(shots).getByTestId(`shot-${UUID(2)}`)).getByRole("button", { name: "Check with strategist" }));
+    fireEvent.change(screen.getByLabelText("Question for the strategist"), { target: { value: "Move the light?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, i]) => JSON.parse(i.body).action === "ask")).toBe(true));
+    const ask = fetchMock.mock.calls.map(([, i]) => JSON.parse(i.body)).find((b) => b.action === "ask");
+    expect(ask).toMatchObject({ shot_id: UUID(2), question: "Move the light?" });
+    expect(typeof ask.check_id).toBe("string");
+  });
+
   it("puts a failed tick back and says so", async () => {
     fetchMock.mockImplementation((_url: string, init: { body: string }) => (JSON.parse(init.body).action === "tick" ? reply(429, { error: "rate_limited" }) : reply(200, LIVE)));
     renderAt("/call-sheet/tok");
