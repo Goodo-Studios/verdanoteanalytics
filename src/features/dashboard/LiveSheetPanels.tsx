@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { SelectField, TextField, TextareaField } from "@/components/page-kit";
 import { RunOfShowPanel } from "./RunOfShowPanel";
 import type { RosTimeBlock } from "./runOfShowModel";
+import { PropRowStock, PropToolbar } from "./PropStockControls";
 import {
   EMPTY_SHOT_FORM,
   LOCATION_FIELDS,
@@ -384,6 +385,7 @@ function PropsPanel({ sheet, assets, busy, run, confirm }: Pick<Props, "sheet" |
         <h4 className="text-xs font-semibold">Prop checklist (Production/props)</h4>
         <Button type="button" size="sm" variant="outline" disabled={busy || assets.length === 0} onClick={generate}>{props.length ? "Regenerate props" : "Generate props"}</Button>
         {assets.length === 0 && <span className="text-xs text-muted-foreground">Link assets to this shoot first.</span>}
+        <PropToolbar sheetId={sheet.id} props={props} busy={busy} run={run} />
       </div>
       {props.length > 0 && (
         <p data-testid="props-ready" className={`rounded px-2 py-1 text-xs ${status.ready ? "bg-green-100 text-green-900" : "bg-amber-100 text-amber-900"}`}>
@@ -403,6 +405,7 @@ function PropsPanel({ sheet, assets, busy, run, confirm }: Pick<Props, "sheet" |
               <span onFocus={loadOptions} onMouseEnter={loadOptions}>
                 <SelectField label={`Props row for ${p.item}`} hideLabel value={p.prop_id ?? ""} disabled={busy} placeholder="Not linked to Props" options={(options ?? []).map((o) => ({ value: o.id, label: o.name })).concat(p.prop_id && !(options ?? []).some((o) => o.id === p.prop_id) ? [{ value: p.prop_id, label: "Linked prop" }] : [])} onChange={(e) => void run(async () => { await updateProp(p.id, { prop_id: e.target.value || null }); return `Props link saved for ${p.item}.`; })} />
               </span>
+              <PropRowStock p={p} busy={busy} run={run} />
               <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void (async () => {
                 if (!(await confirm({ title: `Delete ${p.item}?`, description: "It comes off this call sheet's prop list.", actionLabel: "Delete" }))) return;
                 void run(async () => { await removeProp(p.id); return `Deleted ${p.item}.`; });

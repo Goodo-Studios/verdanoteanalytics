@@ -10,7 +10,7 @@ import { syncShootCalendar } from "./shootCalendarSync";
 import { likePattern, pickedToArgs, type AssetOption, type BlockArgs, type Booking, type Casting, type Option, type PickedAsset, type Shoot, type ShootArgs } from "./productionModel";
 
 const SHOOT_COLUMNS =
-  "id, client_slug, shoot_date, updated_at, location, location_id, notes, shoot_schedule_blocks(id, label, start_time, end_time, location, notes, shoot_schedule_block_talent(actor_assignment_id), shoot_schedule_block_crew(crew_member_id)), call_sheets(id, revoked), shoot_assets(clickup_task_id, client_slug, asset_name, position)";
+  "id, client_slug, shoot_date, updated_at, location, location_id, notes, shoot_schedule_blocks(id, label, start_time, end_time, location, notes, shoot_schedule_block_talent(actor_assignment_id), shoot_schedule_block_crew(crew_member_id)), call_sheets(id, revoked), shoot_assets(clickup_task_id, client_slug, asset_name, position), shoot_calendar_state(error, synced_at), shoot_calendar_log(kind, detail, created_at)";
 
 export interface CalendarData {
   shoots: Shoot[];
@@ -81,12 +81,16 @@ export async function createBlock(shootId: string, a: BlockArgs): Promise<void> 
   syncShootCalendar(shootId);
 }
 
-export async function updateBlock(id: string, a: BlockArgs): Promise<void> {
+// US-053: a block is the one place the schedule is typed, so moving or deleting one brings the
+// shoot's Google Calendar event in step (the 10 minute sweep catches it if this call fails).
+export async function updateBlock(id: string, a: BlockArgs, shootId: string): Promise<void> {
   await unwrap(db.rpc("update_shoot_schedule_block", { p_id: id, ...a }));
+  syncShootCalendar(shootId);
 }
 
-export async function deleteBlock(id: string): Promise<void> {
+export async function deleteBlock(id: string, shootId: string): Promise<void> {
   await unwrap(db.rpc("delete_shoot_schedule_block", { p_id: id }));
+  syncShootCalendar(shootId);
 }
 
 /**

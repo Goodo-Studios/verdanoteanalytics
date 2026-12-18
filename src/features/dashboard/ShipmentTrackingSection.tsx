@@ -9,10 +9,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, useConfirm } from "@/components/page-kit";
 import type { BrandOption } from "./api";
-import { addTracked, deleteTracked, loadProductionChoices, loadTracked, markCreatorConfirmed, saveTracked, type ProductionChoice } from "./shipmentTrackingApi";
+import { addTracked, deleteTracked, ensureClientLink, loadProductionChoices, loadTracked, markCreatorConfirmed, saveTracked, type ProductionChoice } from "./shipmentTrackingApi";
 import {
   CARRIERS,
   CREATOR_CONFIRMED,
+  clientTrackingUrl,
+  trackingRequestMessage,
   TRACKING_STATUSES,
   contentsOf,
   daysWithoutTracking,
@@ -124,6 +126,7 @@ export function ShipmentTrackingSection({ lane, brands, studio, clientName }: {
   const [rows, setRows] = useState<TrackedShipment[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
   const now = new Date();
 
@@ -167,6 +170,26 @@ export function ShipmentTrackingSection({ lane, brands, studio, clientName }: {
     void load();
   };
 
+  // US-047: the product request message with the client's no-login add-tracking link.
+  const copyRequest = async (row: TrackedShipment) => {
+    setError(null);
+    setNotice(null);
+    try {
+      const token = row.client_token || (await ensureClientLink(row.id));
+      const text = trackingRequestMessage({ clientName: clientName(row.client_slug), assetName: row.creator_productions?.asset_name ?? null, link: clientTrackingUrl(token) });
+      let copied = true;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        copied = false;
+      }
+      setNotice(copied ? "Product request copied, with the tracking link." : `Copy the message: ${text}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The tracking link could not be made.");
+    }
+    void load();
+  };
+
   const remove = async (row: TrackedShipment) => {
     if (!(await confirm({ title: `Stop tracking the shipment to ${recipientOf(row)}?`, description: "This removes the tracking record. A linked creator row keeps the values it has now.", actionLabel: "Remove" }))) return;
     try {
@@ -188,6 +211,7 @@ export function ShipmentTrackingSection({ lane, brands, studio, clientName }: {
       </div>
       <AddShipment lane={lane} brands={brands} studio={studio} onAdded={() => void load()} onError={setError} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
       {loadError ? (
         <ErrorState message={loadError} onRetry={() => void load()} />
       ) : !rows ? (
@@ -228,6 +252,8 @@ export function ShipmentTrackingSection({ lane, brands, studio, clientName }: {
                     <td className="px-1 py-1"><input type="date" aria-label={`ETA for ${recipientOf(r)}`} className={INPUT} value={r.eta ?? ""} onChange={(e) => void save(r, "eta", e.target.value)} /></td>
                     <td className="px-1 py-1"><input type="date" aria-label={`Delivered date for ${recipientOf(r)}`} className={INPUT} value={r.delivered_at ?? ""} onChange={(e) => void save(r, "delivered_at", e.target.value)} /></td>
                     <td className="whitespace-nowrap px-1 py-1">
+                      {r.lane === "creator" && r.item === "product" && !isDelivered(r) ? <Button type="button" size="sm" variant="outline" className="mr-1 h-7 text-xs" onClick={() => void copyRequest(r)}>Copy request</Button> : null}
+                      {r.client_added_at ? <span className="mr-1 text-xs text-muted-foreground" data-testid={`client-added-${r.id}`}>Client added it</span> : null}
                       {r.lane === "creator" && !isDelivered(r) ? <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => void confirmed(r)}>Creator confirmed received</Button> : null}
                       <Button type="button" variant="link" size="sm" className="h-auto p-0 pl-2 text-xs" aria-label={`Stop tracking the shipment to ${recipientOf(r)}`} onClick={() => void remove(r)}>Remove</Button>
                     </td>
