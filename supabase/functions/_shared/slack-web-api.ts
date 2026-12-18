@@ -87,6 +87,10 @@ export function createSlackWebApi(options: SlackWebApiOptions) {
     postMessage(channel: string, text: string) {
       return callOnce("chat.postMessage", { channel, text, unfurl_links: false, unfurl_media: false });
     },
+    /** conversations.replies: the messages of one thread. A read, so it is safe to repeat. */
+    replies(channel: string, threadTs: string) {
+      return callOnce("conversations.replies", { channel, ts: threadTs, limit: 20 });
+    },
     toJSON() {
       return { baseUrl: SLACK_API_BASE_URL };
     },
