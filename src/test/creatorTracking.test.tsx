@@ -41,7 +41,7 @@ vi.mock("@/features/home/OpenAssetPanel", () => ({
 import { answerConfirm } from "@/test/productionConfirm";
 import CreatorTrackingPage from "@/features/dashboard/CreatorTrackingPage";
 import {
-  COLUMNS, cellTone, cellValue, currentMonth, filterRows, footageLate, isNotGreen, isoDay, parseMonth, reminderChecked, sortRows, type TrackingRow,
+  COLUMNS, cellTone, cellValue, currentMonth, filterRows, footageLate, isNotGreen, isoDay, parseMonth, reminderChecked, sortRows, payeeName, withPayee, type TrackingRow,
 } from "@/features/dashboard/creatorTrackingModel";
 
 const dayOffset = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return isoDay(d); };
@@ -61,9 +61,9 @@ const ALL_GREEN: Partial<TrackingRow> = {
 };
 
 describe("creator tracking model", () => {
-  it("has Ellie's columns in her order, with Client, Asset and Creator frozen", () => {
+  it("has Ellie's columns in her order (plus the read-only Payee column, US-049), with Client, Asset and Creator frozen", () => {
     expect(COLUMNS.map((c) => c.label)).toEqual([
-      "Client", "Asset Name", "Creator", "Creator email", "Shipping address", "Contract Link", "Contract Start", "Contract Stage", "Gusto Status",
+      "Client", "Asset Name", "Creator", "Creator email", "Payee (contract and payment)", "Shipping address", "Contract Link", "Contract Start", "Contract Stage", "Gusto Status",
       "Theme", "Product", "Product tracking", "ETA", "Product stage", "Prop", "Prop Tracking", "Brief Sent", "Rolka upload link", "Upload Link", "Footage Due",
       "Footage received", "3 day", "1 day", "Today", "Status", "payment", "Completed",
     ]);
@@ -151,6 +151,17 @@ describe("Creator tracking page", () => {
     fireEvent.click(screen.getByLabelText("Not green only"));
     await waitFor(() => expect(screen.queryByTestId("tracking-row-green")).toBeNull());
     expect(screen.getByTestId("tracking-row-late")).toBeTruthy();
+  });
+
+  it("shows the payee on each row: LLC, else legal name, else the creator name (US-049)", async () => {
+    api.loadTracking.mockResolvedValue([
+      { ...LATE, payee_name: "Stone Media LLC" },
+      { ...GREEN, payee_name: "Done Creator" },
+    ]);
+    renderAt();
+    expect((await screen.findByTestId("payee-late")).textContent).toBe("Stone Media LLC");
+    expect(screen.getByTestId("payee-green").textContent).toBe("Done Creator");
+    expect(screen.getByRole("columnheader", { name: "Payee (contract and payment)" })).toBeTruthy();
   });
 
   it("picks out the row a calendar link names (?row=)", async () => {
@@ -405,5 +416,27 @@ describe("Creator tracking page", () => {
     api.loadTracking.mockResolvedValue([]);
     renderAt("?month=2026-04");
     expect(await screen.findByText("No creator rows in April 2026 for Brand A.")).toBeTruthy();
+  });
+});
+
+describe("payee name (US-049)", () => {
+  it("prefers the LLC, falls back to the legal name, then to the creator name", () => {
+    expect(payeeName({ legal_name: "Avery J Stone", llc_name: "Stone Media LLC" }, "Avery")).toBe("Stone Media LLC");
+    expect(payeeName({ legal_name: "Avery J Stone", llc_name: null }, "Avery")).toBe("Avery J Stone");
+    expect(payeeName({ legal_name: "Avery J Stone", llc_name: "   " }, "Avery")).toBe("Avery J Stone");
+    expect(payeeName({ legal_name: null, llc_name: null }, "Avery")).toBe("Avery");
+    expect(payeeName(null, "Avery")).toBe("Avery");
+    expect(payeeName(undefined, null)).toBeNull();
+  });
+
+  it("fills the payee on a loaded row", () => {
+    expect(withPayee(row("p1", { creator_name: "Avery", dashboard_creators: { legal_name: "Avery J Stone", llc_name: null } })).payee_name).toBe("Avery J Stone");
+    expect(withPayee(row("p2", { creator_name: "Blake" })).payee_name).toBe("Blake");
+  });
+
+  it("is a read-only column after the creator email", () => {
+    const i = COLUMNS.findIndex((c) => c.field === "payee_name");
+    expect(COLUMNS[i].kind).toBe("readonly");
+    expect(COLUMNS[i - 1].field).toBe("creator_email");
   });
 });

@@ -69,7 +69,7 @@ const BRANDS = [
   { slug: "studio", name: "Studio only", active: true, does_creators: false },
 ];
 const record = (extra: Partial<CreatorRecord> = {}): CreatorRecord => ({
-  ...creator("c1", "Avery Stone"), website: "avery.example.test", portfolio_url: null, shipping_address: "1 Test St", contact_notes: null,
+  ...creator("c1", "Avery Stone"), website: "avery.example.test", portfolio_url: null, shipping_address: "1 Test St", contact_notes: null, legal_name: null, llc_name: null,
   alcohol_ok: false, cbd_ok: false, thc_ok: false, family_inclusive_ok: true, import_notes: null, updated_at: "2026-01-01T00:00:00Z",
   categories: ["Beauty", "old free text"], ...extra,
 });
@@ -195,6 +195,25 @@ describe("Creator page", () => {
     expect(id).toBe("c1");
     expect(patch).toMatchObject({ location: "Boston", do_not_use_again: true, categories: ["Beauty", "old free text", "Skincare"], website: "avery.example.test" });
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+  });
+
+  it("has Legal name and LLC name fields and saves them, blank ones as nothing (US-049)", async () => {
+    renderDetail();
+    await screen.findByRole("region", { name: "Clients" });
+    expect((screen.getByLabelText("Legal name") as HTMLInputElement).value).toBe("");
+    fireEvent.change(screen.getByLabelText("Legal name"), { target: { value: "  Avery J Stone " } });
+    fireEvent.change(screen.getByLabelText("LLC name (if they contract through one)"), { target: { value: "Stone Media LLC" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(saveCreator).toHaveBeenCalledTimes(1));
+    expect(saveCreator.mock.calls[0][1]).toMatchObject({ legal_name: "Avery J Stone", llc_name: "Stone Media LLC" });
+  });
+
+  it("saves blank legal and LLC names as null", async () => {
+    renderDetail();
+    await screen.findByRole("region", { name: "Clients" });
+    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(saveCreator).toHaveBeenCalledTimes(1));
+    expect(saveCreator.mock.calls[0][1]).toMatchObject({ legal_name: null, llc_name: null });
   });
 
   it("refuses a scale outside 1 to 5 without writing", async () => {

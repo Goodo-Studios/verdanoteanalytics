@@ -480,3 +480,8 @@ verify_jwt = true
 # sweep); gated inside the function.
 [functions.shoot-calendar-sync]
 verify_jwt = false
+
+# US-054: Gmail drafts in the signed-in staff member's own Gmail. POST needs a staff login (checked inside);
+# the GET is Google's OAuth callback, which carries no login and is trusted only by its signed state.
+[functions.gmail-drafts]
+verify_jwt = false
