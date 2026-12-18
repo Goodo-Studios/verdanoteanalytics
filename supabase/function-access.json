@@ -385,6 +385,10 @@
       "class": "staff",
       "minRole": "builder"
     },
+    "gmail-drafts": {
+      "class": "staff",
+      "note": "US-054: makes Gmail drafts in the signed-in staff member's own Gmail (never sends). POST needs a builder or employee login; the service role is refused. The GET is Google's OAuth callback and is trusted only by its HMAC-signed state. Needs GOOGLE_GMAIL_CLIENT_ID, GOOGLE_GMAIL_CLIENT_SECRET and GMAIL_TOKEN_KEY."
+    },
     "shoot-calendar-sync": {
       "class": "staff",
       "note": "US-040: keeps one Google Calendar event per shoot. A staff login syncs one shoot after an edit; the service role (cron every 10 minutes) runs the sweep. Does nothing without the four GOOGLE_CALENDAR_* secrets and the outbound_switches row shoot_calendar_sync turned on. Only changes or deletes events that carry its own fingerprint key."

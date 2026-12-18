@@ -28,6 +28,7 @@ import { activeBoard, boardState } from "./approvalBoardsModel";
 import { addActors, applyActorVotes, createCastingLink, loadActorOptions, loadCasting, removeCasting, revokeCastingLink, updateCasting, type CastingData, type CastingPatch } from "./castingApi";
 import { addableActors, castingBoardStages, castingUrl, groupCastings, sortCastings, splitActorVotes, stageCounts, type ActorOption, type CastingRow } from "./castingModel";
 import { ACTOR_STAGES, actorStageLabel } from "./rosterModel";
+import { DraftEmailsDialog } from "./DraftEmailsDialog";
 import { errorText, formatDay, type AppUser } from "./model";
 
 const DRAG_TYPE = "application/x-verdanote-casting";
@@ -64,6 +65,10 @@ export default function CastingPage() {
   const [showClosed, setShowClosed] = useState(false);
   const [view, setView] = useState<"list" | "board">("list");
   const [toAdd, setToAdd] = useState("");
+  // US-054: actors ticked for an availability check.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [availabilityOpen, setAvailabilityOpen] = useState(false);
+  const togglePicked = (actorId: string, on: boolean) => setPicked((s) => { const n = new Set(s); if (on) n.add(actorId); else n.delete(actorId); return n; });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -149,6 +154,7 @@ export default function CastingPage() {
       <li key={r.id} draggable={!busy} data-testid={`casting-card-${r.id}`} aria-label={`${name}, ${actorStageLabel(r.stage)}`}
         className="cursor-grab rounded-md border bg-card p-2 text-xs active:cursor-grabbing"
         onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, r.id); e.dataTransfer.setData("text/plain", r.id); e.dataTransfer.effectAllowed = "move"; }}>
+        <label className="float-right"><input type="checkbox" aria-label={`Select ${name} for availability check`} checked={picked.has(r.actor_id)} onChange={(e) => togglePicked(r.actor_id, e.target.checked)} /></label>
         <Link to={`${prefix}/actors/${r.actor_id}`} className="font-medium underline">{name}</Link>
         <div className="text-muted-foreground">{[r.actors?.gender, ...(r.actors?.age_range ?? [])].filter(Boolean).join(" · ")}</div>
         {r.actors?.do_not_use_again && <span className="rounded bg-muted px-1 font-medium">Do not use</span>}
@@ -159,6 +165,13 @@ export default function CastingPage() {
   };
 
   const columns: DataColumn<CastingRow>[] = [
+    {
+      key: "pick",
+      header: "Select",
+      srOnlyHeader: true,
+      className: "w-8",
+      cell: (r) => <input type="checkbox" aria-label={`Select ${r.actors?.name ?? r.id} for availability check`} checked={picked.has(r.actor_id)} onChange={(e) => togglePicked(r.actor_id, e.target.checked)} />,
+    },
     {
       key: "actor",
       header: "Actor",
@@ -214,6 +227,17 @@ export default function CastingPage() {
         Clients open this link on Verdanote with no login. Revoke stops it at once, and answers show here as they come in.
       </p>
       {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+      <DraftEmailsDialog
+        open={availabilityOpen}
+        onClose={() => setAvailabilityOpen(false)}
+        kind="availability"
+        title="Availability check"
+        actorIds={[...picked]}
+        clientSlug={brand}
+        initialShared={{ client: brandName ?? "" }}
+        returnPath={`${window.location.pathname}${window.location.search}`}
+        onCreated={(n) => { setNotice(`${n} availability draft${n === 1 ? "" : "s"} created in Gmail.`); setPicked(new Set()); }}
+      />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       {!brand ? <PickClientPrompt what="its castings" /> : loadError ? (
@@ -228,7 +252,8 @@ export default function CastingPage() {
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <SelectField label="Actor to add" hideLabel value={toAdd} onChange={(e) => setToAdd(e.target.value)} placeholder="Add an actor from the roster..." options={addable.map((a) => ({ value: a.id, label: a.name }))} />
             <Button type="button" size="sm" variant="outline" disabled={busy || !toAdd} onClick={() => { const id = toAdd; setToAdd(""); void run(async () => { await addActors(brand, [id]); return `${actors.find((a) => a.id === id)?.name ?? "Actor"} added to ${brandName} as Sourced.`; }); }}>Add</Button>
-            <label><input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} /> Show declined and passed</label>
+            <Button type="button" size="sm" variant="outline" disabled={busy || picked.size === 0} onClick={() => setAvailabilityOpen(true)}>Availability check{picked.size ? ` (${picked.size})` : ""}</Button>
+            <label><input type="checkbox" checked={showClosed}onChange={(e) => setShowClosed(e.target.checked)} /> Show declined and passed</label>
             <div role="group" aria-label="View" className="ml-auto flex gap-1">
               {(["board", "list"] as const).map((v) => (
                 <Button key={v} type="button" size="sm" variant={view === v ? "secondary" : "outline"} aria-pressed={view === v} onClick={() => setView(v)}>{v === "board" ? "Board" : "List"}</Button>
