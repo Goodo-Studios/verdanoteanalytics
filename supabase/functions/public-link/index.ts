@@ -33,6 +33,7 @@ import { castVote, getBoard, getPhoto, validTokenMisses, type BoardKind } from "
 import { getCallSheet, getLocationBoard, getTalentPage, tickShot } from "../_shared/public-sheet.ts";
 import { getAssetBrief } from "../_shared/public-brief.ts";
 import { getShipment, setShipment } from "../_shared/public-shipment.ts";
+import { getCreatorNeeds, setCreatorNeeds } from "../_shared/public-creator-needs.ts";
 
 const BOARD_TYPES: Record<string, BoardKind> = { approval: "approval", casting: "casting", strategist: "strategist" };
 
@@ -52,14 +53,14 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
   const type = typeof body.type === "string" ? body.type : "";
   const action = typeof body.action === "string" ? body.action : "";
   const kind = BOARD_TYPES[type];
-  const isWrite = action === "vote" || action === "tick" || (type === "shipment" && action === "set");
+  const isWrite = action === "vote" || action === "tick" || (type === "shipment" && action === "set") || (type === "creator-needs" && action === "set");
   const readOnlyType = type === "location" || type === "brief" || type === "talent";
   const validAction = type === "call-sheet"
     ? action === "get" || action === "tick"
-    : type === "shipment"
+    : type === "shipment" || type === "creator-needs"
       ? action === "get" || action === "set"
       : readOnlyType ? action === "get" : !!kind && ["get", "vote", "photo"].includes(action);
-  if ((!kind && !readOnlyType && type !== "call-sheet" && type !== "shipment") || !validAction) return jsonResponse({ error: "bad_request" }, 400);
+  if ((!kind && !readOnlyType && type !== "call-sheet" && type !== "shipment" && type !== "creator-needs") || !validAction) return jsonResponse({ error: "bad_request" }, 400);
 
   const ip = await clientKey(req);
   const tokenHash = await hashToken(body.token);
@@ -79,6 +80,8 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
     else if (type === "call-sheet") res = await getCallSheet(db, tokenHash, countOpen);
     else if (type === "brief") res = await getAssetBrief(db, tokenHash, countOpen);
     else if (type === "talent") res = await getTalentPage(db, tokenHash, countOpen);
+    else if (type === "creator-needs" && action === "set") res = await setCreatorNeeds(db, tokenHash, body);
+    else if (type === "creator-needs") res = await getCreatorNeeds(db, tokenHash, body);
     else if (type === "shipment" && action === "set") res = await setShipment(db, tokenHash, body);
     else if (type === "shipment") res = await getShipment(db, tokenHash);
     else if (action === "get") res = await getBoard(db, kind, tokenHash, countOpen);

@@ -67,6 +67,8 @@ interface FakeOpts {
   probe?: string;
   /** Extra keys on the public_shipment_get answer. */
   shipment?: Record<string, unknown>;
+  /** Answer of public_creator_needs_set. */
+  needsSet?: string;
   /** Answer of public_shipment_set. */
   shipmentSet?: string;
   /** What the strategist board says about whether the client approves creators. */
@@ -157,6 +159,15 @@ function fakeDb(opts: FakeOpts = {}) {
         if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
         return Promise.resolve({ data: { status: "ok", client_name: "Glow Co", item: "product", tracking_number: null, carrier: null, shipment_status: "No tracking yet", delivered: false,
           creator_name: "LEAK", shipping_address: "LEAK", client_token: "LEAK", ...(opts.shipment ?? {}) }, error: null });
+      }
+      if (name === "public_creator_needs_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({ data: { status: "ok", client_name: "Glow Co", answered: true, creators_count: 3, creator_type: "moms", must_haves: null, kids_on_camera: true, alcohol: false, other_disclosures: null,
+          client_slug: "LEAK", token: "LEAK" }, error: null });
+      }
+      if (name === "public_creator_needs_set") {
+        return Promise.resolve({ data: opts.needsSet ?? "ok", error: null });
       }
       if (name === "public_shipment_set") {
         return Promise.resolve({ data: opts.shipmentSet ?? "ok", error: null });
@@ -711,4 +722,44 @@ Deno.test("shipment: a wrong link is 404, a bad action 400, and the board action
   assertEquals((await mod.handler(req({ type: "shipment", action: "vote", token: TOKEN }), fakeDb())).status, 400);
   assertEquals((await mod.handler(req({ type: "shipment", action: "photo", token: TOKEN }), fakeDb())).status, 400);
   assertEquals((await mod.handler(req({ type: "shipment", action: "get", token: "short" }), fakeDb())).status, 404);
+});
+
+// US-048: the monthly creator needs form.
+Deno.test("creator needs get: only the client name, month and saved answers pass on", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "creator-needs", action: "get", token: TOKEN, month: "2027-01" }), db);
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  assert(!text.includes("LEAK"));
+  assertEquals(JSON.parse(text), { client_name: "Glow Co", month: "2027-01", answered: true, creators_count: 3, creator_type: "moms", must_haves: null, kids_on_camera: true, alcohol: false, other_disclosures: null });
+  const call = db.calls.find((c) => c.name === "public_creator_needs_get")!;
+  assertEquals(call.args.p_token_hash, await sha256Hex(TOKEN));
+  assert(!JSON.stringify(db.calls).includes(TOKEN));
+});
+
+Deno.test("creator needs: a bad month is 400 before the database, a wrong link 404", async () => {
+  const db = fakeDb();
+  assertEquals((await mod.handler(req({ type: "creator-needs", action: "get", token: TOKEN, month: "January" }), db)).status, 400);
+  assertEquals((await mod.handler(req({ type: "creator-needs", action: "get", token: TOKEN }), db)).status, 400);
+  assert(!db.calls.some((c) => c.name === "public_creator_needs_get"));
+  assertEquals((await mod.handler(req({ type: "creator-needs", action: "get", token: TOKEN, month: "2027-01" }), fakeDb({ status: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "creator-needs", action: "vote", token: TOKEN, month: "2027-01" }), fakeDb())).status, 400);
+});
+
+Deno.test("creator needs set: sends the answers, counts as a write, refuses a bad count", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "creator-needs", action: "set", token: TOKEN, month: "2027-01", creators_count: 3, creator_type: "moms", kids_on_camera: true, answered_by: "Sam" }), db);
+  assertEquals(res.status, 200);
+  const call = db.calls.find((c) => c.name === "public_creator_needs_set")!;
+  assertEquals(call.args.p_creators_count, 3);
+  assertEquals(call.args.p_kids, true);
+  assertEquals(call.args.p_alcohol, false);
+  assertEquals(call.args.p_answered_by, "Sam");
+  const bad = fakeDb();
+  assertEquals((await mod.handler(req({ type: "creator-needs", action: "set", token: TOKEN, month: "2027-01", creators_count: 99 }), bad)).status, 400);
+  assertEquals((await mod.handler(req({ type: "creator-needs", action: "set", token: TOKEN, month: "2027-01", creators_count: "3" }), bad)).status, 400);
+  assert(!bad.calls.some((c) => c.name === "public_creator_needs_set"));
+  assertEquals((await mod.handler(req({ type: "creator-needs", action: "set", token: TOKEN, month: "2027-01", creators_count: 2 }), fakeDb({ needsSet: "not_found" }))).status, 404);
+  const limited = await mod.handler(req({ type: "creator-needs", action: "set", token: TOKEN, month: "2027-01", creators_count: 1 }), fakeDb({ limited: ["write:"] }));
+  assertEquals(limited.status, 429);
 });
