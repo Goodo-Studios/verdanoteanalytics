@@ -29,6 +29,7 @@ import { PropReturnsDue } from "./PropReturnsDue";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import { AssetStatusChip } from "@/features/home/AssetStatusChip";
 import { useAssetStatuses } from "@/hooks/useTaskStatuses";
+import { footageSyncText, useShootFootageLogs } from "@/hooks/useShootFootageLog";
 import {
   addPicked,
   assetLabel,
@@ -367,6 +368,9 @@ export default function ProductionCalendarPage() {
   // US-023: each linked asset shows its current ClickUp status, re-read every minute.
   const assetIds = useMemo(() => (data?.shoots ?? []).flatMap((s) => (s.shoot_assets ?? []).map((a) => a.clickup_task_id)), [data]);
   const { data: assetStatuses, refetch: refetchAssetStatuses } = useAssetStatuses(assetIds);
+  // US-024: what the Footage uploaded button did on each shoot, and where its ClickUp write stands.
+  const footageShootIds = useMemo(() => (data?.shoots ?? []).filter((s) => (s.shoot_assets ?? []).length > 0).map((s) => s.id), [data]);
+  const { data: footageLogs, refetch: refetchFootageLogs } = useShootFootageLogs(footageShootIds);
   const shownDays = view === "list" ? days : days.filter(([d]) => d === (view === "day" ? day : pickedDay));
   const startAdd = (date: string) => { setAddDate(date); setAdding(true); setError(null); setNotice(null); };
 
@@ -390,12 +394,13 @@ export default function ProductionCalendarPage() {
     void run(async () => {
       const result = await markFootageUploaded(shoot);
       if (result.advanced) void refetchAssetStatuses();
+      void refetchFootageLogs();
       return [
         result.advanced
-          ? `Moved ${result.advanced} ${result.advanced === 1 ? "asset" : "assets"} to Editing. ClickUp sync is queued.`
-          : "No assets moved to Editing.",
+          ? `Moved ${result.advanced} ${result.advanced === 1 ? "asset" : "assets"} to ready for editing queue. ClickUp sync is queued.`
+          : "No assets moved.",
         result.already_recorded ? `Already recorded: ${result.already_recorded}.` : "",
-        result.unchanged ? `Outside Production: ${result.unchanged}.` : "",
+        result.unchanged ? `Not in Production, left as they are: ${result.unchanged}.` : "",
         result.unavailable ? `Check client, asset access or ClickUp status setup for ${result.unavailable} linked ${result.unavailable === 1 ? "asset" : "assets"}.` : "",
       ].filter(Boolean).join(" ");
     });
@@ -556,6 +561,20 @@ export default function ProductionCalendarPage() {
                   </div>
                   {(s.shoot_assets ?? []).some((asset) => asset.client_slug === s.client_slug) && (
                     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => recordFootage(s)}>Footage uploaded</Button>
+                  )}
+                  {(footageLogs?.get(s.id) ?? []).length > 0 && (
+                    <ul className="mt-1 space-y-0.5 text-xs" data-testid={`footage-log-${s.id}`} aria-label="Footage uploaded log">
+                      {(footageLogs?.get(s.id) ?? []).map((row) => {
+                        const sync = footageSyncText(row);
+                        return (
+                          <li key={row.clickupTaskId}>
+                            <span className="font-medium">{row.assetName ?? row.clickupTaskId}</span>
+                            {`: ${row.fromStatus} to ${row.toStatus}, ${new Date(row.recordedAt).toLocaleString()}, from the Footage uploaded button. `}
+                            <span className={sync.failed ? "font-semibold text-destructive" : "text-muted-foreground"}>{sync.text}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
                   {editingShoot === s.id && (
                     <ShootEditor initial={shootToForm(s)} title="Edit shoot" busy={busy} brands={brands} linkedLocation={location} fixedClient shootId={s.id} confirmed={confirmed} clientName={clientName} onSave={(f) => saveShoot(f, s.id)} onCancel={() => setEditingShoot(null)} />
