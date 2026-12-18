@@ -90,6 +90,11 @@ export function callSheetUrl(token: string): string {
   return publicLinkUrl("call-sheet", token);
 }
 
+/** US-055: one talent person's own page of a call sheet. It opens on this site. */
+export function talentPageUrl(token: string): string {
+  return publicLinkUrl("talent", token);
+}
+
 /** The sheet shown for a shoot: the live one, else the newest revoked one. */
 export function currentSheet(s: SheetShoot): CallSheet | null {
   const sorted = [...s.call_sheets].sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -312,6 +317,8 @@ export function talentEmail(
   client: string,
   assets: ShootAsset[],
   briefTokens?: ReadonlyMap<string, string>,
+  /** The person's own page (US-055). The whole call sheet link is never sent to talent: it names crew and other talent. */
+  talentToken?: string | null,
 ): string {
   const gap = "not set yet";
   const date = fmtDate(shoot.shoot_date, gap);
@@ -337,7 +344,7 @@ export function talentEmail(
     `Wardrobe: ${entry?.wardrobe?.trim() || gap}`,
     `Person number: ${entry?.person_number ?? gap}`,
     ...(briefs.length ? ["Brief links:", ...briefs] : [`Brief links: ${gap}`]),
-    `Call sheet: ${sheet.revoked ? "link revoked" : callSheetUrl(sheet.token)}`,
+    `Your page (stays up to date): ${sheet.revoked ? "link revoked" : talentToken ? talentPageUrl(talentToken) : gap}`,
     "",
     `Invoice (fill this out after the shoot): ${invoiceFormLink()}`,
     "",

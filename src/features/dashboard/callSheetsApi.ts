@@ -105,6 +105,13 @@ export async function removeTalentLine(sheetId: string, assignmentId: string): P
   await unwrap(db.rpc("remove_call_sheet_talent_entry", { p_call_sheet_id: sheetId, p_actor_assignment_id: assignmentId }));
 }
 
+/** US-055: the token of one talent person's own page on a call sheet; made the first time it is asked for. */
+export async function ensureTalentLink(sheetId: string, assignmentId: string): Promise<string> {
+  const token = await unwrapOne(db.rpc<string>("ensure_call_sheet_talent_link", { p_call_sheet_id: sheetId, p_actor_assignment_id: assignmentId }));
+  if (!token) throw new DashboardError({ message: "The talent link was not made." });
+  return token;
+}
+
 // ------------------------------------------------------------------ live call sheet (US-009 to US-014)
 // The shot list, scripts, notes log and role notes are written straight to their tables under the
 // staff row rules (migration 20261221073001). One location box and a talent person's number and
