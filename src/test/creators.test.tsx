@@ -30,6 +30,7 @@ vi.mock("@/features/dashboard/rosterApi", () => ({
   createCreator: (...a: unknown[]) => createCreator(...a),
 }));
 const loadCreatorShipments = vi.fn();
+vi.mock("@/features/dashboard/creatorNeedsApi", () => ({ loadNeeds: () => Promise.resolve([]), ensureNeedsLink: () => Promise.resolve("tok") }));
 vi.mock("@/features/dashboard/creatorShipmentLogApi", () => ({ loadCreatorShipments: (...a: unknown[]) => loadCreatorShipments(...a) }));
 vi.mock("@/features/dashboard/api", () => ({
   DashboardError: class extends Error { code?: string },

@@ -160,7 +160,10 @@ INSERT INTO allow
     'set_call_sheet_location_field', 'set_call_sheet_talent_section',
     -- US-047: a product shipment's no-login add-tracking link (20261222110001). Refuses anyone who is
     -- not builder or employee; tested in client_tracking_links_test.sql.
-    'shipment_tracking_client_link'
+    'shipment_tracking_client_link',
+    -- US-048: a client's no-login creator needs form link (20261222120001). Refuses anyone who is not
+    -- builder or employee; tested in creator_needs_test.sql.
+    'creator_needs_link'
   ]);
 
 -- SECURITY DEFINER functions in public (extension functions excluded).
