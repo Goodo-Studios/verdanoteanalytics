@@ -6,7 +6,7 @@
 // the database sets that follow-up date when the delivery is recorded
 // (set_creator_assignment_delivery). Pure helpers only.
 
-import { extractTracking } from "@/lib/carrierTracking";
+import { extractTracking, lookupLink } from "@/lib/carrierTracking";
 
 export const FOOTAGE_DUE_DAYS = 5;
 export const CARRIER_SUGGESTIONS = ["UPS", "FedEx", "USPS", "DHL", "Amazon"] as const;
@@ -126,7 +126,7 @@ export function trackingUrl(carrier: string | null, tracking: string | null): st
   if (!tracking?.trim()) return null;
   const build = carrier ? TRACKING[carrier.toLowerCase().replace(/[^a-z0-9]/g, "")] : undefined;
   if (build) return build(encodeURIComponent(tracking.trim()));
-  return extractTracking(tracking)[0]?.url ?? null;
+  return extractTracking(tracking)[0]?.url ?? lookupLink(tracking)?.url ?? null;
 }
 
 /** The carrier to show: as typed, else detected from the number. */

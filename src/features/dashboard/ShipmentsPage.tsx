@@ -129,6 +129,7 @@ function ShipmentCalendar({ rows, clientName }: { rows: ShipmentRow[]; clientNam
 }
 
 export default function ShipmentsPage() {
+  const [watching, setWatching] = useState(false);
   const prefix = useRolePrefix();
   const [today] = useState(() => todayValue(new Date()));
   const [data, setData] = useState<ShipmentsData | null>(null);
@@ -346,8 +347,8 @@ export default function ShipmentsPage() {
         <Button type="button" size="sm" variant="outline" onClick={() => { setEditing("new"); setError(null); setNotice(null); }}>Add studio shipment</Button>
       ))}
 
-      {view === "table" && <ShipmentWatchPanel />}
-      {view === "table" && <ShipmentTrackingSection lane={filters.lane === "creators" ? "creator" : "studio"} brands={brands} studio={data?.studio ?? []} clientName={clientName} />}
+      {view === "table" && <ShipmentWatchPanel onConfigured={setWatching} />}
+      {view === "table" && <ShipmentTrackingSection showCarrierErrors={watching} lane={filters.lane === "creators" ? "creator" : "studio"} brands={brands} studio={data?.studio ?? []} clientName={clientName} />}
 
       <FilterBar search={{ value: filters.search, onChange: (v) => set({ search: v }), label: "Search shipments", placeholder: "Search recipient, contents, carrier, tracking, notes" }}>
         <SelectField label="Client filter" hideLabel value={filters.client} onChange={(e) => set({ client: e.target.value })} placeholder="Every client" options={laneClients.map((c) => ({ value: c, label: clientName(c) }))} />

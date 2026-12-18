@@ -453,6 +453,20 @@ describe("Creator tracking page", () => {
     expect(link.textContent).toBe("USPS");
     expect(link.getAttribute("href")).toBe("https://tools.usps.com/go/TrackConfirmAction?tLabels=9400111899223344556677");
     expect(screen.queryByTestId("track-trk-prop_tracking")).toBeNull();
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("sends a tracking number in an unknown format to the free universal lookup, in a new tab (US-022 decision)", async () => {
+    api.loadTracking.mockResolvedValue([row("odd", { creator_name: "Odd Creator", product_tracking: "ZZ99887766554433", prop_tracking: "regional ZZ11223344556677" })]);
+    renderAt();
+    await screen.findByTestId("tracking-row-odd");
+    for (const [field, n] of [["product_tracking", "ZZ99887766554433"], ["prop_tracking", "ZZ11223344556677"]]) {
+      const link = within(screen.getByTestId(`track-odd-${field}`)).getByRole("link");
+      expect(link.getAttribute("href")).toBe(`https://t.17track.net/en#nums=${n}`);
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    }
   });
 
   it("shows an empty month plainly", async () => {

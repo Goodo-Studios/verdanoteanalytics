@@ -80,6 +80,19 @@ export function trackingLink(number: string | null | undefined, carrier?: string
   return { number: n, carrier: c, url: build ? build(encodeURIComponent(n)) : universalTrackingUrl(n) };
 }
 
+/**
+ * Like trackingLink, but never leaves a typed number as plain text: a number whose format we do not
+ * recognise (or a short one) still gets the free universal lookup page. Blank text and text with no
+ * digit at all ("N/A", "Delivered") or under 4 characters give null.
+ */
+export function lookupLink(number: string | null | undefined, carrier?: string | null): TrackingLink | null {
+  const direct = trackingLink(number, carrier);
+  if (direct) return direct;
+  const n = (number ?? "").trim();
+  if (n.length < 4 || !/\d/.test(n)) return null;
+  return { number: n, carrier: knownCarrier(carrier), url: universalTrackingUrl(n) };
+}
+
 const URL_KEYS = ["qtc_tLabels1", "tLabels", "trknbr", "tracknum", "tracknumbers", "tracking-id", "trackingNumber", "number", "nums", "id"];
 
 function fromUrl(text: string): TrackingLink[] {

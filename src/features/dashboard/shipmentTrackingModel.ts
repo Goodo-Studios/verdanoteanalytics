@@ -3,7 +3,7 @@
 // creator tracking row writes that row's product (or prop) tracking, ETA and stage (a database
 // trigger does it). Pure helpers only; reads and writes are in shipmentTrackingApi.ts.
 
-import { KNOWN_CARRIERS, trackingLink, type TrackingLink } from "@/lib/carrierTracking";
+import { KNOWN_CARRIERS, lookupLink, type TrackingLink } from "@/lib/carrierTracking";
 import { publicLinkUrl } from "@/features/public-links/publicLinkApi";
 
 /** Carriers that can be set by hand; left empty, the carrier is worked out from the number. */
@@ -116,7 +116,7 @@ export function trackedValue(field: TrackedField, raw: string): string | null {
 
 /** The tracking link: the carrier set by hand (unless "Other"), else detected from the number, else a universal lookup. */
 export function shipmentLink(r: Pick<TrackedShipment, "carrier" | "tracking_number">): TrackingLink | null {
-  return trackingLink(r.tracking_number, r.carrier === "Other" ? null : r.carrier);
+  return lookupLink(r.tracking_number, r.carrier === "Other" ? null : r.carrier);
 }
 
 // ---------------------------------------------------------------- client tracking link (US-047)
