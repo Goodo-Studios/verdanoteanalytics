@@ -28,6 +28,38 @@ describe("intake config", () => {
     expect(new Set(keys).size).toBe(keys.length);
     for (const f of ALL_INTAKE_FIELDS.filter((x) => x.type === "select")) expect((f.options ?? []).length).toBeGreaterThan(1);
   });
+
+  it("keeps every key the first release stored answers under", () => {
+    const keys = ALL_INTAKE_FIELDS.map((f) => f.key);
+    for (const k of ["location_type", "location_must_haves", "location_address", "talent_spec", "talent_skills", "talent_pets", "hours_needed", "props", "wardrobe", "special_requests", "product", "product_quantity",
+      "vibe", "mood", "references", "shot_list", "deliverables", "aspect_ratios", "schedule_constraints"]) expect(keys).toContain(k);
+  });
+
+  it("covers what Chloe and Ricky asked for on the call, in the order they asked", () => {
+    const chloe = INTAKE_FORM[0].fields.map((f) => f.key);
+    const ricky = INTAKE_FORM[1].fields.map((f) => f.key);
+    for (const k of ["talent_gender", "talent_age", "talent_count", "talent_skills", "talent_pets", "location_type", "location_must_haves", "hours_needed", "props", "wardrobe", "special_requests", "product", "product_quantity", "tentative_date", "talent_block"]) expect(chloe).toContain(k);
+    for (const k of ["vibe", "visuals", "mood", "references", "shot_list", "deliverables", "aspect_ratios", "location_look", "schedule_constraints", "gear_requests", "crew_requests"]) expect(ricky).toContain(k);
+    // Chloe: location, then talent, then hours, then props, then special requests.
+    const order = ["location_type", "talent_gender", "hours_needed", "props", "special_requests"].map((k) => chloe.indexOf(k));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // Ricky: the look first, then shots, then deliverables, then schedule.
+    const lookFirst = ["vibe", "mood", "shot_list", "deliverables", "schedule_constraints"].map((k) => ricky.indexOf(k));
+    expect(lookFirst).toEqual([...lookFirst].sort((a, b) => a - b));
+  });
+
+  it("gives every question a short plain hint and marks both lists as drafts", () => {
+    for (const f of ALL_INTAKE_FIELDS) {
+      expect(f.help, f.key).toBeTruthy();
+      expect((f.help ?? "").length, f.key).toBeLessThanOrEqual(200);
+      expect(f.help, f.key).not.toContain("\u2014");
+    }
+    expect(INTAKE_FORM.every((s) => s.draft === true)).toBe(true);
+  });
+
+  it("has a select label that is safe to use as a pattern for every required select", () => {
+    for (const f of ALL_INTAKE_FIELDS.filter((x) => x.required && x.type === "select")) expect(f.label).toMatch(/^[A-Za-z ]+$/);
+  });
 });
 
 describe("intake status", () => {
@@ -113,6 +145,9 @@ describe("PreProPage", () => {
     expect(screen.getByTestId("prepro-missing").textContent).toContain("Deliverables");
     expect(within(view).getAllByText("Missing").length).toBeGreaterThan(0);
     expect(screen.getByTestId("prepro-shoot-s2").textContent).toContain("not started");
+    // Both lists are drafts until Chloe and Ricky confirm them, and the page says so.
+    expect(within(view).getByText("Draft: Chloe to confirm")).toBeTruthy();
+    expect(within(view).getByText("Draft: Ricky to confirm")).toBeTruthy();
   });
 
   it("edits the form, saves every answer and clears the red marker when complete", async () => {
