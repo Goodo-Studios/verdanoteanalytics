@@ -177,27 +177,43 @@ function ProductLookup({ clientSlug, products, onOpen }: { clientSlug: string; p
   const [rows, setRows] = useState<ProductHistoryRow[] | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [picked, setPicked] = useState("");
   const query = term.trim().toLowerCase();
+  const choices = productsForClient(products ?? [], clientSlug);
   const names = new Set(productsForClient(products ?? [], clientSlug, true).map((item) => item.name.toLowerCase()));
-  const matches = (rows ?? []).filter((row) => query ? row.product?.toLowerCase().includes(query)
+  const matches = (rows ?? []).filter((row) => picked ? row.product?.trim().toLowerCase() === picked.toLowerCase()
+    : query ? row.product?.toLowerCase().includes(query)
     : row.product?.trim() && !names.has(row.product.trim().toLowerCase()));
+  const fetchRows = async () => {
+    setLoading(true);
+    setError(false);
+    try {
+      setRows(await loadProductHistory(clientSlug));
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  };
   return (
     <div className="space-y-2">
       <form className="flex flex-wrap gap-2" onSubmit={async (event) => {
         event.preventDefault();
         if (loading || (!query && !products)) return;
-        setLoading(true);
-        setError(false);
-        try {
-          setRows(await loadProductHistory(clientSlug));
-        } catch {
-          setError(true);
-        } finally {
-          setLoading(false);
-        }
+        setPicked("");
+        await fetchRows();
       }}>
+        <select aria-label="Product filter" className="h-8 rounded border px-2 text-sm" disabled={!products || loading} value={picked}
+          onChange={async (event) => {
+            setPicked(event.target.value);
+            setTerm("");
+            if (event.target.value && !rows) await fetchRows();
+          }}>
+          <option value="">Filter by product</option>
+          {choices.map((item) => <option key={item.id} value={item.name}>{item.name}</option>)}
+        </select>
         <input type="search" aria-label="Product across all months" placeholder="Product across all months"
-          className="h-8 rounded border px-2 text-sm" value={term} onChange={(event) => setTerm(event.target.value)} />
+          className="h-8 rounded border px-2 text-sm" value={term} onChange={(event) => { setTerm(event.target.value); setPicked(""); }} />
         <Button type="submit" size="sm" variant="outline" disabled={loading || (!query && !products)}>
           {loading ? "Searching…" : query ? "Search products" : "Review unmatched products"}
         </Button>
@@ -205,10 +221,10 @@ function ProductLookup({ clientSlug, products, onOpen }: { clientSlug: string; p
       {error && <p role="alert">Could not load product history. Try again.</p>}
       {!loading && !error && rows && (
         <div className="max-h-52 overflow-auto text-sm">
-          <p>{matches.length} {query ? "matching" : "unmatched"} {matches.length === 1 ? "row" : "rows"} across all months <button type="button" className="underline" onClick={() => setRows(null)}>Close</button></p>
+          <p>{matches.length} {picked || query ? "matching" : "unmatched"} {matches.length === 1 ? "row" : "rows"} across all months <button type="button" className="underline" onClick={() => { setRows(null); setPicked(""); }}>Close</button></p>
           {matches.map((row) => (
             <button key={row.id} type="button" className="block w-full border-b py-2 text-left underline"
-              onClick={() => { setTerm(""); setRows(null); onOpen(row); }}>
+              onClick={() => { setTerm(""); setPicked(""); setRows(null); onOpen(row); }}>
               {[monthLabel(row.month), row.creator_name, row.asset_name, row.product, row.product_stage || "Shipping status unknown"].filter(Boolean).join(" · ")}
             </button>
           ))}

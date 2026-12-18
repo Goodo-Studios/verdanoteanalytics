@@ -306,6 +306,24 @@ describe("Creator tracking page", () => {
     expect(await screen.findByTestId("tracking-row-late")).toHaveAttribute("data-focused", "true");
   });
 
+  it("filters by a product picked from the client's list, across every month", async () => {
+    inventory.loadClientProducts.mockResolvedValue([
+      { id: "p1", client_slug: "brandA", name: "Velvet blanket", active: true },
+      { id: "p2", client_slug: "brandA", name: "Cotton throw", active: true },
+    ]);
+    api.loadProductHistory.mockResolvedValue([
+      { ...LATE, month: "2026-09", product: "velvet blanket " },
+      { ...GREEN, month: "2026-11", product: "Cotton throw" },
+    ]);
+    renderAt("?month=2026-12");
+    const filter = await screen.findByLabelText("Product filter");
+    await waitFor(() => expect(filter).not.toBeDisabled());
+    fireEvent.change(filter, { target: { value: "Velvet blanket" } });
+    expect(await screen.findByText(/September 2026 · Late Creator/)).toBeInTheDocument();
+    expect(screen.queryByText(/November 2026/)).toBeNull();
+    expect(screen.getByText(/1 matching row across all months/)).toBeInTheDocument();
+  });
+
   it("filters by status", async () => {
     api.loadTracking.mockResolvedValue([LATE, GREEN]);
     renderAt();
