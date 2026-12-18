@@ -75,7 +75,7 @@ INSERT INTO allow
     'cast_actor_onto_shoot', 'claim_ad_code', 'claim_and_save_ad_name', 'confirm_actor_for_shoot',
     -- US-055: staff-only talent page links. Both refuse anyone who is not builder or employee (42501).
     'ensure_call_sheet_talent_link', 'set_call_sheet_talent_link_revoked',
-    'create_call_sheet', 'create_client', 'create_crew_member', 'create_location', 'mark_shoot_footage_uploaded',
+    'create_call_sheet', 'create_client', 'create_crew_member', 'create_location', 'mark_shoot_footage_uploaded', 'shoot_footage_log',
     'create_prop', 'create_shoot', 'create_shoot_schedule_block',
     'create_studio_shipment', 'delete_location', 'goodo_os_user_role_mapping',
     'replay_job', 'resolve_job_manually', 'cancel_queued_job', 'record_alert_exception', 'delete_prop', 'delete_shoot',

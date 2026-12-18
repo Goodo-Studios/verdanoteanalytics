@@ -47,6 +47,11 @@ vi.mock("@/hooks/useTaskStatuses", () => ({
     return { data: new Map([["cu-b1", { clickupTaskId: "cu-b1", status: "shooting client", name: "Shooting Client", color: "#f8ae00", stuck: false }]]), refetch: assetStatusIds.refetch };
   },
 }));
+const footageLogs = vi.hoisted(() => ({ rows: new Map<string, unknown[]>(), refetch: vi.fn() }));
+vi.mock("@/hooks/useShootFootageLog", async (orig) => ({
+  ...(await orig<typeof import("@/hooks/useShootFootageLog")>()),
+  useShootFootageLogs: () => ({ data: footageLogs.rows, refetch: footageLogs.refetch }),
+}));
 vi.mock("@/features/home/TaskSidePanel", () => ({
   TaskSidePanel: ({ task, onClose }: { task: { title: string } | null; onClose: () => void }) =>
     task ? <div data-testid="task-panel">{task.title}<button type="button" onClick={onClose}>Close panel</button></div> : null,
@@ -483,7 +488,7 @@ describe("Production calendar: shoots linked to assets (US-008)", () => {
     renderAt();
     const shootCard = await screen.findByTestId("shoot-s15");
     fireEvent.click(within(shootCard).getByRole("button", { name: "Footage uploaded" }));
-    await screen.findByText(/Moved 2 assets to Editing. ClickUp sync is queued/);
+    await screen.findByText(/Moved 2 assets to ready for editing queue. ClickUp sync is queued/);
     expect(screen.getByText(/Check client, asset access or ClickUp status setup for 1 linked asset/)).toBeTruthy();
     expect(api.markFootageUploaded).toHaveBeenCalledOnce();
     expect(api.markFootageUploaded).toHaveBeenCalledWith(expect.objectContaining({
@@ -492,12 +497,30 @@ describe("Production calendar: shoots linked to assets (US-008)", () => {
     expect(assetStatusIds.refetch).toHaveBeenCalledOnce();
   });
 
+  it("shows each footage move on the shoot with its time and source, and a ClickUp failure", async () => {
+    footageLogs.rows = new Map([["s15", [
+      { clickupTaskId: "cu-1", assetName: "Hook one", fromStatus: "shooting client", toStatus: "ready for editing queue", recordedAt: "2026-12-18T20:00:00Z", source: "manual", syncState: "failed", syncError: "ClickUp refused the status" },
+      { clickupTaskId: "cu-2", assetName: "Hook two", fromStatus: "ready to edit", toStatus: "ready for editing queue", recordedAt: "2026-12-18T20:00:01Z", source: "manual", syncState: "sent", syncError: null },
+    ]]]);
+    try {
+      renderAt();
+      const log = await screen.findByTestId("footage-log-s15");
+      expect(within(log).getByText(/Hook one/)).toBeTruthy();
+      expect(log.textContent).toMatch(/shooting client to ready for editing queue/);
+      expect(log.textContent).toMatch(/from the Footage uploaded button/);
+      expect(log.textContent).toMatch(/ClickUp update failed: ClickUp refused the status. Verdanote kept the change./);
+      expect(log.textContent).toMatch(/In ClickUp\./);
+    } finally {
+      footageLogs.rows = new Map();
+    }
+  });
+
   it("explains a duplicate upload without restarting status sync", async () => {
     assetStatusIds.refetch.mockClear();
     api.markFootageUploaded.mockResolvedValue({ advanced: 0, already_recorded: 2, unavailable: 1, unchanged: 0 });
     renderAt();
     fireEvent.click(within(await screen.findByTestId("shoot-s15")).getByRole("button", { name: "Footage uploaded" }));
-    await screen.findByText(/No assets moved to Editing. Already recorded: 2/);
+    await screen.findByText(/No assets moved. Already recorded: 2/);
     expect(assetStatusIds.refetch).not.toHaveBeenCalled();
   });
 
