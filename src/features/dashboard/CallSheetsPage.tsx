@@ -18,7 +18,7 @@ import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, TextField,
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam } from "./api";
 import { describeOpens } from "@/features/public-links/linkStats";
-import { createCallSheet, loadCallSheets, removeTalentLine, saveTalentLine, saveTalentSection, setCallSheetLocation, setCallSheetRevoked, updateCallSheet, type CallSheetsData } from "./callSheetsApi";
+import { createCallSheet, ensureTalentLink, loadCallSheets, removeTalentLine, saveTalentLine, saveTalentSection, setCallSheetLocation, setCallSheetRevoked, updateCallSheet, type CallSheetsData } from "./callSheetsApi";
 import { LiveSheetPanels } from "./LiveSheetPanels";
 import {
   EMPTY_SHEET_FORM,
@@ -35,6 +35,7 @@ import {
   splitShoots,
   talentEmail,
   talentLines,
+  talentPageUrl,
   type CallSheet,
   type CrewOption,
   type SheetForm,
@@ -247,6 +248,27 @@ export default function CallSheetsPage() {
     }
   };
 
+  // US-055: the talent email carries the person's own page, never the whole call sheet link.
+  const copyTalentEmail = async (key: string, s: SheetShoot, sheet: CallSheet, line: TalentLine, assets: ShootAsset[]) => {
+    setError(null);
+    let talentToken: string | null = null;
+    try {
+      talentToken = await ensureTalentLink(sheet.id, line.assignmentId);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The talent link was not made.");
+    }
+    await copyEmail(key, talentEmail(s, sheet, line, clientName(s), assets, data?.briefTokens, talentToken));
+  };
+
+  const copyTalentLink = async (sheet: CallSheet, line: TalentLine) => {
+    setError(null);
+    try {
+      copy(talentPageUrl(await ensureTalentLink(sheet.id, line.assignmentId)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The talent link was not made.");
+    }
+  };
+
   const saveLine = (s: SheetShoot, sheet: CallSheet, line: TalentLine, form: TalentForm, section: TalentSectionForm) => {
     let args;
     let person: number | null;
@@ -368,7 +390,8 @@ export default function CallSheetsPage() {
                             </span>
                           ) : <span className="text-muted-foreground">No line saved yet</span>}
                           {!line.stale && <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => { setEditingLine(key); setError(null); setNotice(null); }}>{e ? "Edit line" : "Add line"}</Button>}
-                          {!line.stale && <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => void copyEmail(key, talentEmail(s, sheet, line, clientName(s), assets, data?.briefTokens))}>Copy email</Button>}
+                          {!line.stale && <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => void copyTalentEmail(key, s, sheet, line, assets)}>Copy email</Button>}
+                          {!line.stale && <Button type="button" variant="link" size="sm" className={LINK_BTN} onClick={() => void copyTalentLink(sheet, line)}>Copy talent link</Button>}
                           {e && <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void removeLine(sheet, line)}>Remove line</Button>}
                         </div>
                       )}
@@ -388,6 +411,7 @@ export default function CallSheetsPage() {
             sheet={sheet}
             assets={assets}
             blockStarts={(s.shoot_schedule_blocks ?? []).map((b) => b.start_time)}
+            timeBlocks={(s.shoot_schedule_blocks ?? []).map((b) => ({ label: b.label ?? "", start_time: b.start_time, location: b.location ?? null }))}
             staffNames={data?.staffNames ?? new Map()}
             busy={busy}
             run={run}

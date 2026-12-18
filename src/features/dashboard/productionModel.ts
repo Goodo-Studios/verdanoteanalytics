@@ -30,6 +30,9 @@ export interface Shoot {
   call_sheets: { id: string; revoked: boolean }[];
   /** ClickUp assets being shot (US-008), several per shoot and possibly several clients. */
   shoot_assets?: ShootAsset[];
+  /** US-053: what the Google Calendar sync last said, and edits made directly in Google Calendar that it replaced. */
+  shoot_calendar_state?: { error: string | null; synced_at: string | null } | { error: string | null; synced_at: string | null }[] | null;
+  shoot_calendar_log?: { kind: string; detail: string; created_at: string }[] | null;
 }
 
 /** One ClickUp asset linked to a shoot (shoot_assets). */

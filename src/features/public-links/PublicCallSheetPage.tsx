@@ -77,6 +77,8 @@ export interface Sheet {
   roles?: { director: string | null; production: string | null; camera: string | null };
   /** US-015: the prop checklist, read only here. */
   props?: { generated: boolean; items: PropItem[] };
+  /** US-059: the run of show, shown only once a person publishes it. */
+  run_of_show?: { published: boolean; items: { block: "talent" | "optional"; text: string; minutes: number | null; location: string | null; kind: "talking" | "broll" }[] };
   /** US-016: Ricky's gear checklist, read only here. */
   gear?: { generated: boolean; reviewed: boolean; reviewed_by: string | null; items: GearItem[] };
 }
@@ -339,6 +341,25 @@ export default function PublicCallSheetPage() {
           </Table>
         )}
       </Section>
+
+      {data.run_of_show?.published && data.run_of_show.items.length > 0 && (
+        <Section id="run-of-show" label="Run of show" open={isOpen("run-of-show")} onToggle={toggle}>
+          {(["talent", "optional"] as const).map((b) => {
+            const list = data.run_of_show!.items.filter((i) => i.block === b);
+            if (list.length === 0) return null;
+            return (
+              <div key={b} className="mb-3" data-testid={`run-of-show-${b}`}>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{b === "talent" ? "With talent" : "No talent (optional, if time allows)"}</h3>
+                <ol className="mt-1 list-decimal space-y-1 pl-5">
+                  {list.map((i, n) => (
+                    <li key={n}>{i.text}{i.minutes ? <span className="text-muted-foreground"> · {i.minutes} min</span> : null}{i.location ? <span className="text-muted-foreground"> · {i.location}</span> : null}</li>
+                  ))}
+                </ol>
+              </div>
+            );
+          })}
+        </Section>
+      )}
 
       <Section id="shots" label="Shot list" open={isOpen("shots")} onToggle={toggle}>
         {tickError && <p role="alert" className="mb-2 text-sm text-destructive">{tickError}</p>}

@@ -1,7 +1,8 @@
 // public-link: the one door for pages that open without a login (P8).
 //
 //   POST { type, action, token, ... }
-//     type    approval | casting | location | call-sheet | brief   (part 3 adds applications)
+//     type    approval | casting | location | call-sheet | brief | talent   (part 3 adds applications)
+//             talent (US-055) is one person's own page of a call sheet, read only: get
 //     action  get | vote | photo | tick   (location and brief are read only: get; call-sheet takes
 //             get and tick, a "got it" on one shot, US-009)
 //     brief   the brief link of one ClickUp asset (US-007): title, client name and brief text only
@@ -29,7 +30,7 @@ import {
   readJsonBody,
 } from "../_shared/public-link.ts";
 import { castVote, getBoard, getPhoto, validTokenMisses, type BoardKind } from "../_shared/public-board.ts";
-import { getCallSheet, getLocationBoard, tickShot } from "../_shared/public-sheet.ts";
+import { getCallSheet, getLocationBoard, getTalentPage, tickShot } from "../_shared/public-sheet.ts";
 import { getAssetBrief } from "../_shared/public-brief.ts";
 import { getShipment, setShipment } from "../_shared/public-shipment.ts";
 
@@ -52,7 +53,7 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
   const action = typeof body.action === "string" ? body.action : "";
   const kind = BOARD_TYPES[type];
   const isWrite = action === "vote" || action === "tick" || (type === "shipment" && action === "set");
-  const readOnlyType = type === "location" || type === "brief";
+  const readOnlyType = type === "location" || type === "brief" || type === "talent";
   const validAction = type === "call-sheet"
     ? action === "get" || action === "tick"
     : type === "shipment"
@@ -77,6 +78,7 @@ export async function handler(req: Request, injectedDb?: any): Promise<Response>
     else if (type === "call-sheet" && action === "tick") res = await tickShot(db, tokenHash, body);
     else if (type === "call-sheet") res = await getCallSheet(db, tokenHash, countOpen);
     else if (type === "brief") res = await getAssetBrief(db, tokenHash, countOpen);
+    else if (type === "talent") res = await getTalentPage(db, tokenHash, countOpen);
     else if (type === "shipment" && action === "set") res = await setShipment(db, tokenHash, body);
     else if (type === "shipment") res = await getShipment(db, tokenHash);
     else if (action === "get") res = await getBoard(db, kind, tokenHash, countOpen);

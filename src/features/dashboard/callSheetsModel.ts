@@ -51,9 +51,18 @@ export interface CallSheet {
   call_sheet_talent_assets?: TalentAsset[];
   /** US-015 prop checklist. */
   call_sheet_props?: SheetProp[];
+  /** US-059 draft run of show. One row per sheet (an array when the embed comes back as a list). */
+  call_sheet_run_of_show?: RunOfShowRow | RunOfShowRow[] | null;
   /** US-016 gear checklist and its review mark. */
   call_sheet_gear?: SheetGear[];
   call_sheet_gear_reviews?: GearReview | GearReview[] | null;
+}
+
+export interface RunOfShowRow {
+  items: unknown;
+  edited: boolean;
+  published: boolean;
+  generated_at: string | null;
 }
 
 export interface SheetShoot {
@@ -67,7 +76,7 @@ export interface SheetShoot {
   /** Assets linked to the shoot (US-008). */
   shoot_assets?: ShootAsset[];
   /** Block starts, so the shot running order starts with the day (US-009). */
-  shoot_schedule_blocks?: { start_time: string }[];
+  shoot_schedule_blocks?: { start_time: string; label?: string | null; location?: string | null }[];
 }
 
 export interface ShootCasting {
@@ -88,6 +97,11 @@ export interface CrewOption {
 /** The public call sheet page. It opens on this site. */
 export function callSheetUrl(token: string): string {
   return publicLinkUrl("call-sheet", token);
+}
+
+/** US-055: one talent person's own page of a call sheet. It opens on this site. */
+export function talentPageUrl(token: string): string {
+  return publicLinkUrl("talent", token);
 }
 
 /** The sheet shown for a shoot: the live one, else the newest revoked one. */
@@ -312,6 +326,8 @@ export function talentEmail(
   client: string,
   assets: ShootAsset[],
   briefTokens?: ReadonlyMap<string, string>,
+  /** The person's own page (US-055). The whole call sheet link is never sent to talent: it names crew and other talent. */
+  talentToken?: string | null,
 ): string {
   const gap = "not set yet";
   const date = fmtDate(shoot.shoot_date, gap);
@@ -337,7 +353,7 @@ export function talentEmail(
     `Wardrobe: ${entry?.wardrobe?.trim() || gap}`,
     `Person number: ${entry?.person_number ?? gap}`,
     ...(briefs.length ? ["Brief links:", ...briefs] : [`Brief links: ${gap}`]),
-    `Call sheet: ${sheet.revoked ? "link revoked" : callSheetUrl(sheet.token)}`,
+    `Your page (stays up to date): ${sheet.revoked ? "link revoked" : talentToken ? talentPageUrl(talentToken) : gap}`,
     "",
     `Invoice (fill this out after the shoot): ${invoiceFormLink()}`,
     "",
@@ -468,6 +484,13 @@ export interface SheetProp {
   origin: "ai" | "staff";
   edited: boolean;
   position: number;
+  /** US-057: from the studio inventory match, or a person. Optional so older fixtures still load. */
+  stock_status?: "have_it" | "need_to_buy" | null;
+  stock_overridden?: boolean;
+  buy_link?: string | null;
+  purchased_on?: string | null;
+  return_by?: string | null;
+  return_needed?: boolean;
 }
 
 export function sortProps(props: SheetProp[]): SheetProp[] {

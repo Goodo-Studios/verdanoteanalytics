@@ -34,7 +34,16 @@ export interface ShootForCalendar {
   location: string | null;
   google_calendar_event_id: string | null;
   call_sheets: ShootCallSheet[];
-  blocks: { start_time: string | null; end_time: string | null }[];
+  /** US-053: the shoot's time blocks, with the talent and crew attached to each. The one place the schedule is typed. */
+  blocks: ShootBlockForCalendar[];
+}
+
+export interface ShootBlockForCalendar {
+  start_time: string | null;
+  end_time: string | null;
+  label?: string | null;
+  talent?: string[];
+  crew?: string[];
 }
 
 export interface EventTime {
@@ -55,6 +64,12 @@ export interface EventBody {
 export interface CalendarEvent {
   id: string;
   status?: string;
+  /** The fields Verdanote writes, as Google returns them. Used to spot a direct edit (US-053). */
+  summary?: string;
+  location?: string;
+  description?: string;
+  start?: { date?: string | null; dateTime?: string | null };
+  end?: { date?: string | null; dateTime?: string | null };
   extendedProperties?: { private?: Record<string, string> };
 }
 
@@ -130,6 +145,42 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(bytes)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * One line per time block, earliest first: "7:30 AM to 9:00 AM Hair (Ana; crew: Ricky)".
+ * Blocks without both times are left out. The calendar shows the schedule from the same blocks as the call sheet.
+ */
+export function scheduleLines(blocks: ShootBlockForCalendar[]): string[] {
+  return blocks
+    .map((b) => ({ b, start: minutesOf(b.start_time), end: minutesOf(b.end_time) }))
+    .filter((x): x is { b: ShootBlockForCalendar; start: number; end: number } => x.start !== null && x.end !== null)
+    .sort((a, b) => a.start - b.start || a.end - b.end || (a.b.label ?? "").localeCompare(b.b.label ?? ""))
+    .map(({ b, start, end }) => {
+      const talent = (b.talent ?? []).slice().sort().join(", ");
+      const crew = (b.crew ?? []).slice().sort().join(", ");
+      const people = [talent, crew ? `crew: ${crew}` : ""].filter(Boolean).join("; ");
+      const who = people ? ` (${people})` : "";
+      return `${clockLabel(start)} to ${clockLabel(end)} ${(b.label ?? "").trim() || "Block"}${who}`;
+    });
+}
+
+const wall = (t: { date?: string | null; dateTime?: string | null } | undefined): string => (t?.dateTime ? t.dateTime.slice(0, 19) : t?.date ?? "");
+
+/**
+ * Which of the fields Verdanote writes an event on the calendar no longer matches (US-053: a direct
+ * edit in Google Calendar). Compared by wall-clock time and trimmed text; Google adds an offset to
+ * times and may add trailing whitespace. Empty means the event is as Verdanote wrote it.
+ */
+export function eventDrift(event: CalendarEvent, body: EventBody): string[] {
+  const out: string[] = [];
+  const same = (a: string | undefined, b: string) => (a ?? "").trim() === b.trim();
+  if (!same(event.summary, body.summary)) out.push("title");
+  if (!same(event.location, body.location)) out.push("location");
+  if (!same(event.description, body.description)) out.push("description");
+  if (wall(event.start) !== wall(body.start)) out.push("start");
+  if (wall(event.end) !== wall(body.end)) out.push("end");
+  return out;
+}
+
 /** The event for one shoot: client, date, call time, location and the call sheet link. */
 export async function buildEventBody(s: ShootForCalendar, siteUrl = DEFAULT_SITE_URL): Promise<EventBody> {
   const client = (s.client_name ?? "").trim() || s.client_slug;
@@ -143,6 +194,8 @@ export async function buildEventBody(s: ShootForCalendar, siteUrl = DEFAULT_SITE
   if (times) lines.push(`Call time: ${clockLabel(times.start)}`);
   if (location) lines.push(`Location: ${location}`);
   lines.push(link ? `Call sheet: ${link}` : "Call sheet: not made yet");
+  const schedule = scheduleLines(s.blocks);
+  if (schedule.length) lines.push("", "Schedule:", ...schedule);
   lines.push("", "Made by Verdanote from the shoot. Edit the shoot in Verdanote; changes made here are replaced.");
 
   const start: EventTime = times

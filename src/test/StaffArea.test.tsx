@@ -75,6 +75,7 @@ vi.mock("@/features/dashboard/ProductionCalendarPage", () => pageMock("productio
 vi.mock("@/features/dashboard/ProductionOverviewPage", () => pageMock("production-overview"));
 vi.mock("@/features/dashboard/CastingPage", () => pageMock("casting"));
 vi.mock("@/features/dashboard/CallSheetsPage", () => pageMock("call-sheets"));
+vi.mock("@/features/dashboard/PreProPage", () => pageMock("pre-pro"));
 vi.mock("@/features/dashboard/ApplicationsPage", () => pageMock("applications"));
 vi.mock("@/features/dashboard/ApplicationDetailPage", () => pageMock("applicationDetail"));
 vi.mock("@/features/dashboard/ActorsPage", () => pageMock("actors"));
@@ -190,6 +191,7 @@ const STAFF_PAGES: Array<{ path: string; marker: string; builderOnly?: boolean; 
   { path: "/production-calendar", marker: "production-calendar" },
   { path: "/casting", marker: "casting" },
   { path: "/call-sheets", marker: "call-sheets" },
+  { path: "/production/pre-pro", marker: "pre-pro" },
   { path: "/applications", marker: "applications" },
   { path: "/applications/creators/de5a0000-0000-4000-8000-000000000700", marker: "applicationDetail" },
   { path: "/actors", marker: "actors" },
@@ -216,7 +218,7 @@ const STAFF_PAGES: Array<{ path: string; marker: string; builderOnly?: boolean; 
 
 /** The marker each tab's page renders in these tests. A tab whose page has no marker fails below. */
 const PAGE_MARKER: Record<string, string> = {
-  productionCalendar: "production-calendar", productionOverview: "production-overview", callSheets: "call-sheets", casting: "casting", crew: "crew", crewApplications: "crew-applications", invoices: "invoices", locations: "locations",
+  productionCalendar: "production-calendar", productionOverview: "production-overview", callSheets: "call-sheets", preProIntake: "pre-pro", casting: "casting", crew: "crew", crewApplications: "crew-applications", invoices: "invoices", locations: "locations",
   props: "props", productInventory: "products", propPurchases: "prop-purchases", bins: "bins", shipments: "shipments", creators: "creators", actors: "actors", applications: "applications",
   creatorPipeline: "creator-pipeline", creatorTracking: "creator-tracking", creatorCalendar: "creator-calendar", actorApplications: "applications", approvalBoards: "approval-boards", overview: "overview",
   agencyDashboard: "agency", creatives: "creatives", creativeLibrary: "creative-library", analytics: "analytics", matrix: "matrix",
@@ -258,9 +260,9 @@ const SHARED_OLD_PAGES = [
 ];
 
 describe("every menu item, tab and old address is covered", () => {
-  it("has twelve staff menu items, with Time before Admin", () => {
-    expect(staffNavItems.map((i) => i.title)).toEqual(["Home", "Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Ad Studio", "Time", "Admin"]);
-    expect(staffNavItems).toHaveLength(12);
+  it("has fourteen staff menu items, with Time before Admin", () => {
+    expect(staffNavItems.map((i) => i.title)).toEqual(["Home", "Clients", "Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Ad Studio", "Review", "Rolka", "Time", "Admin"]);
+    expect(staffNavItems).toHaveLength(14);
     // OS-019 added Briefs, Review and Assets to the client menu.
     expect(clientNavItems).toHaveLength(8);
   });

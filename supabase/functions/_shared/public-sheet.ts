@@ -64,6 +64,11 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
   const gearRes = await db.rpc("public_call_sheet_gear", { p_token_hash: tokenHash });
   const gearData = !gearRes.error && gearRes.data && typeof gearRes.data === "object" && gearRes.data.status === "ok" ? gearRes.data : null;
   const gearItems = gearData ? arr(gearData.gear) : [];
+  // The published run of show (US-059), read only. Nothing shows until a person publishes it, and a
+  // failed read shows the sheet without it.
+  const rosRes = await db.rpc("public_call_sheet_run_of_show", { p_token_hash: tokenHash });
+  const rosData = !rosRes.error && rosRes.data && typeof rosRes.data === "object" && rosRes.data.status === "ok" && rosRes.data.published === true ? rosRes.data : null;
+  const rosItems = rosData ? arr(rosData.items) : [];
   // Every key is listed here on purpose: rate notes and internal notes never leave (US-013).
   return jsonResponse({
     call_time: str(data.call_time),
@@ -107,6 +112,16 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
         asset_id: str(p.asset_id),
         sourcing: p.sourcing === "shipped_to_studio" || p.sourcing === "buy_in_person" ? p.sourcing : null,
         have_it: p.have_it === true,
+      })),
+    },
+    run_of_show: {
+      published: rosItems.length > 0,
+      items: rosItems.map((i) => ({
+        block: i.block === "optional" ? "optional" : "talent",
+        text: str(i.text) ?? "",
+        minutes: num(i.minutes),
+        location: str(i.location),
+        kind: i.kind === "talking" ? "talking" : "broll",
       })),
     },
     gear: {
@@ -160,4 +175,44 @@ export async function tickShot(db: Db, tokenHash: string, body: Record<string, u
   if (data === "ok" && valid) return jsonResponse({ ok: true });
   if (data === "invalid" || data === "ok") return jsonResponse({ error: "invalid" }, 400);
   return statusResponse(String(data));
+}
+
+/**
+ * The talent-only page (US-055). One person's own call time, place, parking, wardrobe, notes,
+ * scripts, brief links and time blocks. Every key is listed here on purpose, so a field the
+ * database function ever added by mistake (a rate note, crew, another person) still cannot leave.
+ */
+export async function getTalentPage(db: Db, tokenHash: string, countOpen: boolean): Promise<Response> {
+  const { data, error } = await db.rpc("public_talent_page_get", { p_token_hash: tokenHash, p_count_open: countOpen });
+  if (error || !data || typeof data !== "object") return jsonResponse({ error: "server_error" }, 500);
+  if (data.status !== "ok") return statusResponse(String(data.status));
+  const loc = data.location && typeof data.location === "object" ? (data.location as Record<string, unknown>) : null;
+  return jsonResponse({
+    first_name: str(data.first_name) ?? "",
+    person_number: num(data.person_number),
+    client_name: str(data.client_name) ?? "",
+    shoot_date: str(data.shoot_date),
+    call_time: str(data.call_time),
+    wrap_time_estimate: str(data.wrap_time_estimate),
+    wardrobe: str(data.wardrobe),
+    talent_notes: str(data.talent_notes),
+    updated_at: str(data.updated_at),
+    location: loc
+      ? {
+          name: str(loc.name),
+          address: str(loc.address),
+          entry_instructions: str(loc.entry_instructions),
+          parking_instructions: str(loc.parking_instructions),
+          nearest_hospital: str(loc.nearest_hospital),
+        }
+      : null,
+    assets: arr(data.assets).map((a) => ({ name: str(a.name) ?? "Asset", script: str(a.script), brief_token: token(a.brief_token) })),
+    schedule: arr(data.schedule).map((b) => ({
+      label: str(b.label),
+      start_time: str(b.start_time),
+      end_time: str(b.end_time),
+      location: str(b.location),
+      notes: str(b.notes),
+    })),
+  });
 }
