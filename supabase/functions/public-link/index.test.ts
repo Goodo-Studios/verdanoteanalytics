@@ -65,6 +65,10 @@ interface FakeOpts {
   media?: Record<string, unknown>;
   /** Answer of the null-argument token probe on public_board_vote. */
   probe?: string;
+  /** Extra keys on the public_shipment_get answer. */
+  shipment?: Record<string, unknown>;
+  /** Answer of public_shipment_set. */
+  shipmentSet?: string;
   /** What the strategist board says about whether the client approves creators. */
   clientApproves?: boolean;
   /** Extra keys on the public_asset_brief_get answer. */
@@ -142,6 +146,15 @@ function fakeDb(opts: FakeOpts = {}) {
       }
       if (name === "public_strategist_board_media") {
         return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
+      }
+      if (name === "public_shipment_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({ data: { status: "ok", client_name: "Glow Co", item: "product", tracking_number: null, carrier: null, shipment_status: "No tracking yet", delivered: false,
+          creator_name: "LEAK", shipping_address: "LEAK", client_token: "LEAK", ...(opts.shipment ?? {}) }, error: null });
+      }
+      if (name === "public_shipment_set") {
+        return Promise.resolve({ data: opts.shipmentSet ?? "ok", error: null });
       }
       if (name === "public_board_media") {
         return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
@@ -622,4 +635,44 @@ Deno.test("strategist photo uses the strategist media function and a missing pho
 Deno.test("a revoked strategist link is 410 and a wrong one 404 with no board data", async () => {
   assertEquals((await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), fakeDb({ status: "revoked" }))).status, 410);
   assertEquals((await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
+});
+
+// US-047: the client adds the tracking number through a no-login link.
+Deno.test("shipment get: only the client name, item, number, carrier and status pass on", async () => {
+  const db = fakeDb({ shipment: { tracking_number: "1Z999AA10123456784", carrier: "UPS", shipment_status: "In transit" } });
+  const res = await mod.handler(req({ type: "shipment", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  assert(!text.includes("LEAK"));
+  assertEquals(JSON.parse(text), { client_name: "Glow Co", item: "product", tracking_number: "1Z999AA10123456784", carrier: "UPS", shipment_status: "In transit", delivered: false });
+  const call = db.calls.find((c) => c.name === "public_shipment_get")!;
+  assertEquals(call.args.p_token_hash, await sha256Hex(TOKEN));
+  assert(!JSON.stringify(db.calls).includes(TOKEN));
+});
+
+Deno.test("shipment set: sends the number and a known carrier, counts as a write", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "shipment", action: "set", token: TOKEN, tracking_number: "1Z999AA10123456784", carrier: "UPS" }), db);
+  assertEquals(res.status, 200);
+  assertEquals(await res.json(), { ok: true });
+  const call = db.calls.find((c) => c.name === "public_shipment_set")!;
+  assertEquals(call.args.p_tracking_number, "1Z999AA10123456784");
+  assertEquals(call.args.p_carrier, "UPS");
+  const limited = await mod.handler(req({ type: "shipment", action: "set", token: TOKEN, tracking_number: "ABC12345" }), fakeDb({ limited: ["write:"] }));
+  assertEquals(limited.status, 429);
+});
+
+Deno.test("shipment set: an unknown carrier is 400 before the database, an invalid number 400, delivered 409", async () => {
+  const db = fakeDb();
+  assertEquals((await mod.handler(req({ type: "shipment", action: "set", token: TOKEN, tracking_number: "ABC12345", carrier: "Pigeon" }), db)).status, 400);
+  assert(!db.calls.some((c) => c.name === "public_shipment_set"));
+  assertEquals((await mod.handler(req({ type: "shipment", action: "set", token: TOKEN, tracking_number: "x" }), fakeDb({ shipmentSet: "invalid" }))).status, 400);
+  assertEquals((await mod.handler(req({ type: "shipment", action: "set", token: TOKEN, tracking_number: "ABC12345" }), fakeDb({ shipmentSet: "delivered" }))).status, 409);
+});
+
+Deno.test("shipment: a wrong link is 404, a bad action 400, and the board actions are not open on it", async () => {
+  assertEquals((await mod.handler(req({ type: "shipment", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "shipment", action: "vote", token: TOKEN }), fakeDb())).status, 400);
+  assertEquals((await mod.handler(req({ type: "shipment", action: "photo", token: TOKEN }), fakeDb())).status, 400);
+  assertEquals((await mod.handler(req({ type: "shipment", action: "get", token: "short" }), fakeDb())).status, 404);
 });
