@@ -83,6 +83,7 @@ FUNCTIONS=(
   run-slack-jobs
   shoot-calendar-sync
   gmail-drafts
+  creator-needs-post
   fireflies-transcript
   push-brief-to-clickup
   clickup-folders

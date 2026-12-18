@@ -490,3 +490,8 @@ verify_jwt = false
 # the GET is Google's OAuth callback, which carries no login and is trusted only by its signed state.
 [functions.gmail-drafts]
 verify_jwt = false
+
+# The monthly creator-needs Slack post as text for a Zapier step. No login: the x-creator-needs-key
+# header (CREATOR_NEEDS_POST_KEY) is the only credential and the function is off until it is set.
+[functions.creator-needs-post]
+verify_jwt = false
