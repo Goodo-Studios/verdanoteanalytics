@@ -155,7 +155,10 @@ INSERT INTO allow
     -- US-012 and US-013: one location box, and a talent person's number and assets
     -- (20261221073001). Both refuse anyone who is not builder or employee; tested in
     -- call_sheet_live_test.sql.
-    'set_call_sheet_location_field', 'set_call_sheet_talent_section'
+    'set_call_sheet_location_field', 'set_call_sheet_talent_section',
+    -- US-047: a product shipment's no-login add-tracking link (20261222110001). Refuses anyone who is
+    -- not builder or employee; tested in client_tracking_links_test.sql.
+    'shipment_tracking_client_link'
   ]);
 
 -- SECURITY DEFINER functions in public (extension functions excluded).

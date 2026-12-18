@@ -71,6 +71,7 @@ const PublicVaultItemPage = lazy(() => import("./pages/PublicVaultItemPage"));
 // Pages opened from a secret link with no login (approval boards, casting). Lazy: they stay out of
 // the first load, and they pull in nothing from the staff area.
 const PublicBoardPage = lazy(() => import("./features/public-links/PublicBoardPage"));
+const PublicTrackingPage = lazy(() => import("./features/public-links/PublicTrackingPage"));
 const PublicLocationBoardPage = lazy(() => import("./features/public-links/PublicLocationBoardPage"));
 const PublicCallSheetPage = lazy(() => import("./features/public-links/PublicCallSheetPage"));
 const PublicAssetBriefPage = lazy(() => import("./features/public-links/PublicAssetBriefPage"));
@@ -303,6 +304,11 @@ const App = () => {
                   <Route path="/strategist-review/:token" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicBoardPage type="strategist" />
+                    </Suspense>
+                  } />
+                  <Route path="/add-tracking/:token" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicTrackingPage />
                     </Suspense>
                   } />
                   <Route path="/cast/:token" element={

@@ -45,6 +45,13 @@ export async function addTracked(n: NewTracked): Promise<void> {
   }));
 }
 
+/** The secret in a product shipment's no-login add-tracking link (made on first use). */
+export async function ensureClientLink(id: string, renew = false): Promise<string> {
+  const token = await unwrap(db.rpc<string>("shipment_tracking_client_link", { p_id: id, p_renew: renew }));
+  if (!token) throw new Error("The tracking link was not made.");
+  return token;
+}
+
 export async function deleteTracked(id: string): Promise<void> {
   await unwrap(db.from("shipment_tracking").delete().eq("id", id));
 }
