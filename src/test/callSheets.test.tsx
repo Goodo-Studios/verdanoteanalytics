@@ -29,6 +29,7 @@ const api = vi.hoisted(() => ({
   addNote: vi.fn(), removeNote: vi.fn(), saveRoleNotes: vi.fn(), setLocationField: vi.fn(),
   generateProps: vi.fn(), addProp: vi.fn(), updateProp: vi.fn(), removeProp: vi.fn(), loadPropOptions: vi.fn(),
   generateGear: vi.fn(), addGear: vi.fn(), updateGear: vi.fn(), removeGear: vi.fn(), markGearReviewed: vi.fn(),
+  ensureTalentLink: vi.fn(),
 }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
@@ -183,6 +184,7 @@ describe("call sheets page", () => {
   it("copies a talent email with their assigned brief and invoice link", async () => {
     const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { clipboard }));
+    api.ensureTalentLink.mockResolvedValue("tal-token-abc");
     try {
       const asset = { id: "sa1", clickup_task_id: "task1", asset_name: "Studio demo", client_slug: "harbor", position: 0, created_at: "2026-11-01" };
       api.loadCallSheets.mockResolvedValue({
@@ -205,12 +207,16 @@ describe("call sheets page", () => {
       expect(text).toContain("Wardrobe: Blue sweater");
       expect(text).toContain("Person number: 2");
       expect(text).toContain(`Studio demo: ${window.location.origin}/brief/brief-token`);
-      expect(text).toContain(`Call sheet: ${window.location.origin}/call-sheet/tok-cs1`);
+      // US-055: talent get their own page, never the whole call sheet (it names crew and other talent).
+      expect(text).toContain(`Your page (stays up to date): ${window.location.origin}/talent-page/tal-token-abc`);
+      expect(text).not.toContain("/call-sheet/tok-cs1");
+      expect(api.ensureTalentLink).toHaveBeenCalledWith("cs1", "a1");
       expect(text).toContain(`Invoice (fill this out after the shoot): ${window.location.origin}/invoice`);
       expect(text).not.toContain("$400 flat");
       expect(text).not.toContain("Second booking");
       const other = await screen.findByTestId("talent-line-a2");
       fireEvent.click(within(other).getByRole("button", { name: "Copy email" }));
+      await waitFor(() => expect(clipboard.writeText.mock.calls.length).toBe(2));
       expect(clipboard.writeText.mock.calls[1][0]).toContain("Wardrobe: not set yet");
       expect(clipboard.writeText.mock.calls[1][0]).toContain("Brief links: not set yet");
       await screen.findByText("Email copied.");
