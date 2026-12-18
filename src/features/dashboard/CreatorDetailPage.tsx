@@ -38,6 +38,8 @@ const FLAGS: { key: keyof CreatorForm; label: string }[] = [
 ];
 const TEXT_FIELDS: { key: keyof CreatorForm; label: string; type?: string }[] = [
   { key: "name", label: "Name" },
+  { key: "legal_name", label: "Legal name" },
+  { key: "llc_name", label: "LLC name (if they contract through one)" },
   { key: "email", label: "Email", type: "email" },
   { key: "website", label: "Website" },
   { key: "portfolio_url", label: "Portfolio" },

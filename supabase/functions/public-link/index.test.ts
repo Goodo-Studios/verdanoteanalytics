@@ -18,6 +18,17 @@ const LOCATIONS = {
   locations: [{ location_id: UUID, name: "Loft", neighborhood: "Mission", rental_type: "house", rooms: ["Kitchen"], attributes: ["Bright"], listing_url: "https://www.airbnb.com/rooms/1",
     photos: [{ id: UUID, caption: "Front", path: "loc/1.jpg", storage_path: "loc/1.jpg" }] }],
 };
+// What the database function returns for a talent page, plus fields that must never get out even
+// if the function ever added them by mistake.
+const TALENT = {
+  status: "ok", first_name: "Ada", person_number: 2, client_name: "Glow Co", shoot_date: "2026-12-01", call_time: "09:00:00",
+  wrap_time_estimate: "5 pm", wardrobe: "Blue denim", talent_notes: "Bring sneakers", updated_at: "2026-12-01T10:42:00Z",
+  rate_note: "RATE-800", internal_note: "INTERNAL-NOTE", phone: "555-0100", email: "ada@example.test",
+  crew: [{ name: "CREWPERSON", phone: "555-0111" }], other_talent: [{ name: "OTHERACTOR" }],
+  location: { name: "Loft", address: "1 Main St", entry_instructions: "Ring twice", parking_instructions: "Street", nearest_hospital: "General", wifi: "WIFIPASS", contact: "HOSTCONTACT" },
+  assets: [{ name: "Asset One", script: "Say hi", brief_token: "b".repeat(48), clickup_task_id: "private-task" }],
+  schedule: [{ label: "Hair", start_time: "08:00:00", end_time: "09:00:00", location: "Trailer", notes: "Wash first", talent: [{ name: "OTHERACTOR" }], crew: [{ name: "CREWPERSON" }] }],
+};
 const SHEET = {
   status: "ok", call_time: "08:00:00", wrap_time_estimate: "5 pm", general_notes: "Bring ID", shoot_date: "2026-12-01", shoot_location: "Loft", client_name: "Glow Co",
   talent: [{ name: "Ada", phone: "555-0100", email: "ada@example.test", notes: "private", rate_note: "RATE-800", internal_note: "INTERNAL-NOTE",
@@ -87,6 +98,11 @@ function fakeDb(opts: FakeOpts = {}) {
         const status = opts.status ?? "ok";
         if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
         return Promise.resolve({ data: name === "public_call_sheet_get" ? SHEET : LOCATIONS, error: null });
+      }
+      if (name === "public_talent_page_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({ data: TALENT, error: null });
       }
       if (name === "public_asset_brief_get") {
         const status = opts.status ?? "ok";
@@ -321,6 +337,32 @@ Deno.test("location board: allowed keys only, listing link, photos signed, no st
   assertEquals(JSON.parse(text).locations[0].listing_url, "https://www.airbnb.com/rooms/1");
   assertEquals(JSON.parse(text).locations[0].photos[0].url, "https://signed.example/location-photos/loc/1.jpg");
   assertEquals(db.calls.find((c) => c.name === "public_location_board_get")!.args.p_token_hash, await sha256Hex(TOKEN));
+});
+
+Deno.test("talent page (US-055): only the person's own details, nothing about crew, others, rates or contacts", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "talent", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  for (const bad of ["RATE-800", "INTERNAL-NOTE", "555-0100", "ada@example.test", "CREWPERSON", "OTHERACTOR", "WIFIPASS", "HOSTCONTACT", "private-task", "555-0111"]) {
+    assert(!text.includes(bad), bad);
+  }
+  const body = JSON.parse(text);
+  assertEquals(body.first_name, "Ada");
+  assertEquals(body.call_time, "09:00:00");
+  assertEquals(body.wardrobe, "Blue denim");
+  assertEquals(body.location.parking_instructions, "Street");
+  assertEquals(body.assets, [{ name: "Asset One", script: "Say hi", brief_token: "b".repeat(48) }]);
+  assertEquals(body.schedule, [{ label: "Hair", start_time: "08:00:00", end_time: "09:00:00", location: "Trailer", notes: "Wash first" }]);
+  assertEquals(Object.keys(body).sort(), ["assets", "call_time", "client_name", "first_name", "location", "person_number", "schedule", "shoot_date", "talent_notes", "updated_at", "wardrobe", "wrap_time_estimate"]);
+  assertEquals(db.calls.find((c) => c.name === "public_talent_page_get")!.args.p_token_hash, await sha256Hex(TOKEN));
+});
+
+Deno.test("talent page: unknown, revoked and bad tokens answer like every other link", async () => {
+  assertEquals((await mod.handler(req({ type: "talent", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "talent", action: "get", token: TOKEN }), fakeDb({ status: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "talent", action: "get", token: "short" }), fakeDb())).status, 404);
+  assertEquals((await mod.handler(req({ type: "talent", action: "tick", token: TOKEN }), fakeDb())).status, 400);
 });
 
 Deno.test("call sheet: explicit keys only, no private notes or rates", async () => {
