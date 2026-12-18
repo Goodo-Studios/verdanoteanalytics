@@ -25,6 +25,7 @@ import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { CalendarSyncNotes } from "./CalendarSyncNotes";
 import { castActorOntoShoot, confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadBookingsOn, loadCalendar, markFootageUploaded, searchActors, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type ActorOption, type CalendarData } from "./productionApi";
 import { shootInvolvesClient } from "./productionOverviewModel";
+import { PropReturnsDue } from "./PropReturnsDue";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
 import { AssetStatusChip } from "@/features/home/AssetStatusChip";
 import { useAssetStatuses } from "@/hooks/useTaskStatuses";
@@ -461,6 +462,7 @@ export default function ProductionCalendarPage() {
           <Button type="button" size="sm" variant="link" className="h-auto p-0" onClick={showAllClients}>Show all clients</Button>
         </p>
       )}
+      <PropReturnsDue from={monthRange(month).from} to={monthRange(month).to} today={todayValue(new Date())} />
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {view === "day" && day ? (
           <>
