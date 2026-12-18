@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, SelectField, TextField, useConfirm } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
+import { CalendarSyncNotes } from "./CalendarSyncNotes";
 import { castActorOntoShoot, confirmTalent, createBlock, createShoot, deleteBlock, deleteShoot, loadBookingsOn, loadCalendar, markFootageUploaded, searchActors, searchClientAssets, setShootAssets, unconfirmTalent, updateBlock, updateShoot, type ActorOption, type CalendarData } from "./productionApi";
 import { shootInvolvesClient } from "./productionOverviewModel";
 import { OpenAssetPanel } from "@/features/home/OpenAssetPanel";
@@ -435,7 +436,7 @@ export default function ProductionCalendarPage() {
     }
     const target = editingBlock;
     void run(async () => {
-      if (target.block) await updateBlock(target.block.id, args);
+      if (target.block) await updateBlock(target.block.id, args, target.shootId);
       else await createBlock(target.shootId, args);
       return `Block "${args.p_label}" saved.`;
     }).then((ok) => { if (ok) setEditingBlock(null); });
@@ -446,9 +447,9 @@ export default function ProductionCalendarPage() {
     if (!(await confirm({ title: `Delete the ${who} shoot on ${formatDay(s.shoot_date)}?`, description: "Its schedule blocks and call sheet go with it.", actionLabel: "Delete" }))) return;
     void run(async () => { await deleteShoot(s.id); return "Shoot deleted."; });
   };
-  const removeBlock = async (b: ShootBlock) => {
+  const removeBlock = async (b: ShootBlock, shootId: string) => {
     if (!(await confirm({ title: `Delete the block "${b.label}"?`, description: "This cannot be undone.", actionLabel: "Delete" }))) return;
-    void run(async () => { await deleteBlock(b.id); return "Block deleted."; });
+    void run(async () => { await deleteBlock(b.id, shootId); return "Block deleted."; });
   };
 
   return (
@@ -540,6 +541,7 @@ export default function ProductionCalendarPage() {
                     <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void removeShoot(s)}>Delete shoot</Button>
                   </div>
                   {s.notes && <p className="text-xs text-muted-foreground">{s.notes}</p>}
+                  <CalendarSyncNotes shoot={s} />
                   <div className="mt-1 text-xs" data-testid={`shoot-assets-${s.id}`}>
                     <span className="font-semibold">Assets: </span>
                     {sortAssets(s.shoot_assets).length === 0 ? <span className="text-muted-foreground">none linked.</span> : sortAssets(s.shoot_assets).map((a) => (
@@ -584,7 +586,7 @@ export default function ProductionCalendarPage() {
                             {b.shoot_schedule_block_crew.length > 0 && <span> · Crew: {b.shoot_schedule_block_crew.map((c) => crewName.get(c.crew_member_id) ?? "archived crew").join(", ")}</span>}
                             {b.notes && <div className="text-muted-foreground">{b.notes}</div>}
                             <Button type="button" variant="link" size="sm" className="mr-2 h-auto p-0 text-xs" onClick={() => setEditingBlock({ shootId: s.id, block: b })}>Edit</Button>
-                            <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void removeBlock(b)}>Delete</Button>
+                            <Button type="button" variant="link" size="sm" className={LINK_BTN} disabled={busy} onClick={() => void removeBlock(b, s.id)}>Delete</Button>
                           </li>
                         ))}
                       </ul>

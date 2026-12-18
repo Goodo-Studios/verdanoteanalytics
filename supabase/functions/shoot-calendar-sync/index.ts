@@ -26,6 +26,7 @@ import {
   FINGERPRINT_KEY,
   SHOOT_ID_KEY,
   buildEventBody,
+  eventDrift,
   missingSecrets,
   privateProps,
   weOwn,
@@ -45,6 +46,12 @@ export interface ShootStore {
   /** Every shoot's id and event id (for the sweep's orphan check). */
   eventIds(): Promise<Map<string, string | null>>;
   setEventId(shootId: string, eventId: string | null): Promise<void>;
+  /** US-053: the event is in step. Clears a shown error and notes the time. */
+  markSynced(shootId: string): Promise<void>;
+  /** US-053: a calendar call failed. The error shows on the shoot and the next sweep retries. A new message is logged on the shoot. */
+  markFailed(shootId: string, message: string): Promise<void>;
+  /** US-053: someone edited the event in Google Calendar and Verdanote put it back. `fields` says what they changed. */
+  logOverwrite(shootId: string, fields: string[]): Promise<void>;
 }
 
 export interface Deps {
@@ -69,6 +76,8 @@ interface Chain extends PromiseLike<QueryResult> {
   order(column: string): Chain;
   range(from: number, to: number): Chain;
   update(values: Record<string, unknown>): Chain;
+  insert(values: Record<string, unknown>): Chain;
+  upsert(values: Record<string, unknown>): Chain;
   maybeSingle(): PromiseLike<QueryResult>;
 }
 interface SupabaseLike {
@@ -76,7 +85,15 @@ interface SupabaseLike {
 }
 
 const SHOOT_SELECT =
-  "id, client_slug, shoot_date, location, google_calendar_event_id, clients(name), call_sheets(token, call_time, wrap_time_estimate, location_name, location_address, revoked, created_at), shoot_schedule_blocks(start_time, end_time)";
+  "id, client_slug, shoot_date, location, google_calendar_event_id, clients(name), call_sheets(token, call_time, wrap_time_estimate, location_name, location_address, revoked, created_at), shoot_schedule_blocks(label, start_time, end_time, shoot_schedule_block_talent(actor_assignments(actors(name))), shoot_schedule_block_crew(crew_members(name)))";
+
+interface BlockRow {
+  label: string | null;
+  start_time: string | null;
+  end_time: string | null;
+  shoot_schedule_block_talent?: { actor_assignments: { actors: { name: string | null } | null } | null }[] | null;
+  shoot_schedule_block_crew?: { crew_members: { name: string | null } | null }[] | null;
+}
 
 interface ShootRow {
   id: string;
@@ -86,8 +103,10 @@ interface ShootRow {
   google_calendar_event_id: string | null;
   clients: { name: string | null } | null;
   call_sheets: ShootForCalendar["call_sheets"] | null;
-  shoot_schedule_blocks: ShootForCalendar["blocks"] | null;
+  shoot_schedule_blocks: BlockRow[] | null;
 }
+
+const names = (v: (string | null | undefined)[]): string[] => v.filter((n): n is string => typeof n === "string" && n.trim() !== "");
 
 function toShoot(r: ShootRow): ShootForCalendar {
   return {
@@ -98,7 +117,13 @@ function toShoot(r: ShootRow): ShootForCalendar {
     location: r.location,
     google_calendar_event_id: r.google_calendar_event_id,
     call_sheets: r.call_sheets ?? [],
-    blocks: r.shoot_schedule_blocks ?? [],
+    blocks: (r.shoot_schedule_blocks ?? []).map((b) => ({
+      start_time: b.start_time,
+      end_time: b.end_time,
+      label: b.label,
+      talent: names((b.shoot_schedule_block_talent ?? []).map((t) => t.actor_assignments?.actors?.name)),
+      crew: names((b.shoot_schedule_block_crew ?? []).map((c) => c.crew_members?.name)),
+    })),
   };
 }
 
@@ -127,6 +152,19 @@ export function supabaseStore(sb: SupabaseLike): ShootStore {
     async setEventId(shootId, eventId) {
       must(await sb.from("shoots").update({ google_calendar_event_id: eventId }).eq("id", shootId), "shoots update");
     },
+    async markSynced(shootId) {
+      must(await sb.from("shoot_calendar_state").upsert({ shoot_id: shootId, error: null, error_at: null, synced_at: new Date().toISOString() }), "shoot_calendar_state");
+    },
+    async markFailed(shootId, message) {
+      const text = message.slice(0, 300);
+      const prev = must(await sb.from("shoot_calendar_state").select("error").eq("shoot_id", shootId).maybeSingle(), "shoot_calendar_state") as { error?: string | null } | null;
+      must(await sb.from("shoot_calendar_state").upsert({ shoot_id: shootId, error: text, error_at: new Date().toISOString() }), "shoot_calendar_state");
+      // The same error on every retry is one log line, not one every ten minutes.
+      if (prev?.error !== text) must(await sb.from("shoot_calendar_log").insert({ shoot_id: shootId, kind: "error", detail: text }), "shoot_calendar_log");
+    },
+    async logOverwrite(shootId, fields) {
+      must(await sb.from("shoot_calendar_log").insert({ shoot_id: shootId, kind: "overwritten", detail: fields.join(", ") }), "shoot_calendar_log");
+    },
   };
 }
 
@@ -138,11 +176,17 @@ export async function reconcile(s: ShootForCalendar, cal: CalendarApi, store: Sh
   if (s.google_calendar_event_id) {
     const existing = await cal.get(s.google_calendar_event_id);
     if (existing && existing.status !== "cancelled" && weOwn(existing)) {
-      if (privateProps(existing)[FINGERPRINT_KEY] === body.extendedProperties.private[FINGERPRINT_KEY]) {
+      const drift = eventDrift(existing, body);
+      const fingerprintCurrent = privateProps(existing)[FINGERPRINT_KEY] === body.extendedProperties.private[FINGERPRINT_KEY];
+      if (fingerprintCurrent && drift.length === 0) {
         return { result: "unchanged", event_id: existing.id };
       }
       // patch, not update: anything a person added to the event (guests, reminders) stays.
       await cal.patch(existing.id, body);
+      // The event still carries the fingerprint of what Verdanote last wrote, yet its fields differ:
+      // someone edited it in Google Calendar. Verdanote is the source of truth, so it is put back
+      // and the edit is logged on the shoot (US-053).
+      if (fingerprintCurrent && drift.length > 0) await store.logOverwrite(s.id, drift);
       return { result: "updated", event_id: existing.id };
     }
   }
@@ -175,9 +219,11 @@ async function sweep(cal: CalendarApi, store: ShootStore, siteUrl: string, today
   for (const s of await store.loadShootsFrom(from)) {
     try {
       stats[(await reconcile(s, cal, store, siteUrl)).result]++;
+      await store.markSynced(s.id);
     } catch (e) {
       if (!(e instanceof GoogleCalendarError)) throw e;
       stats.failed++;
+      await store.markFailed(s.id, e.message);
     }
   }
   // An owned event is kept only when its shoot exists and points at it: anything else is the event
@@ -240,7 +286,15 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
     const shoot = await store.loadShoot(shootId!);
     if (!shoot) return json({ status: "ok", result: "deleted", count: await removeShootEvents(shootId!, cal) });
-    return json({ status: "ok", ...(await reconcile(shoot, cal, store, siteUrl)) });
+    try {
+      const done = await reconcile(shoot, cal, store, siteUrl);
+      await store.markSynced(shoot.id);
+      return json({ status: "ok", ...done });
+    } catch (e) {
+      // US-053: the failure shows on the shoot, and the next sweep (every 10 minutes) retries.
+      if (e instanceof GoogleCalendarError) await store.markFailed(shoot.id, e.message);
+      throw e;
+    }
   } catch (e) {
     if (e instanceof GoogleCalendarError) return json({ error: "google_error", step: e.step, google_status: e.status }, 502);
     return json({ error: "server_error" }, 500);
