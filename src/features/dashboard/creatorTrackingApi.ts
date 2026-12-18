@@ -4,7 +4,7 @@
 import { fetchAllPages } from "@/lib/pagedSelect";
 import { ALL_BRANDS } from "./model";
 import { db, unwrap } from "./api";
-import { TRACKING_COLUMNS, type Field, type TrackingRow } from "./creatorTrackingModel";
+import { TRACKING_COLUMNS, withPayee, type Field, type TrackingRow } from "./creatorTrackingModel";
 
 export interface AssetChoice {
   clickup_task_id: string;
@@ -13,11 +13,12 @@ export interface AssetChoice {
 
 /** One month's rows, for one client or (client "") for every client. */
 export async function loadTracking(month: string, clientSlug: string): Promise<TrackingRow[]> {
-  return fetchAllPages<TrackingRow>((from, to) => {
+  const rows = await fetchAllPages<TrackingRow>((from, to) => {
     let q = db.from("creator_productions").select<TrackingRow[]>(TRACKING_COLUMNS).eq("month", month);
     if (clientSlug) q = q.eq("client_slug", clientSlug);
     return unwrap(q.order("created_at").order("id").range(from, to));
   });
+  return rows.map(withPayee);
 }
 
 export type ProductHistoryRow = Pick<TrackingRow, "id" | "month" | "creator_name" | "asset_name" | "product" | "product_stage">;

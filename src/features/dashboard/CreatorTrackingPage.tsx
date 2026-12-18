@@ -307,6 +307,8 @@ function ProductionView({ tabs, clientSlug, month, clientName }: {
       return <span className="block truncate px-1 text-xs" data-testid={`from-shipment-${row.id}-${col.field}`} title="From the linked shipment; change it on Shipments">{v || "-"} <span className="text-muted-foreground">(shipment)</span>{TRACKING_FIELDS.has(col.field) ? <> <TrackingLinks text={v} rowId={row.id} field={col.field} /></> : null}</span>;
     }
     switch (col.kind) {
+      case "readonly":
+        return <span className="block truncate px-1 text-xs" data-testid={`payee-${row.id}`} title="Set the legal name and LLC on the creator page">{(row[col.field] as string | null) || "-"}</span>;
       case "client":
         return <span className="text-xs font-medium">{clientName(row.client_slug)}</span>;
       case "asset":
