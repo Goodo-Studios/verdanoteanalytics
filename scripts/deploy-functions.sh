@@ -62,6 +62,7 @@ FUNCTIONS=(
   portfolio
   public-link
   shot-check
+  shipment-watch
   public-apply
   cleanup-application-uploads
   refresh-thumbnails

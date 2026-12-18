@@ -54,6 +54,9 @@ vi.mock("@/features/dashboard/shipmentTrackingApi", () => ({
   loadProductionChoices: () => Promise.resolve([]),
 }));
 
+// The carrier status panel (US-022) has its own tests in shipmentWatch.test.tsx; here it shows nothing.
+vi.mock("@/features/dashboard/shipmentWatchApi", () => ({ loadStatusEvents: () => Promise.resolve([]), runShipmentWatch: vi.fn() }));
+
 import { answerConfirm } from "@/test/productionConfirm";
 import ShipmentsPage from "@/features/dashboard/ShipmentsPage";
 import { carrierName, EMPTY_STUDIO_FORM, filterShipments, formToStudioArgs, fromCreator, fromStudio, isCreatorShipment, shipmentEventsByDay, shipmentStatus, trackingUrl, DEFAULT_SHIPMENT_FILTERS } from "@/features/dashboard/shipmentsModel";
