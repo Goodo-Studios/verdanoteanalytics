@@ -38,7 +38,7 @@ const STAFF_GATES = [
   /from\("user_roles"\)/, // user-management reads the caller's role row directly
 ];
 const SERVICE_GATE = /requireServiceRole\(/;
-const SECRET_GATES = [/withApiAuth/, /_SECRET/, /SADIE_API_KEY/, /verifyWebhookItem/, /verifySlackSignature/, /verifyIngestToken/];
+const SECRET_GATES = [/withApiAuth/, /_SECRET/, /SADIE_API_KEY/, /verifyWebhookItem/, /verifySlackSignature/, /verifyIngestToken/, /CREATOR_NEEDS_POST_KEY/];
 const OWNERSHIP_GATES = [/verifyAccountOwnership\(/, /hasAccountAccess\(/, /resolveCaller\(/, /roles\.includes\("client"\)/, /isStaffUser\(/];
 
 describe("function access manifest", () => {

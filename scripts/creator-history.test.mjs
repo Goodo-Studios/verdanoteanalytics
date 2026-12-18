@@ -35,10 +35,21 @@ test("explicit workspace links take priority, and a different task never falls b
   data.October.links[1][1] = "https://app.clickup.com/12345678900/t/not-this-task";
   assert.match(rehearse(data, catalog).report.exceptions[0].reason, /explicit/);
 });
-test("ambiguous creator names do not silently attach to a person", () => {
+test("ambiguous creator names are imported but never attach to a person", () => {
   const data = source();
   data.September.push(sample.slice(0, 3));
-  assert.match(rehearse(data, catalog).report.exceptions[0].reason, /Ambiguous creator/);
+  const plan = rehearse(data, catalog);
+  assert.ok(!plan.report.exceptions.some((e) => /Ambiguous creator/.test(e.reason)));
+  assert.ok(plan.rows.some((r) => r.creator_id === null));
+});
+test("short client names in the sheet match their clients, and an unknown client is still skipped", () => {
+  const data = source();
+  const cat = { ...catalog, clients: [...catalog.clients, { slug: "natural-dog-company", name: "Natural Dog Company" }] };
+  const row = (client) => [client, "Asset 1", "Zed Zimmer", "zed@example.test", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""];
+  data.September = { values: [data.September.values?.[0] ?? headers, row("NDC"), row("Nobody Co")] };
+  const plan = rehearse(data, cat);
+  assert.ok(plan.rows.some((r) => r.client_slug === "natural-dog-company"));
+  assert.ok(plan.report.exceptions.some((e) => /Unresolved client/.test(e.reason)));
 });
 test("holds both monthly copies of one CSV row for human reconciliation", () => {
   const data = source();

@@ -5,9 +5,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ensureRowBriefLink } from "@/features/public-links/briefLinkApi";
+import { GMAIL_FLAG_TEXT, gmailFlagFrom, withoutGmailFlag, type GmailFlag } from "./gmailFlag";
 import {
   createCreatorDrafts,
   gmailConnectUrl,
+  gmailDisconnect,
   gmailStatus,
   loadCreatorDraftEvents,
   previewCreatorDrafts,
@@ -50,6 +52,7 @@ export function CreatorDraftsPanel() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [flag, setFlag] = useState<GmailFlag | null>(null);
   const [contact, setContact] = useState<Record<string, { name: string; email: string }>>({});
 
   const load = useCallback(async () => {
@@ -77,9 +80,17 @@ export function CreatorDraftsPanel() {
     void load();
   }, [load]);
 
+  // The callback's ?gmail= flag: read once, say what happened, then take it out of the address.
+  useEffect(() => {
+    const f = gmailFlagFrom(window.location.search);
+    if (!f) return;
+    setFlag(f);
+    window.history.replaceState(window.history.state, "", window.location.pathname + withoutGmailFlag(window.location.search) + window.location.hash);
+  }, []);
+
   const connect = async () => {
     try {
-      window.location.href = await gmailConnectUrl(window.location.pathname + window.location.search);
+      window.location.href = await gmailConnectUrl(window.location.pathname + withoutGmailFlag(window.location.search));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Gmail could not be connected.");
     }
@@ -100,6 +111,23 @@ export function CreatorDraftsPanel() {
     }
   };
 
+  const disconnect = async () => {
+    setError(null);
+    setNotice(null);
+    try {
+      await gmailDisconnect();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Gmail could not be disconnected.");
+    }
+  };
+
+  const flagNote = flag && (
+    <p role={flag === "connected" ? "status" : "alert"} className={flag === "connected" ? "text-xs text-green-700" : "text-xs text-destructive"} data-testid="gmail-flag">
+      {GMAIL_FLAG_TEXT[flag]}
+    </p>
+  );
+
   const saveContact = async (slug: string) => {
     const c = contact[slug];
     if (!c) return;
@@ -118,6 +146,7 @@ export function CreatorDraftsPanel() {
       <section aria-label="Creator email drafts" className="rounded-lg border p-3 text-sm" data-testid="creator-drafts">
         <h2 className="font-semibold">Creator email drafts</h2>
         <p className="text-xs text-muted-foreground">Gmail drafts are not set up yet, so stage emails cannot be drafted. Still needed: {(status.missing ?? []).join(", ") || "the Google Gmail settings"}.</p>
+        {flagNote}
       </section>
     );
   }
@@ -126,6 +155,7 @@ export function CreatorDraftsPanel() {
       <section aria-label="Creator email drafts" className="rounded-lg border p-3 text-sm" data-testid="creator-drafts">
         <h2 className="font-semibold">Creator email drafts</h2>
         <p className="text-xs text-muted-foreground">Connect your Gmail and the next email for each creator stage will wait here as a draft for you to send.</p>
+        {flagNote}
         {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
         <Button size="sm" className="mt-2" onClick={() => void connect()}>Connect Gmail</Button>
       </section>
@@ -134,11 +164,24 @@ export function CreatorDraftsPanel() {
 
   const ready = (items ?? []).filter((i) => i.ready);
   const waiting = (items ?? []).filter((i) => !i.ready);
-  if (!items?.length && !recent.length && !error && !notice) return null;
+  if (!items?.length && !recent.length && !error && !notice) {
+    return (
+      <section aria-label="Creator email drafts" className="rounded-lg border p-3 text-sm" data-testid="creator-drafts">
+        {flagNote}
+        <p className="text-xs text-muted-foreground" data-testid="gmail-connected">
+          Gmail connected as {status.email}. No creator drafts are waiting.{" "}
+          <button type="button" className="underline" onClick={() => void disconnect()}>Disconnect</button>
+        </p>
+      </section>
+    );
+  }
   return (
     <section aria-label="Creator email drafts" className="rounded-lg border p-3 text-sm" data-testid="creator-drafts">
       <h2 className="font-semibold">Creator email drafts ({ready.length} ready{waiting.length ? `, ${waiting.length} waiting on details` : ""})</h2>
-      <p className="text-xs text-muted-foreground">Drafts go to {status.email}. Verdanote never sends them: open Gmail, check each one and send it yourself.</p>
+      <p className="text-xs text-muted-foreground">Drafts go to {status.email}. Verdanote never sends them: open Gmail, check each one and send it yourself.{" "}
+        <button type="button" className="underline" onClick={() => void disconnect()}>Disconnect</button>
+      </p>
+      {flagNote}
       {notice && <p role="status" className="text-xs">{notice}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
       <ul className="mt-1">

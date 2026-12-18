@@ -398,6 +398,10 @@
       "class": "staff",
       "note": "US-054: makes Gmail drafts in the signed-in staff member's own Gmail (never sends). POST needs a builder or employee login; the service role is refused. The GET is Google's OAuth callback and is trusted only by its HMAC-signed state. Needs GOOGLE_GMAIL_CLIENT_ID, GOOGLE_GMAIL_CLIENT_SECRET and GMAIL_TOKEN_KEY."
     },
+    "creator-needs-post": {
+      "class": "secret",
+      "note": "The monthly creator-needs Slack post as plain text for a Zapier step. No login: the x-creator-needs-key header must equal CREATOR_NEEDS_POST_KEY (constant-time compare); 503 until that secret is set. Sends nothing."
+    },
     "shoot-calendar-sync": {
       "class": "staff",
       "note": "US-040: keeps one Google Calendar event per shoot. A staff login syncs one shoot after an edit; the service role (cron every 10 minutes) runs the sweep. Does nothing without the four GOOGLE_CALENDAR_* secrets and the outbound_switches row shoot_calendar_sync turned on. Only changes or deletes events that carry its own fingerprint key."

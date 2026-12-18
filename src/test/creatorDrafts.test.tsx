@@ -6,7 +6,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
-  gmailStatus: vi.fn(), gmailConnectUrl: vi.fn(), previewCreatorDrafts: vi.fn(), createCreatorDrafts: vi.fn(), loadCreatorDraftEvents: vi.fn(), saveClientContact: vi.fn(),
+  gmailStatus: vi.fn(), gmailConnectUrl: vi.fn(), previewCreatorDrafts: vi.fn(), createCreatorDrafts: vi.fn(), loadCreatorDraftEvents: vi.fn(), saveClientContact: vi.fn(), gmailDisconnect: vi.fn(),
 }));
 vi.mock("@/features/dashboard/emailDraftsApi", () => api);
 const brief = vi.hoisted(() => ({ ensureRowBriefLink: vi.fn() }));
@@ -21,6 +21,7 @@ const item = (over: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/dashboard/creators/tracking");
   api.gmailStatus.mockResolvedValue({ configured: true, connected: true, email: "ellie@goodo.test" });
   api.loadCreatorDraftEvents.mockResolvedValue([]);
   api.previewCreatorDrafts.mockResolvedValue({ items: [item()], older_reminders_skipped: 0, connected: true, email: "ellie@goodo.test" });
@@ -85,5 +86,35 @@ describe("creator drafts panel (US-052)", () => {
     api.loadCreatorDraftEvents.mockResolvedValue([{ id: "e1", production_id: "p1", stage_key: "tracking", status: "drafted", created_at: "2027-01-10T10:00:00Z", creator_productions: { creator_name: "Ann Lee", asset_name: "Asset A", client_slug: "glow" } }]);
     render(<CreatorDraftsPanel />);
     expect(await screen.findByTestId("creator-draft-log")).toHaveTextContent("Tracking added, Ann Lee (Asset A)");
+  });
+
+  it("says Gmail is connected, with a way to disconnect, when nothing is waiting", async () => {
+    api.previewCreatorDrafts.mockResolvedValue({ items: [], older_reminders_skipped: 0, connected: true, email: "ellie@goodo.test" });
+    api.gmailDisconnect.mockResolvedValue({ ok: true });
+    render(<CreatorDraftsPanel />);
+    expect(await screen.findByTestId("gmail-connected")).toHaveTextContent("Gmail connected as ellie@goodo.test");
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(api.gmailDisconnect).toHaveBeenCalled());
+  });
+
+  it.each([
+    ["connected", /Gmail connected\./],
+    ["declined", /you declined/],
+    ["error", /could not be connected\. Try again/],
+  ])("reads ?gmail=%s once, says what happened and removes it from the address", async (flag, text) => {
+    window.history.replaceState(null, "", `/dashboard/creators/tracking?month=2027-01&gmail=${flag}`);
+    render(<CreatorDraftsPanel />);
+    expect(await screen.findByTestId("gmail-flag")).toHaveTextContent(text);
+    expect(window.location.search).toBe("?month=2027-01");
+  });
+
+  it("does not carry an old gmail flag into the connect return path", async () => {
+    api.gmailStatus.mockResolvedValue({ configured: true, connected: false, email: null });
+    api.gmailConnectUrl.mockResolvedValue("about:blank");
+    window.history.replaceState(null, "", "/dashboard/creators/tracking?gmail=error");
+    render(<CreatorDraftsPanel />);
+    expect(await screen.findByTestId("gmail-flag")).toHaveTextContent("could not be connected");
+    fireEvent.click(screen.getByRole("button", { name: "Connect Gmail" }));
+    await waitFor(() => expect(api.gmailConnectUrl).toHaveBeenCalledWith("/dashboard/creators/tracking"));
   });
 });
