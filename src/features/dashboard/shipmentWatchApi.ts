@@ -14,6 +14,19 @@ export async function loadStatusEvents(): Promise<StatusEvent[]> {
   );
 }
 
+/**
+ * Whether carrier tracking is set up. Anything but a clear "configured" (not set up, an error, a
+ * login that is not staff) reads as not set up, so the page never shows a button that cannot work.
+ */
+export async function loadWatchConfigured(): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.functions.invoke("shipment-watch", { body: { action: "status" } });
+    return !error && (data as WatchRun | null)?.status === "configured";
+  } catch {
+    return false;
+  }
+}
+
 /** Runs the daily check now. Needs a staff login; the function refuses anyone else. */
 export async function runShipmentWatch(): Promise<WatchRun> {
   const { data, error } = await supabase.functions.invoke("shipment-watch", { body: {} });

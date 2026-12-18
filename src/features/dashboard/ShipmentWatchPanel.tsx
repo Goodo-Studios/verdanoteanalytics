@@ -2,10 +2,15 @@
 // and new status and whether its Slack alert went out, plus a button to run the check now.
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { loadStatusEvents, runShipmentWatch } from "./shipmentWatchApi";
+import { loadStatusEvents, loadWatchConfigured, runShipmentWatch } from "./shipmentWatchApi";
 import { runSummary, SLACK_STATE_TEXT, type StatusEvent } from "./shipmentWatchModel";
 
-export function ShipmentWatchPanel({ onChecked }: { onChecked?: () => void }) {
+/**
+ * Shows nothing until carrier tracking is known to be set up (the free carrier links are the way
+ * to track while it is not), and tells the page, so the page can hide carrier errors too.
+ */
+export function ShipmentWatchPanel({ onChecked, onConfigured }: { onChecked?: () => void; onConfigured?: (configured: boolean) => void }) {
+  const [configured, setConfigured] = useState<boolean | null>(null);
   const [events, setEvents] = useState<StatusEvent[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -18,7 +23,17 @@ export function ShipmentWatchPanel({ onChecked }: { onChecked?: () => void }) {
       setEvents([]);
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let live = true;
+    void loadWatchConfigured().then((c) => {
+      if (!live) return;
+      setConfigured(c);
+      onConfigured?.(c);
+      if (c) void load();
+    });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const check = async () => {
     setBusy(true);
@@ -35,6 +50,7 @@ export function ShipmentWatchPanel({ onChecked }: { onChecked?: () => void }) {
     }
   };
 
+  if (!configured) return null;
   return (
     <section className="space-y-2 rounded-lg border p-3" aria-label="Carrier status changes" data-testid="shipment-watch">
       <div className="flex flex-wrap items-center gap-2">

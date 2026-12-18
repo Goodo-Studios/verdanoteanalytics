@@ -37,6 +37,23 @@ describe("add tracking page", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it("shows the saved number as a link that opens the carrier's page in a new tab, unknown formats on the universal lookup", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...SHIPMENT, tracking_number: "1Z999AA10123456784", carrier: null }));
+    const known = renderPage();
+    const link = await screen.findByRole("link", { name: "1Z999AA10123456784" });
+    expect(link.getAttribute("href")).toMatch(/^https:\/\/www\.ups\.com\/track/);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    known.unmount();
+
+    fetchMock.mockImplementation(() => reply(200, { ...SHIPMENT, tracking_number: "ZZ99887766554433", carrier: "Other" }));
+    renderPage();
+    const odd = await screen.findByRole("link", { name: "ZZ99887766554433" });
+    expect(odd.getAttribute("href")).toBe("https://t.17track.net/en#nums=ZZ99887766554433");
+    expect(odd.getAttribute("target")).toBe("_blank");
+    expect(odd.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
   it("saves the number and carrier, then shows the saved state", async () => {
     fetchMock.mockImplementation((_u: string, init: { body: string }) => (JSON.parse(init.body).action === "set" ? reply(200, { ok: true }) : reply(200, SHIPMENT)));
     renderPage();

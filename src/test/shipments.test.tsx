@@ -55,7 +55,7 @@ vi.mock("@/features/dashboard/shipmentTrackingApi", () => ({
 }));
 
 // The carrier status panel (US-022) has its own tests in shipmentWatch.test.tsx; here it shows nothing.
-vi.mock("@/features/dashboard/shipmentWatchApi", () => ({ loadStatusEvents: () => Promise.resolve([]), runShipmentWatch: vi.fn() }));
+vi.mock("@/features/dashboard/shipmentWatchApi", () => ({ loadStatusEvents: () => Promise.resolve([]), loadWatchConfigured: () => Promise.resolve(false), runShipmentWatch: vi.fn() }));
 
 import { answerConfirm } from "@/test/productionConfirm";
 import ShipmentsPage from "@/features/dashboard/ShipmentsPage";
@@ -175,6 +175,25 @@ describe("Shipments page", () => {
     await waitFor(() => expect(api.saveCreatorDelivery).toHaveBeenCalledWith("a2", null, day(-8), "Box dented"));
   });
 
+  it("shows every tracking number as a link that opens in a new tab, unknown formats on the free universal lookup (US-022 decision)", async () => {
+    api.loadShipments.mockResolvedValue({ creators: [creator("a9", "Odd Creator", { tracking_number: "ZZ99887766554433" })], studio: [], shoots: [] });
+    renderPage();
+    const mine = await screen.findByTestId("shipment-creators:a9");
+    const unknown = within(mine).getByText("ZZ99887766554433");
+    expect(unknown.tagName).toBe("A");
+    expect(unknown.getAttribute("href")).toBe("https://t.17track.net/en#nums=ZZ99887766554433");
+    expect(unknown.getAttribute("target")).toBe("_blank");
+    expect(unknown.getAttribute("rel")).toBe("noopener noreferrer");
+  });
+
+  it("shows no carrier-check button or notice while carrier tracking is not set up", async () => {
+    renderPage();
+    await screen.findByTestId("shipment-creators:a1");
+    expect(screen.queryByRole("button", { name: "Check carriers now" })).toBeNull();
+    expect(screen.queryByTestId("shipment-watch")).toBeNull();
+    expect(screen.queryByText(/not set up/i)).toBeNull();
+  });
+
   it("shows studio shipments with a carrier link and adds one through the checked function", async () => {
     renderPage();
     await screen.findByTestId("shipment-creators:a1");
@@ -182,6 +201,8 @@ describe("Shipments page", () => {
     const box = screen.getByTestId("shipment-studio:s1");
     expect(within(box).getByText("Stuck")).toBeTruthy();
     expect(within(box).getByText("1ZSTUDIO").getAttribute("href")).toMatch(/^https:\/\/www\.ups\.com\/track/);
+    expect(within(box).getByText("1ZSTUDIO").getAttribute("target")).toBe("_blank");
+    expect(within(box).getByText("1ZSTUDIO").getAttribute("rel")).toBe("noopener noreferrer");
     fireEvent.click(screen.getByText("Add studio shipment"));
     fireEvent.change(screen.getByLabelText("Client"), { target: { value: "harbor" } });
     fireEvent.change(screen.getByLabelText("What is in it"), { target: { value: "Two lamps" } });

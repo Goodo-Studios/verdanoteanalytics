@@ -106,9 +106,14 @@ describe("Tracking box on Shipments", () => {
       tracked("bad", { status: "In transit", tracking_number: "BAD1", carrier_check_error: "Carrier service did not answer (network or timeout)" }),
       tracked("ok", { status: "In transit", tracking_number: "OK1" }),
     ]);
-    renderBox();
+    const { unmount } = render(<ShipmentTrackingSection showCarrierErrors lane="creator" brands={[]} studio={[BOX]} clientName={(s) => s} />);
     expect(await screen.findByTestId("carrier-error-bad")).toHaveTextContent("Carrier check failed: Carrier service did not answer");
     expect(screen.queryByTestId("carrier-error-ok")).toBeNull();
+    unmount();
+    // Carrier tracking not set up: no error notice at all.
+    renderBox();
+    await screen.findByTestId("tracked-bad");
+    expect(screen.queryByTestId("carrier-error-bad")).toBeNull();
   });
 
   it("copies the product request with the client's no-login tracking link, making the link when there is none (US-047)", async () => {
