@@ -1,6 +1,6 @@
 -- US-024: authorize the shoot action, advance eligible tasks, and use the existing outbox.
 begin;
-select plan(21);
+select plan(20);
 
 insert into auth.users (id, email) values
   ('f0240000-0000-4000-8000-000000000001', 'footage-employee@example.test'),
