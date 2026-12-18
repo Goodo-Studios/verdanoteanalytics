@@ -12,6 +12,7 @@
 --      Strategist approved (or Client approved when the client does not approve), a no sets
 --      Passed. They never write approval_votes (the client decision table) and never move a
 --      creator who is already past the strategist step.
+-- The two row policies wrap auth.uid() and has_role in a select, as the initPlan guard test requires.
 -- Links never expire (US-005): the strategist functions check only revoked.
 --
 -- No explicit transaction: the Verdanote migration runner handles that.
@@ -40,11 +41,11 @@ revoke all on table public.strategist_votes from public, anon, authenticated;
 grant select, insert, update, delete on table public.strategist_votes to authenticated;
 create policy "Staff read strategist_votes" on public.strategist_votes
   for select to authenticated
-  using (public.has_role(auth.uid(), 'builder'::public.app_role) or public.has_role(auth.uid(), 'employee'::public.app_role));
+  using ((select public.has_role((select auth.uid()), 'builder'::public.app_role)) or (select public.has_role((select auth.uid()), 'employee'::public.app_role)));
 create policy "Staff manage strategist_votes" on public.strategist_votes
   for all to authenticated
-  using (public.has_role(auth.uid(), 'builder'::public.app_role) or public.has_role(auth.uid(), 'employee'::public.app_role))
-  with check (public.has_role(auth.uid(), 'builder'::public.app_role) or public.has_role(auth.uid(), 'employee'::public.app_role));
+  using ((select public.has_role((select auth.uid()), 'builder'::public.app_role)) or (select public.has_role((select auth.uid()), 'employee'::public.app_role)))
+  with check ((select public.has_role((select auth.uid()), 'builder'::public.app_role)) or (select public.has_role((select auth.uid()), 'employee'::public.app_role)));
 
 -- ---------------------------------------------------------------- client functions: client boards only
 create or replace function public.public_board_get(
