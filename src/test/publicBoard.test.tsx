@@ -23,9 +23,9 @@ const BOARD = {
 const reply = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
 let fetchMock: ReturnType<typeof vi.fn>;
 
-const renderPage = (type: "approval" | "casting" = "approval") => render(
-  <MemoryRouter initialEntries={[`/${type === "approval" ? "approve" : "cast"}/tok`]}>
-    <Routes><Route path="/approve/:token" element={<PublicBoardPage type="approval" />} /><Route path="/cast/:token" element={<PublicBoardPage type="casting" />} /></Routes>
+const renderPage = (type: "approval" | "casting" | "strategist" = "approval") => render(
+  <MemoryRouter initialEntries={[`/${type === "approval" ? "approve" : type === "strategist" ? "strategist-review" : "cast"}/tok`]}>
+    <Routes><Route path="/approve/:token" element={<PublicBoardPage type="approval" />} /><Route path="/cast/:token" element={<PublicBoardPage type="casting" />} /><Route path="/strategist-review/:token" element={<PublicBoardPage type="strategist" />} /></Routes>
   </MemoryRouter>,
 );
 
@@ -135,5 +135,35 @@ describe("public link helpers", () => {
     expect(describeActivity(undefined, null, f)).toBe("Not opened yet. No responses yet.");
     expect(describeActivity({ open_count: 1, last_opened_at: "2026-11-09T00:00:00Z" }, "2026-11-10T00:00:00Z", f)).toBe("Opened 1 time, last on 2026-11-09. Last response 2026-11-10.");
     expect(lastResponse([{ voted_at: "a" }, { voted_at: "c" }, { voted_at: "b" }])).toBe("c");
+  });
+});
+
+describe("strategist review page (US-046)", () => {
+  it("asks the function for the strategist type, never the client one, and says nothing goes to the client", async () => {
+    fetchMock.mockImplementation(() => reply(200, { ...BOARD, kind: "strategist" }));
+    renderPage("strategist");
+    expect(await screen.findByText("Avery Stone")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("strategist review");
+    expect(screen.getByText(/does not send anything to the client/)).toBeTruthy();
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ type: "strategist", action: "get", token: "tok" });
+  });
+
+  it("sends a vote on the strategist type", async () => {
+    fetchMock.mockImplementation((_u: string, init: { body: string }) => (JSON.parse(init.body).action === "vote" ? reply(200, { ok: true }) : reply(200, BOARD)));
+    renderPage("strategist");
+    await screen.findByText("Avery Stone");
+    fireEvent.click(screen.getAllByRole("button", { name: /Yes/ })[0]);
+    expect(await screen.findByTestId("saved")).toBeTruthy();
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toMatchObject({ type: "strategist", action: "vote", assignment_id: "a1", vote: "up" });
+  });
+
+  it("a revoked strategist link shows the turned-off page", async () => {
+    fetchMock.mockImplementation(() => reply(410, { error: "revoked" }));
+    renderPage("strategist");
+    expect(await screen.findByRole("heading", { level: 1, name: "This link has been turned off" })).toBeTruthy();
+  });
+
+  it("builds the address on its own path", () => {
+    expect(publicLinkUrl("strategist", "abc", "https://www.verdanote.com")).toBe("https://www.verdanote.com/strategist-review/abc");
   });
 });
