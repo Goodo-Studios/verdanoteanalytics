@@ -34,7 +34,7 @@ revoke all on public.shot_checks from public, anon, authenticated;
 grant select on public.shot_checks to authenticated;
 drop policy if exists shot_checks_staff_read on public.shot_checks;
 create policy shot_checks_staff_read on public.shot_checks for select to authenticated
-  using (public.has_role(auth.uid(), 'builder'::public.app_role) or public.has_role(auth.uid(), 'employee'::public.app_role));
+  using ((select public.has_role((select auth.uid()), 'builder'::public.app_role)) or (select public.has_role((select auth.uid()), 'employee'::public.app_role)));
 
 -- The photos taken on set. Private: only a short-lived signed address leaves the server.
 insert into storage.buckets (id, name, public)

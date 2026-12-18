@@ -16,12 +16,14 @@ INSERT INTO public.user_roles (user_id, role) VALUES
   ('d5800000-0000-4000-8000-000000000002', 'employee'),
   ('d5800000-0000-4000-8000-000000000003', 'client');
 INSERT INTO public.clients (slug, name, status, origin, does_production) VALUES ('d58-alpha', 'D58 Alpha', 'active', 'manual', true);
-INSERT INTO public.shoots (id, client_slug, shoot_date) VALUES ('d5800000-0000-4000-8000-0000000000e1', 'd58-alpha', current_date + 3);
+INSERT INTO public.shoots (id, client_slug, shoot_date) VALUES
+  ('d5800000-0000-4000-8000-0000000000e1', 'd58-alpha', current_date + 3),
+  ('d5800000-0000-4000-8000-0000000000e2', 'd58-alpha', current_date + 9);
 INSERT INTO public.shoot_assets (id, shoot_id, clickup_task_id, client_slug, asset_name, position) VALUES
   ('d5800000-0000-4000-8000-0000000000a1', 'd5800000-0000-4000-8000-0000000000e1', 'd58task1', 'd58-alpha', 'D58 Asset One', 0);
 INSERT INTO public.call_sheets (id, token, shoot_id, call_time) VALUES
   ('d5800000-0000-4000-8000-0000000000f1', 'd58SheetToken0000000000000000000000000000000001', 'd5800000-0000-4000-8000-0000000000e1', '08:00'),
-  ('d5800000-0000-4000-8000-0000000000f2', 'd58SheetToken0000000000000000000000000000000002', 'd5800000-0000-4000-8000-0000000000e1', '09:00');
+  ('d5800000-0000-4000-8000-0000000000f2', 'd58SheetToken0000000000000000000000000000000002', 'd5800000-0000-4000-8000-0000000000e2', '09:00');
 INSERT INTO public.call_sheet_shots (id, call_sheet_id, shoot_asset_id, position, description) VALUES
   ('d5800000-0000-4000-8000-0000000000b1', 'd5800000-0000-4000-8000-0000000000f1', 'd5800000-0000-4000-8000-0000000000a1', 0, 'D58 wide of the kitchen'),
   ('d5800000-0000-4000-8000-0000000000b2', 'd5800000-0000-4000-8000-0000000000f2', NULL, 0, 'D58 shot on the other sheet');
