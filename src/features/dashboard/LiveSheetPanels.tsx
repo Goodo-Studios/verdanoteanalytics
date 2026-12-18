@@ -6,6 +6,8 @@ import { useState } from "react";
 import { CAMERA_MOTION_OPTIONS, SHOT_LENS_MAX_LENGTH, SHOT_SUPPORT_OPTIONS, shotTechnicalSummary } from "@/lib/shotTechnicalFields";
 import { Button } from "@/components/ui/button";
 import { SelectField, TextField, TextareaField } from "@/components/page-kit";
+import { RunOfShowPanel } from "./RunOfShowPanel";
+import type { RosTimeBlock } from "./runOfShowModel";
 import { PropRowStock, PropToolbar } from "./PropStockControls";
 import {
   EMPTY_SHOT_FORM,
@@ -64,6 +66,8 @@ interface Props {
   sheet: CallSheet;
   assets: ShootAsset[];
   blockStarts: string[];
+  /** The shoot's time blocks with their places, for the run of show (US-059). */
+  timeBlocks?: RosTimeBlock[];
   staffNames: Map<string, string>;
   busy: boolean;
   /** Runs a change, shows its message or error, then reloads. Resolves true when it worked. */
@@ -529,6 +533,7 @@ export function LiveSheetPanels(props: Props) {
     <div className="space-y-3 border-t pt-2">
       <LocationBoxes sheet={props.sheet} busy={props.busy} run={props.run} />
       <ShotList {...props} />
+      <RunOfShowPanel sheet={props.sheet} assets={props.assets} blocks={props.timeBlocks ?? []} busy={props.busy} run={props.run} confirm={props.confirm} />
       <Scripts sheet={props.sheet} assets={props.assets} busy={props.busy} run={props.run} />
       <RoleNotes sheet={props.sheet} busy={props.busy} run={props.run} />
       <PropsPanel sheet={props.sheet} assets={props.assets} busy={props.busy} run={props.run} confirm={props.confirm} />

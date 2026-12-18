@@ -12,19 +12,21 @@ import type { LinkStat } from "@/features/public-links/linkStats";
 import { ensureBriefLink } from "@/features/public-links/briefLinkApi";
 import { supabase } from "@/integrations/supabase/client";
 import { edgeFunctionError } from "@/lib/edgeFunctionError";
+import type { RosItem } from "./runOfShowModel";
 import { stockUpdates, type InventoryItem, type ReturnProp, type StockProp, type StockStatus } from "./propStockModel";
 import type { CrewOption, LocationArgs, SheetArgs, SheetProp, SheetShoot, ShootCasting, ShotFields, TalentArgs, TaskShootNote } from "./callSheetsModel";
 
 const SHOOT_COLUMNS =
   "id, client_slug, shoot_date, location, location_id, notes, " +
-  "shoot_assets(id, clickup_task_id, asset_name, client_slug, position, created_at), shoot_schedule_blocks(start_time), " +
+  "shoot_assets(id, clickup_task_id, asset_name, client_slug, position, created_at), shoot_schedule_blocks(label, start_time, location), " +
   "call_sheets(id, shoot_id, token, call_time, wrap_time_estimate, general_notes, location_name, location_address, entry_instructions, parking_instructions, wifi, location_contact, nearest_hospital, revoked, created_at, updated_at, " +
   "call_sheet_crew(crew_member_id), call_sheet_talent_entries(actor_assignment_id, call_time, wardrobe, talent_notes, rate_note, internal_note, person_number, updated_at), " +
   "call_sheet_shots(id, shoot_asset_id, position, description, est_minutes, got_it, got_it_at, got_it_by, lens, support, camera_motion), " +
   "call_sheet_scripts(shoot_asset_id, body, updated_at), call_sheet_notes(id, body, kind, author, created_at, call_sheet_note_assets(shoot_asset_id)), " +
   "call_sheet_role_notes(role, notes, updated_at), call_sheet_talent_assets(actor_assignment_id, shoot_asset_id), " +
   "call_sheet_props(id, shoot_asset_id, item, quantity, sourcing, have_it, prop_id, origin, edited, position, stock_status, stock_overridden, buy_link, purchased_on, return_by, return_needed), " +
-  "call_sheet_gear(id, item, quantity, category, packed, origin, edited, position), call_sheet_gear_reviews(reviewed_by, reviewed_at))";
+  "call_sheet_gear(id, item, quantity, category, packed, origin, edited, position), call_sheet_gear_reviews(reviewed_by, reviewed_at), " +
+  "call_sheet_run_of_show(items, edited, published, generated_at))";
 
 export interface CallSheetsData {
   shoots: SheetShoot[];
@@ -268,6 +270,18 @@ export async function updateProp(id: string, patch: Partial<{
 }>): Promise<void> {
   const row = await unwrapOne(db.from("call_sheet_props").update(patch).eq("id", id).select("id").maybeSingle());
   if (!row) throw new DashboardError({ message: "That prop no longer exists." });
+}
+
+/** US-059: saves the sheet's run of show (the whole list). Staff write it straight under the row rules. */
+export async function saveRunOfShow(sheetId: string, row: { items: RosItem[]; edited: boolean; published: boolean; generated: boolean }): Promise<void> {
+  const values = { items: row.items, edited: row.edited, published: row.published, ...(row.generated ? { generated_at: new Date().toISOString() } : {}) };
+  const existing = await unwrapOne(db.from("call_sheet_run_of_show").select<{ call_sheet_id: string }[]>("call_sheet_id").eq("call_sheet_id", sheetId).maybeSingle());
+  if (existing) {
+    const done = await unwrapOne(db.from("call_sheet_run_of_show").update(values).eq("call_sheet_id", sheetId).select("call_sheet_id").maybeSingle());
+    if (!done) throw new DashboardError({ message: "The run of show was not saved." });
+  } else {
+    await unwrap(db.from("call_sheet_run_of_show").insert({ call_sheet_id: sheetId, ...values }).select("call_sheet_id"));
+  }
 }
 
 export async function removeProp(id: string): Promise<void> {

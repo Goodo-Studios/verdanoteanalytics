@@ -411,6 +411,7 @@ export default function CallSheetsPage() {
             sheet={sheet}
             assets={assets}
             blockStarts={(s.shoot_schedule_blocks ?? []).map((b) => b.start_time)}
+            timeBlocks={(s.shoot_schedule_blocks ?? []).map((b) => ({ label: b.label ?? "", start_time: b.start_time, location: b.location ?? null }))}
             staffNames={data?.staffNames ?? new Map()}
             busy={busy}
             run={run}
