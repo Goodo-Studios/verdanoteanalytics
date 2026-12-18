@@ -14,6 +14,7 @@ const marker = (name: string) => ({ default: () => <div data-testid={`page-${nam
 vi.mock("@/features/dashboard/ProductionCalendarPage", () => marker("production-calendar"));
 vi.mock("@/features/dashboard/ProductionOverviewPage", () => marker("production-overview"));
 vi.mock("@/features/dashboard/CastingPage", () => marker("casting"));
+vi.mock("@/features/dashboard/PreProPage", () => marker("pre-pro"));
 vi.mock("@/pages/OverviewPage", () => marker("overview"));
 vi.mock("@/pages/AnalyticsPage", () => marker("analytics"));
 vi.mock("@/pages/LandingPagesPage", () => marker("landing-pages"));
