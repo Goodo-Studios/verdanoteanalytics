@@ -468,6 +468,13 @@ export interface SheetProp {
   origin: "ai" | "staff";
   edited: boolean;
   position: number;
+  /** US-057: from the studio inventory match, or a person. Optional so older fixtures still load. */
+  stock_status?: "have_it" | "need_to_buy" | null;
+  stock_overridden?: boolean;
+  buy_link?: string | null;
+  purchased_on?: string | null;
+  return_by?: string | null;
+  return_needed?: boolean;
 }
 
 export function sortProps(props: SheetProp[]): SheetProp[] {
