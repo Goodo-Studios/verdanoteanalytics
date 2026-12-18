@@ -38,6 +38,7 @@ import { BriefEditor, CustomFields, TaskDetails } from "./TaskFields";
 import { BriefLinkControls } from "@/features/public-links/BriefLinkControls";
 import { usePostTaskComment } from "@/hooks/useTaskEdit";
 import { loadTaskShootNotes } from "@/features/dashboard/callSheetsApi";
+import { loadAssetCreators } from "@/features/dashboard/creatorTrackingApi";
 
 function ClickUpDelivery({ taskId, clickupId, userId }: { taskId: string; clickupId: string; userId: string }) {
   const delivery = useQuery({
@@ -107,6 +108,31 @@ function FromTheShoot({ taskId }: { taskId: string }) {
             </p>
             <p className="whitespace-pre-wrap">{note.body}</p>
           </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/**
+ * The creators on this asset (US-050): the creator is a linked field, so the asset name stays the
+ * concept name. Each links to the creator page. Nothing here writes to the asset or its name.
+ */
+function AssetCreators({ clickupTaskId }: { clickupTaskId: string }) {
+  const prefix = useRolePrefix();
+  const { data, isError } = useQuery({
+    queryKey: ["asset-creators", clickupTaskId],
+    queryFn: () => loadAssetCreators(clickupTaskId),
+  });
+  if (isError) {
+    return <Section title="Creator" testId="task-panel-creators"><p className="text-sm">The creator could not load.</p></Section>;
+  }
+  if (!data?.length) return null;
+  return (
+    <Section title={data.length === 1 ? "Creator" : "Creators"} testId="task-panel-creators">
+      <ul className="space-y-1 text-sm">
+        {data.map((c) => (
+          <li key={c.creator_id}><Link to={`${prefix}/creators/${c.creator_id}`} className="underline">{c.creator_name || "Creator"}</Link></li>
         ))}
       </ul>
     </Section>
@@ -366,6 +392,7 @@ export function TaskSidePanel({ task, today, onClose }: { task: MyTaskRow | null
                       <Section title="Brief link" testId="task-panel-brief-link">
                         <BriefLinkControls clickupTaskId={detail.clickup_task_id} clientSlug={task.client_slug} />
                       </Section>
+                      <AssetCreators clickupTaskId={detail.clickup_task_id} />
                       <FromTheShoot taskId={task.id} />
                     </>
                   ) : null}

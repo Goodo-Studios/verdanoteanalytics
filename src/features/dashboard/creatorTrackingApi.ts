@@ -45,6 +45,22 @@ export async function deleteRow(id: string): Promise<void> {
   await unwrap(db.from("creator_productions").delete().eq("id", id));
 }
 
+/** The creators on one asset's tracking rows (US-050), for the asset panel. One entry per creator. */
+export interface AssetCreator {
+  creator_id: string;
+  creator_name: string | null;
+}
+
+export async function loadAssetCreators(clickupTaskId: string): Promise<AssetCreator[]> {
+  const rows = await unwrap(db.from("creator_productions").select<{ creator_id: string | null; creator_name: string | null; dashboard_creators: { name: string } | null }[]>("creator_id, creator_name, dashboard_creators(name)")
+    .eq("clickup_task_id", clickupTaskId).not("creator_id", "is", null).order("created_at").range(0, 99));
+  const seen = new Map<string, AssetCreator>();
+  for (const r of rows) {
+    if (r.creator_id && !seen.has(r.creator_id)) seen.set(r.creator_id, { creator_id: r.creator_id, creator_name: r.dashboard_creators?.name ?? r.creator_name });
+  }
+  return [...seen.values()];
+}
+
 /** A client's ClickUp assets (pipeline_tasks, the Work tab source), to link a row to its asset. */
 export async function loadClientAssets(clientSlug: string): Promise<AssetChoice[]> {
   return unwrap(db.from("pipeline_tasks").select<AssetChoice[]>("clickup_task_id, task_name").eq("client_slug", clientSlug).not("clickup_task_id", "is", null).order("task_name").range(0, 999));

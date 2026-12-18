@@ -11,7 +11,8 @@
 // Whitelisting (US-003), holds Ellie's "Whitelisted Creators" tab (CreatorWhitelistingView).
 // A link with ?row= (from Creators > Calendar, US-030) scrolls to that row and outlines it.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { useRolePrefix } from "@/hooks/useRolePath";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, useConfirm } from "@/components/page-kit";
@@ -79,6 +80,7 @@ function TrackingLinks({ text, rowId, field }: { text: string | null; rowId: str
 const TRACKING_FIELDS = new Set(["product_tracking", "prop_tracking"]);
 
 function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSave: (v: string | null) => void }) {
+  const prefix = useRolePrefix();
   const value = (row[col.field] as string | null) ?? "";
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -89,6 +91,7 @@ function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSa
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
       {(col.field === "contract_link" || col.kind === "link") && isLink(value) ? <a href={value.trim()} target="_blank" rel="noopener noreferrer" className="shrink-0 text-xs underline">open</a> : null}
       {TRACKING_FIELDS.has(col.field) ? <TrackingLinks text={value} rowId={row.id} field={col.field} /> : null}
+      {col.field === "creator_name" && row.creator_id ? <Link to={`${prefix}/creators/${row.creator_id}`} data-testid={`creator-link-${row.id}`} className="shrink-0 text-xs underline" title="Open the creator page">open</Link> : null}
     </div>
   );
 }
