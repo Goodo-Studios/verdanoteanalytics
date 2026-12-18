@@ -49,7 +49,7 @@ SELECT set_eq(
     'creative-archive', 'creator-application-headshots', 'creator-application-videos', 'crew-application-resumes',
     'creator-family-pet-photos', 'creator-filming-locations', 'creator-headshots', 'creator-videos',
     'inspiration-media', 'location-photos', 'moodboard-refs', 'staff-documents', 'contractor-invoices',
-    'inventory-photos', 'brand-assets'
+    'inventory-photos', 'brand-assets', 'prop-receipts'
   ],
   'the expected production, staff documents, resumes, invoices, inventory and brand buckets exist'
 );
