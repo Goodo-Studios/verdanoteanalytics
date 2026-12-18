@@ -14,6 +14,7 @@ const marker = (name: string) => ({ default: () => <div data-testid={`page-${nam
 vi.mock("@/features/dashboard/ProductionCalendarPage", () => marker("production-calendar"));
 vi.mock("@/features/dashboard/ProductionOverviewPage", () => marker("production-overview"));
 vi.mock("@/features/dashboard/CastingPage", () => marker("casting"));
+vi.mock("@/features/dashboard/PreProPage", () => marker("pre-pro"));
 vi.mock("@/pages/OverviewPage", () => marker("overview"));
 vi.mock("@/pages/AnalyticsPage", () => marker("analytics"));
 vi.mock("@/pages/LandingPagesPage", () => marker("landing-pages"));
@@ -85,7 +86,7 @@ describe("section model", () => {
   it("has the eight tabbed sections with the agreed tabs", () => {
     expect(SECTIONS.map((s) => s.label)).toEqual(["Production", "Creators", "Creative", "Creative Vault", "Knowledge", "Growth Dashboard", "Ad Name Generator", "Admin"]);
     const labels = (id: string) => SECTIONS.find((s) => s.id === id)!.tabs.map((t) => t.label);
-    expect(labels("production")).toEqual(["Overview", "Production calendar", "Call sheets", "Casting", "Actors", "Actor applications", "Crew", "Crew applications", "Invoices", "Props", "Products", "Prop purchases", "Bins", "Shipments", "Locations (optional reference)"]);
+    expect(labels("production")).toEqual(["Overview", "Production calendar", "Pre-pro", "Call sheets", "Casting", "Actors", "Actor applications", "Crew", "Crew applications", "Invoices", "Props", "Products", "Prop purchases", "Bins", "Shipments", "Locations (optional reference)"]);
     expect(labels("talent")).toEqual(["Tracking", "Calendar", "Creators", "Applications", "Creator pipeline", "Approval boards"]);
     expect(labels("creative")).toEqual([
       "Overview", "Agency overview", "Creatives", "Analytics", "Creative Rotation", "Creative Diversity", "Landing Pages",

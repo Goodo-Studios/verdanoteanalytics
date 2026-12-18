@@ -50,6 +50,7 @@ export const SECTIONS: SectionDef[] = [
       // US-039: first, so it is the Production landing tab.
       { slug: "overview", label: "Overview", page: "productionOverview", legacy: [] },
       { slug: "calendar", label: "Production calendar", page: "productionCalendar", legacy: ["/production-calendar"] },
+      { slug: "pre-pro", label: "Pre-pro", page: "preProIntake", legacy: [] },
       { slug: "call-sheets", label: "Call sheets", page: "callSheets", legacy: ["/call-sheets"] },
       { slug: "casting", label: "Casting", page: "casting", legacy: ["/casting"], usesClient: true },
       // Moved out of Talent. The old addresses redirect here.

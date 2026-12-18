@@ -81,6 +81,7 @@ export const routeImports = {
   productionOverview: () => import("@/features/dashboard/ProductionOverviewPage"),
   casting: () => import("@/features/dashboard/CastingPage"),
   callSheets: () => import("@/features/dashboard/CallSheetsPage"),
+  preProIntake: () => import("@/features/dashboard/PreProPage"),
   applications: () => import("@/features/dashboard/CreatorApplicationsPage"),
   actorApplications: () => import("@/features/dashboard/ActorApplicationsPage"),
   applicationDetail: () => import("@/features/dashboard/ApplicationDetailPage"),
