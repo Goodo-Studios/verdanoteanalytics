@@ -24,6 +24,7 @@ const loadBrandsAndTeam = vi.fn();
 vi.mock("@/features/dashboard/creatorTrackingApi", () => api);
 const shipApi = vi.hoisted(() => ({ loadTracked: vi.fn(), ensureClientLink: vi.fn() }));
 vi.mock("@/features/dashboard/shipmentTrackingApi", () => shipApi);
+vi.mock("@/features/dashboard/CreatorDraftsPanel", () => ({ CreatorDraftsPanel: () => null }));
 const inventory = vi.hoisted(() => ({ loadClientProducts: vi.fn(), saveClientProduct: vi.fn() }));
 vi.mock("@/features/dashboard/inventoryApi", () => inventory);
 const briefApi = vi.hoisted(() => ({
