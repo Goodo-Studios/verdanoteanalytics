@@ -22,6 +22,8 @@ const api = vi.hoisted(() => ({ loadTracking: vi.fn(), saveCell: vi.fn(), addRow
 const selected = vi.hoisted(() => ({ slug: "brandA" }));
 const loadBrandsAndTeam = vi.fn();
 vi.mock("@/features/dashboard/creatorTrackingApi", () => api);
+const shipApi = vi.hoisted(() => ({ loadTracked: vi.fn(), ensureClientLink: vi.fn() }));
+vi.mock("@/features/dashboard/shipmentTrackingApi", () => shipApi);
 const inventory = vi.hoisted(() => ({ loadClientProducts: vi.fn(), saveClientProduct: vi.fn() }));
 vi.mock("@/features/dashboard/inventoryApi", () => inventory);
 const briefApi = vi.hoisted(() => ({
@@ -130,6 +132,9 @@ describe("Creator tracking page", () => {
     inventory.loadClientProducts.mockResolvedValue([]);
     inventory.saveClientProduct.mockReset();
     for (const f of [...Object.values(api), loadBrandsAndTeam]) f.mockReset();
+    shipApi.loadTracked.mockReset();
+    shipApi.ensureClientLink.mockReset();
+    shipApi.loadTracked.mockResolvedValue([]);
     api.loadTracking.mockResolvedValue([LATE, GREEN]);
     api.saveCell.mockResolvedValue(undefined);
     api.addRow.mockResolvedValue(undefined);
@@ -162,6 +167,43 @@ describe("Creator tracking page", () => {
     expect((await screen.findByTestId("payee-late")).textContent).toBe("Stone Media LLC");
     expect(screen.getByTestId("payee-green").textContent).toBe("Done Creator");
     expect(screen.getByRole("columnheader", { name: "Payee (contract and payment)" })).toBeTruthy();
+  });
+
+  it("links the creator on a row to the creator page, and only when the row has a creator (US-050)", async () => {
+    api.loadTracking.mockResolvedValue([{ ...LATE, creator_id: "c-late" }, GREEN]);
+    renderAt();
+    const link = await screen.findByTestId("creator-link-late");
+    expect(link.getAttribute("href")).toMatch(/\/creators\/c-late$/);
+    expect(screen.queryByTestId("creator-link-green")).toBeNull();
+  });
+
+  it("lists product shipments still without a tracking number two business days after the request, with a ready-to-copy nudge (US-047)", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const old = new Date(Date.now() - 14 * 86400000).toISOString();
+    const fresh = new Date().toISOString();
+    const ship = (id: string, extra: Record<string, unknown>) => ({ id, lane: "creator", item: "product", client_slug: "brandA", status: "No tracking yet", tracking_number: null, created_at: old, client_token: null,
+      creator_productions: { creator_name: `Creator ${id}`, asset_name: "December Asset 1", month: "2026-12" }, ...extra });
+    shipApi.loadTracked.mockResolvedValue([ship("due", {}), ship("fresh", { created_at: fresh }), ship("hasnum", { tracking_number: "1Z999AA10123456784" }), ship("otherclient", { client_slug: "brandB" })]);
+    shipApi.ensureClientLink.mockResolvedValue("nudgetok");
+    renderAt();
+    const panel = await screen.findByTestId("tracking-nudges");
+    expect(panel).toHaveTextContent("Waiting on tracking numbers (1)");
+    expect(screen.getByTestId("nudge-due")).toHaveTextContent("Creator due");
+    expect(screen.queryByTestId("nudge-fresh")).toBeNull();
+    expect(screen.queryByTestId("nudge-hasnum")).toBeNull();
+    expect(screen.queryByTestId("nudge-otherclient")).toBeNull();
+    fireEvent.click(within(screen.getByTestId("nudge-due")).getByRole("button", { name: "Copy nudge" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(shipApi.ensureClientLink).toHaveBeenCalledWith("due");
+    expect(writeText.mock.calls[0][0]).toMatch(/Brand A.*\/add-tracking\/nudgetok/s);
+    expect(await screen.findByText("Nudge copied.")).toBeTruthy();
+  });
+
+  it("shows no nudge panel when nothing is waiting", async () => {
+    renderAt();
+    await screen.findByTestId("tracking-row-late");
+    expect(screen.queryByTestId("tracking-nudges")).toBeNull();
   });
 
   it("picks out the row a calendar link names (?row=)", async () => {

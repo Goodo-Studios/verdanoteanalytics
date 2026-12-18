@@ -11,7 +11,8 @@
 // Whitelisting (US-003), holds Ellie's "Whitelisted Creators" tab (CreatorWhitelistingView).
 // A link with ?row= (from Creators > Calendar, US-030) scrolls to that row and outlines it.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { useRolePrefix } from "@/hooks/useRolePath";
 import { useSelectedClientSlug } from "@/contexts/ClientSelectionContext";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, useConfirm } from "@/components/page-kit";
@@ -23,6 +24,7 @@ import type { RowBriefLink } from "@/features/public-links/briefLinkApi";
 import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
 import { CreatorWhitelistingView } from "./CreatorWhitelistingView";
+import { TrackingNudges } from "./TrackingNudges";
 import { useTrackingError } from "./useTrackingError";
 import { ProductManager, ProductCell } from "./TrackingProducts";
 import { useTrackingProducts } from "./useTrackingProducts";
@@ -79,6 +81,7 @@ function TrackingLinks({ text, rowId, field }: { text: string | null; rowId: str
 const TRACKING_FIELDS = new Set(["product_tracking", "prop_tracking"]);
 
 function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSave: (v: string | null) => void }) {
+  const prefix = useRolePrefix();
   const value = (row[col.field] as string | null) ?? "";
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -89,6 +92,7 @@ function TextCell({ row, col, onSave }: { row: TrackingRow; col: ColumnDef; onSa
         onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
       {(col.field === "contract_link" || col.kind === "link") && isLink(value) ? <a href={value.trim()} target="_blank" rel="noopener noreferrer" className="shrink-0 text-xs underline">open</a> : null}
       {TRACKING_FIELDS.has(col.field) ? <TrackingLinks text={value} rowId={row.id} field={col.field} /> : null}
+      {col.field === "creator_name" && row.creator_id ? <Link to={`${prefix}/creators/${row.creator_id}`} data-testid={`creator-link-${row.id}`} className="shrink-0 text-xs underline" title="Open the creator page">open</Link> : null}
     </div>
   );
 }
@@ -351,6 +355,7 @@ function ProductionView({ tabs, clientSlug, month, clientName }: {
     <PageShell wide data-testid="creator-tracking-page">
       <PageHeader title="Creator tracking" description="Every creator's progress after client approval, one row per creator per asset, like Ellie's sheet. Edit any cell in place." />
       {tabs}
+      <TrackingNudges clientSlug={clientSlug} clientName={clientName} />
       <ProductManager clientSlug={clientSlug} catalog={catalog} />
       {clientSlug && <ProductLookup clientSlug={clientSlug} products={catalog.products} onOpen={(row) =>
         setParam({ month: row.month, row: row.id, status: null, notgreen: null, creator: null })} />}

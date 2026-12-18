@@ -12,7 +12,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ loadTracked: vi.fn(), saveTracked: vi.fn(), markCreatorConfirmed: vi.fn(), addTracked: vi.fn(), deleteTracked: vi.fn(), loadProductionChoices: vi.fn() }));
+const api = vi.hoisted(() => ({ loadTracked: vi.fn(), saveTracked: vi.fn(), markCreatorConfirmed: vi.fn(), addTracked: vi.fn(), deleteTracked: vi.fn(), loadProductionChoices: vi.fn(), ensureClientLink: vi.fn() }));
 vi.mock("@/features/dashboard/shipmentTrackingApi", () => api);
 vi.mock("@/features/dashboard/api", () => ({}));
 
@@ -99,6 +99,36 @@ describe("Tracking box on Shipments", () => {
     expect(screen.getByTestId("tracked-stale").getAttribute("data-stale")).toBe("true");
     expect(screen.getByText("No tracking for 5 days")).toBeTruthy();
     expect(screen.getByText(/1 with no tracking for more than 3 days/)).toBeTruthy();
+  });
+
+  it("copies the product request with the client's no-login tracking link, making the link when there is none (US-047)", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    api.ensureClientLink.mockResolvedValue("tok123");
+    renderBox();
+    const row = await screen.findByTestId("tracked-new");
+    fireEvent.click(within(row).getByRole("button", { name: "Copy request" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(api.ensureClientLink).toHaveBeenCalledWith("new");
+    const text = writeText.mock.calls[0][0] as string;
+    expect(text).toContain("Glow Co");
+    expect(text).toContain("December Asset 1");
+    expect(text).toMatch(/\/add-tracking\/tok123/);
+    expect(await screen.findByRole("status")).toHaveTextContent("Product request copied");
+  });
+
+  it("uses the link already on the shipment, and has no request button on a studio shipment or a prop", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    api.loadTracked.mockResolvedValue([tracked("has", { client_token: "existing", client_added_at: ago(1) }), tracked("prop", { item: "prop" })]);
+    renderBox();
+    const row = await screen.findByTestId("tracked-has");
+    expect(within(row).getByTestId("client-added-has")).toHaveTextContent("Client added it");
+    fireEvent.click(within(row).getByRole("button", { name: "Copy request" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(api.ensureClientLink).not.toHaveBeenCalled();
+    expect(writeText.mock.calls[0][0]).toContain("/add-tracking/existing");
+    expect(within(screen.getByTestId("tracked-prop")).queryByRole("button", { name: "Copy request" })).toBeNull();
   });
 
   it("marks Creator confirmed received on a shipment with no tracking number", async () => {

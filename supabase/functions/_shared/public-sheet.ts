@@ -64,6 +64,11 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
   const gearRes = await db.rpc("public_call_sheet_gear", { p_token_hash: tokenHash });
   const gearData = !gearRes.error && gearRes.data && typeof gearRes.data === "object" && gearRes.data.status === "ok" ? gearRes.data : null;
   const gearItems = gearData ? arr(gearData.gear) : [];
+  // The published run of show (US-059), read only. Nothing shows until a person publishes it, and a
+  // failed read shows the sheet without it.
+  const rosRes = await db.rpc("public_call_sheet_run_of_show", { p_token_hash: tokenHash });
+  const rosData = !rosRes.error && rosRes.data && typeof rosRes.data === "object" && rosRes.data.status === "ok" && rosRes.data.published === true ? rosRes.data : null;
+  const rosItems = rosData ? arr(rosData.items) : [];
   // Every key is listed here on purpose: rate notes and internal notes never leave (US-013).
   return jsonResponse({
     call_time: str(data.call_time),
@@ -107,6 +112,16 @@ export async function getCallSheet(db: Db, tokenHash: string, countOpen: boolean
         asset_id: str(p.asset_id),
         sourcing: p.sourcing === "shipped_to_studio" || p.sourcing === "buy_in_person" ? p.sourcing : null,
         have_it: p.have_it === true,
+      })),
+    },
+    run_of_show: {
+      published: rosItems.length > 0,
+      items: rosItems.map((i) => ({
+        block: i.block === "optional" ? "optional" : "talent",
+        text: str(i.text) ?? "",
+        minutes: num(i.minutes),
+        location: str(i.location),
+        kind: i.kind === "talking" ? "talking" : "broll",
       })),
     },
     gear: {

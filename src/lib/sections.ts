@@ -63,6 +63,8 @@ export const SECTIONS: SectionDef[] = [
       { slug: "props", label: "Props", page: "props", legacy: ["/props"] },
       // US-026: client products held at the studio, and the bins and shelves everything sits in.
       { slug: "products", label: "Products", page: "productInventory", legacy: [] },
+      // US-051: each prop purchase logged once, with its receipt; the register reads from it.
+      { slug: "prop-purchases", label: "Prop purchases", page: "propPurchases", legacy: [] },
       { slug: "bins", label: "Bins", page: "bins", legacy: [] },
       { slug: "shipments", label: "Shipments", page: "shipments", legacy: ["/shipments"] },
       { slug: "locations", label: "Locations (optional reference)", page: "locations", legacy: ["/locations"] },

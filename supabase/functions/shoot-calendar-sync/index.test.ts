@@ -1,13 +1,15 @@
 // US-040: one Google Calendar event per shoot. Run: deno test --allow-all supabase/functions/shoot-calendar-sync/
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import type { ShootStore } from "./index.ts";
-import { googleCalendar, type CalendarApi } from "../_shared/google-calendar.ts";
+import { GoogleCalendarError, googleCalendar, type CalendarApi } from "../_shared/google-calendar.ts";
 import {
   FINGERPRINT_KEY,
   MANAGED_KEY,
   SHOOT_ID_KEY,
   buildEventBody,
+  eventDrift,
   parseWrapTime,
+  scheduleLines,
   shootTimes,
   weOwn,
   type CalendarEvent,
@@ -40,10 +42,21 @@ const shoot = (extra: Partial<ShootForCalendar> = {}): ShootForCalendar => ({
   ...extra,
 });
 
+/** An event as Google returns it after Verdanote wrote `body`. */
+const asEvent = (id: string, body: EventBody): CalendarEvent => ({
+  id, summary: body.summary, location: body.location, description: body.description, start: body.start, end: body.end, extendedProperties: body.extendedProperties,
+});
+
 function fakeStore(shoots: ShootForCalendar[], switchOn = true) {
   const rows = new Map(shoots.map((s) => [s.id, { ...s }]));
   const writes: [string, string | null][] = [];
+  const synced: string[] = [];
+  const failed: [string, string][] = [];
+  const overwrites: [string, string[]][] = [];
   const store: ShootStore = {
+    markSynced: (id) => { synced.push(id); return Promise.resolve(); },
+    markFailed: (id, message) => { failed.push([id, message]); return Promise.resolve(); },
+    logOverwrite: (id, fields) => { overwrites.push([id, fields]); return Promise.resolve(); },
     switchEnabled: (name) => Promise.resolve(switchOn && name === "shoot_calendar_sync"),
     loadShoot: (id) => Promise.resolve(rows.get(id) ?? null),
     loadShootsFrom: (date) => Promise.resolve([...rows.values()].filter((s) => s.shoot_date >= date)),
@@ -55,7 +68,7 @@ function fakeStore(shoots: ShootForCalendar[], switchOn = true) {
       return Promise.resolve();
     },
   };
-  return { store, writes, rows };
+  return { store, writes, rows, synced, failed, overwrites };
 }
 
 function fakeCalendar(events: CalendarEvent[] = []) {
@@ -69,10 +82,10 @@ function fakeCalendar(events: CalendarEvent[] = []) {
     insert: (body: EventBody) => {
       const id = `new${++n}`;
       log.push(`insert ${id}`);
-      byId.set(id, { id, extendedProperties: body.extendedProperties });
+      byId.set(id, asEvent(id, body));
       return Promise.resolve(id);
     },
-    patch: (id, body) => { log.push(`patch ${id}`); byId.set(id, { id, extendedProperties: body.extendedProperties }); return Promise.resolve(); },
+    patch: (id, body) => { log.push(`patch ${id}`); byId.set(id, asEvent(id, body)); return Promise.resolve(); },
     remove: (id) => { log.push(`delete ${id}`); byId.delete(id); return Promise.resolve(); },
     listOwned: (opts = {}) => {
       log.push(`list ${opts.shootId ?? "all"}`);
@@ -179,7 +192,7 @@ Deno.test("a new shoot gets an event and its id is saved", async () => {
 
 Deno.test("an unchanged shoot is left alone; a moved one is patched in place", async () => {
   const body = await buildEventBody(shoot());
-  const cal = fakeCalendar([{ id: "ev1", extendedProperties: body.extendedProperties }]);
+  const cal = fakeCalendar([asEvent("ev1", body)]);
   const { store, rows, writes } = fakeStore([shoot({ google_calendar_event_id: "ev1" })]);
   assertEquals((await (await handler(post({ shoot_id: SHOOT_ID }), deps({ store, calendar: cal }))).json()).result, "unchanged");
   rows.get(SHOOT_ID)!.shoot_date = "2026-12-22";
@@ -221,7 +234,7 @@ Deno.test("a deleted (cancelled) shoot has its event removed", async () => {
 Deno.test("sweep: syncs every shoot and deletes events of gone shoots and spares, never others", async () => {
   const kept = await buildEventBody(shoot({ id: OTHER_ID }));
   const cal = fakeCalendar([
-    { id: "keep", extendedProperties: kept.extendedProperties },
+    asEvent("keep", kept),
     { id: "orphan", extendedProperties: { private: { [FINGERPRINT_KEY]: "x", [MANAGED_KEY]: "shoot", [SHOOT_ID_KEY]: "33333333-3333-4333-8333-333333333333" } } },
     { id: "spare", extendedProperties: { private: { [FINGERPRINT_KEY]: "x", [MANAGED_KEY]: "shoot", [SHOOT_ID_KEY]: OTHER_ID } } },
     { id: "personal", extendedProperties: { private: { [MANAGED_KEY]: "shoot" } } },
@@ -267,6 +280,112 @@ Deno.test("google client: refreshes once, filters to managed events of one shoot
   assertEquals(list.searchParams.getAll("privateExtendedProperty"), ["goodo_managed=shoot", `goodo_shoot_id=${SHOOT_ID}`]);
   assertEquals((calls[1].init?.headers as Record<string, string>).Authorization, "Bearer at");
   await g.remove("missing");
+});
+
+// ---------------------------------------------------------------- US-053: the schedule is the one source
+const blocks = [
+  { start_time: "13:00:00", end_time: "15:00:00", label: "Kitchen scenes", talent: ["Bo Kim"], crew: ["Ricky"] },
+  { start_time: "08:00:00", end_time: "09:30:00", label: "Hair and makeup", talent: ["Bo Kim", "Ana Lee"], crew: [] },
+  { start_time: "10:00:00", end_time: null, label: "Unfinished" },
+];
+
+Deno.test("US-053: the event lists the time blocks with their people, earliest first", async () => {
+  assertEquals(scheduleLines(blocks), [
+    "8:00 AM to 9:30 AM Hair and makeup (Ana Lee, Bo Kim)",
+    "1:00 PM to 3:00 PM Kitchen scenes (Bo Kim; crew: Ricky)",
+  ]);
+  const b = await buildEventBody(shoot({ blocks }));
+  assert(b.description.includes("Schedule:\n8:00 AM to 9:30 AM Hair and makeup (Ana Lee, Bo Kim)\n1:00 PM to 3:00 PM Kitchen scenes (Bo Kim; crew: Ricky)"));
+  assertEquals(shootTimes(shoot({ blocks }), shoot({ blocks }).call_sheets[0]), { start: 450, end: 900 });
+  assert(!(await buildEventBody(shoot())).description.includes("Schedule:"));
+});
+
+Deno.test("US-053: moving or deleting a block changes the event on the next sync", async () => {
+  const before = shoot({ blocks, google_calendar_event_id: "ev1" });
+  const cal = fakeCalendar([asEvent("ev1", await buildEventBody(before))]);
+  const { store, rows, overwrites, synced } = fakeStore([before]);
+  assertEquals((await (await handler(post({ shoot_id: SHOOT_ID }), deps({ store, calendar: cal }))).json()).result, "unchanged");
+  rows.get(SHOOT_ID)!.blocks = [{ ...blocks[0], start_time: "14:00:00", end_time: "17:30:00" }];
+  assertEquals((await (await handler(post({ shoot_id: SHOOT_ID }), deps({ store, calendar: cal }))).json()).result, "updated");
+  assertEquals(cal.byId.get("ev1")!.end?.dateTime, "2026-12-20T17:30:00");
+  assertEquals(overwrites, [], "our own change is not an overwrite");
+  assertEquals(synced.length, 2);
+});
+
+Deno.test("US-053: a direct edit in Google Calendar is put back on the next sync and logged on the shoot", async () => {
+  const s = shoot({ blocks, google_calendar_event_id: "ev1" });
+  const body = await buildEventBody(s);
+  const edited = asEvent("ev1", body);
+  edited.summary = "Bearaby shoot (moved?)";
+  edited.start = { dateTime: "2026-12-20T09:00:00-08:00" };
+  const cal = fakeCalendar([edited]);
+  const { store, overwrites } = fakeStore([s]);
+  assertEquals((await (await handler(post({ shoot_id: SHOOT_ID }), deps({ store, calendar: cal }))).json()).result, "updated");
+  assertEquals(cal.byId.get("ev1")!.summary, "Bearaby shoot");
+  assertEquals(cal.byId.get("ev1")!.start?.dateTime, "2026-12-20T07:30:00");
+  assertEquals(overwrites, [[SHOOT_ID, ["title", "start"]]]);
+  // Back in step: the next sync leaves it alone and logs nothing more.
+  assertEquals((await (await handler(post({ shoot_id: SHOOT_ID }), deps({ store, calendar: cal }))).json()).result, "unchanged");
+  assertEquals(overwrites.length, 1);
+});
+
+Deno.test("US-053: the sweep also puts back direct edits", async () => {
+  const s = shoot({ google_calendar_event_id: "ev1" });
+  const edited = asEvent("ev1", await buildEventBody(s));
+  edited.description = "Someone rewrote this";
+  const cal = fakeCalendar([edited]);
+  const { store, overwrites } = fakeStore([s]);
+  const res = await (await handler(post({ sweep: true }), deps({ who: "service", store, calendar: cal }))).json();
+  assertEquals(res.updated, 1);
+  assertEquals(overwrites, [[SHOOT_ID, ["description"]]]);
+});
+
+Deno.test("US-053: Google's offset on a time is not a direct edit", async () => {
+  const body = await buildEventBody(shoot());
+  const e = asEvent("ev1", body);
+  e.start = { dateTime: "2026-12-20T07:30:00-08:00" };
+  e.end = { dateTime: "2026-12-20T17:00:00-08:00" };
+  e.description = `${body.description}\n`;
+  assertEquals(eventDrift(e, body), []);
+  const allDay = await buildEventBody(shoot({ call_sheets: [] }));
+  assertEquals(eventDrift(asEvent("x", allDay), allDay), []);
+  assertEquals(eventDrift({ id: "x" }, allDay).sort(), ["description", "end", "location", "start", "title"].sort());
+});
+
+Deno.test("US-053: a failed calendar call is recorded on the shoot, and a later sync clears it", async () => {
+  const s = shoot();
+  const { store, failed, synced } = fakeStore([s]);
+  const failing = googleCalendar({ clientId: "a", clientSecret: "b", refreshToken: "c", calendarId: "d" }, () => Promise.resolve(new Response("{}", { status: 503 })));
+  assertEquals((await handler(post({ shoot_id: SHOOT_ID }), deps({ store, calendar: failing }))).status, 502);
+  assertEquals(failed, [[SHOOT_ID, "Google Calendar sign-in failed (503)"]]);
+  assertEquals(synced, []);
+  // The sweep retries, and the next try works.
+  const ok = await handler(post({ sweep: true }), deps({ who: "service", store, calendar: fakeCalendar() }));
+  assertEquals((await ok.json()).created, 1);
+  assertEquals(synced, [SHOOT_ID]);
+});
+
+Deno.test("US-053: in a sweep one failing shoot is recorded and the rest still sync", async () => {
+  const bad = shoot({ id: OTHER_ID });
+  const good = shoot();
+  const cal = fakeCalendar();
+  const realInsert = cal.insert;
+  cal.insert = (body) => (body.extendedProperties.private[SHOOT_ID_KEY] === OTHER_ID ? Promise.reject(new GoogleCalendarError("create", 500)) : realInsert(body));
+  const { store, failed, synced } = fakeStore([bad, good]);
+  const res = await (await handler(post({ sweep: true }), deps({ who: "service", store, calendar: cal }))).json();
+  assertEquals([res.created, res.failed], [1, 1]);
+  assertEquals(failed, [[OTHER_ID, "Google Calendar create failed (500)"]]);
+  assertEquals(synced, [SHOOT_ID]);
+});
+
+Deno.test("US-053: a deleted shoot's event is removed (the log and state go with the shoot)", async () => {
+  const s = shoot({ google_calendar_event_id: "ev1" });
+  const cal = fakeCalendar([asEvent("ev1", await buildEventBody(s))]);
+  const { store, rows, failed, synced } = fakeStore([s]);
+  rows.delete(SHOOT_ID);
+  assertEquals((await (await handler(post({ shoot_id: SHOOT_ID }), deps({ store, calendar: cal }))).json()).result, "deleted");
+  assert(!cal.byId.has("ev1"));
+  assertEquals([failed, synced], [[], []]);
 });
 
 Deno.test("ownership is the fingerprint key only", () => {

@@ -51,9 +51,18 @@ export interface CallSheet {
   call_sheet_talent_assets?: TalentAsset[];
   /** US-015 prop checklist. */
   call_sheet_props?: SheetProp[];
+  /** US-059 draft run of show. One row per sheet (an array when the embed comes back as a list). */
+  call_sheet_run_of_show?: RunOfShowRow | RunOfShowRow[] | null;
   /** US-016 gear checklist and its review mark. */
   call_sheet_gear?: SheetGear[];
   call_sheet_gear_reviews?: GearReview | GearReview[] | null;
+}
+
+export interface RunOfShowRow {
+  items: unknown;
+  edited: boolean;
+  published: boolean;
+  generated_at: string | null;
 }
 
 export interface SheetShoot {
@@ -67,7 +76,7 @@ export interface SheetShoot {
   /** Assets linked to the shoot (US-008). */
   shoot_assets?: ShootAsset[];
   /** Block starts, so the shot running order starts with the day (US-009). */
-  shoot_schedule_blocks?: { start_time: string }[];
+  shoot_schedule_blocks?: { start_time: string; label?: string | null; location?: string | null }[];
 }
 
 export interface ShootCasting {
@@ -475,6 +484,13 @@ export interface SheetProp {
   origin: "ai" | "staff";
   edited: boolean;
   position: number;
+  /** US-057: from the studio inventory match, or a person. Optional so older fixtures still load. */
+  stock_status?: "have_it" | "need_to_buy" | null;
+  stock_overridden?: boolean;
+  buy_link?: string | null;
+  purchased_on?: string | null;
+  return_by?: string | null;
+  return_needed?: boolean;
 }
 
 export function sortProps(props: SheetProp[]): SheetProp[] {
