@@ -300,6 +300,11 @@ const App = () => {
                       <PublicBoardPage type="approval" />
                     </Suspense>
                   } />
+                  <Route path="/strategist-review/:token" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicBoardPage type="strategist" />
+                    </Suspense>
+                  } />
                   <Route path="/cast/:token" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicBoardPage type="casting" />

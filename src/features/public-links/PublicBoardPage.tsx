@@ -178,10 +178,12 @@ export default function PublicBoardPage({ type }: { type: LinkType }) {
     setSaved(true);
   };
 
-  const heading = type === "approval" ? "Creators for your review" : "Talent for your review";
+  const heading = type === "approval" ? "Creators for your review" : type === "strategist" ? "Creators for strategist review" : "Talent for your review";
   const intro = type === "approval"
     ? "Tap Yes for creators you would like to work with, or No thanks to pass. You can change your mind any time while this link is open."
-    : "Tap Yes for talent you would like to book, or No thanks to pass. You can change your mind any time while this link is open.";
+    : type === "strategist"
+      ? "This page is for the Goodo strategist. Tap Yes to approve a creator for the client, or No thanks to pass. This does not send anything to the client. You can change your mind any time while this link is open."
+      : "Tap Yes for talent you would like to book, or No thanks to pass. You can change your mind any time while this link is open.";
 
   if (failure && !board) {
     const copy = FAILURE_COPY[failure];

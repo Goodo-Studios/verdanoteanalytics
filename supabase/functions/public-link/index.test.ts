@@ -54,6 +54,8 @@ interface FakeOpts {
   media?: Record<string, unknown>;
   /** Answer of the null-argument token probe on public_board_vote. */
   probe?: string;
+  /** What the strategist board says about whether the client approves creators. */
+  clientApproves?: boolean;
   /** Extra keys on the public_asset_brief_get answer. */
   brief?: Record<string, unknown>;
   /** Answer of public_call_sheet_shot_tick (default ok; invalid when the shot id is null). */
@@ -109,6 +111,21 @@ function fakeDb(opts: FakeOpts = {}) {
       }
       if (name === "public_call_sheet_shot_tick") {
         return Promise.resolve({ data: opts.tick ?? (args.p_shot_id === null ? "invalid" : "ok"), error: null });
+      }
+      if (name === "public_strategist_board_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({
+          data: { status: "ok", client_name: "Glow Co", client_approves_creators: opts.clientApproves ?? true, expires_at: null, people: opts.people ?? [] },
+          error: null,
+        });
+      }
+      if (name === "public_strategist_board_vote") {
+        const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
+        return Promise.resolve({ data: answer, error: null });
+      }
+      if (name === "public_strategist_board_media") {
+        return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
       }
       if (name === "public_board_media") {
         return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
@@ -499,4 +516,68 @@ Deno.test("brief link: rate limited, and a database error says nothing", async (
   const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), db);
   assertEquals(res.status, 500);
   assert(!(await res.text()).includes("secret detail"));
+});
+
+// US-046: the strategist link has its own database functions and never touches the client ones.
+const STRATEGIST_FNS = ["public_strategist_board_get", "public_strategist_board_vote", "public_strategist_board_media"];
+const CLIENT_FNS = ["public_board_get", "public_board_vote", "public_board_media"];
+
+Deno.test("strategist get uses only the strategist function, hashes the token and reports the client setting", async () => {
+  const db = fakeDb({ clientApproves: false });
+  const res = await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.kind, "strategist");
+  assertEquals(body.client_approves_creators, false);
+  assert(db.calls.some((c) => c.name === "public_strategist_board_get"));
+  assert(!db.calls.some((c) => CLIENT_FNS.includes(c.name)));
+  const call = db.calls.find((c) => c.name === "public_strategist_board_get")!;
+  assertEquals(call.args.p_token_hash, await sha256Hex(TOKEN));
+  assert(!JSON.stringify(db.calls).includes(TOKEN));
+});
+
+Deno.test("a client approval link never calls the strategist functions", async () => {
+  const db = fakeDb();
+  await mod.handler(req({ type: "approval", action: "get", token: TOKEN }), db);
+  await mod.handler(req({ type: "approval", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), db);
+  await mod.handler(req({ type: "approval", action: "photo", token: TOKEN, kind: "photo", id: UUID }), db);
+  assert(!db.calls.some((c) => STRATEGIST_FNS.includes(c.name)));
+  const res = await mod.handler(req({ type: "approval", action: "get", token: TOKEN }), fakeDb());
+  assert(!("client_approves_creators" in (await res.json())));
+});
+
+Deno.test("strategist vote goes to the strategist function with the typed name, never the client vote", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "down", voted_by: "Sam" }), db);
+  assertEquals(res.status, 200);
+  const call = db.calls.find((c) => c.name === "public_strategist_board_vote")!;
+  assertEquals(call.args.p_vote, "down");
+  assertEquals(call.args.p_voted_by, "Sam");
+  assert(!db.calls.some((c) => c.name === "public_board_vote"));
+});
+
+Deno.test("strategist vote: bad value is 400, revoked 410, unknown 404, refused creator 400", async () => {
+  const db = fakeDb();
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "maybe" }), db)).status, 400);
+  assertEquals(db.calls.find((c) => c.name === "public_strategist_board_vote")?.args.p_assignment_id, null);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), fakeDb({ voteAnswer: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), fakeDb({ voteAnswer: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), fakeDb({ voteAnswer: "invalid" }))).status, 400);
+});
+
+Deno.test("strategist photo uses the strategist media function and a missing photo on a real token is not a miss", async () => {
+  const ok = fakeDb();
+  const res = await mod.handler(req({ type: "strategist", action: "photo", token: TOKEN, kind: "photo", id: UUID }), ok);
+  assertEquals(res.status, 200);
+  assert(ok.calls.some((c) => c.name === "public_strategist_board_media"));
+  assert(!ok.calls.some((c) => c.name === "public_board_media"));
+  const db = fakeDb({ media: { status: "not_found" }, probe: "invalid" });
+  const missing = await mod.handler(req({ type: "strategist", action: "photo", token: TOKEN, kind: "photo", id: UUID }), db);
+  assertEquals(missing.status, 404);
+  assertEquals(missCount(db), 0);
+});
+
+Deno.test("a revoked strategist link is 410 and a wrong one 404 with no board data", async () => {
+  assertEquals((await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), fakeDb({ status: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
 });

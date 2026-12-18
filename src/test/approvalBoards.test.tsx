@@ -32,6 +32,8 @@ const createBoard = vi.fn();
 const revokeBoard = vi.fn();
 const applyVotes = vi.fn();
 const loadLinkStats = vi.fn();
+const loadClientApproves = vi.fn();
+const saveClientApproves = vi.fn();
 
 vi.mock("@/hooks/useRolePath", () => ({ useRolePrefix: () => "/employee" }));
 vi.mock("@/features/dashboard/api", () => ({ DashboardError: FakeDashboardError, loadBrandsAndTeam: () => loadBrandsAndTeam() }));
@@ -42,6 +44,8 @@ vi.mock("@/features/dashboard/approvalBoardsApi", () => ({
   revokeBoard: (...a: unknown[]) => revokeBoard(...a),
   applyVotes: (...a: unknown[]) => applyVotes(...a),
   loadLinkStats: (...a: unknown[]) => loadLinkStats(...a),
+  loadClientApproves: (...a: unknown[]) => loadClientApproves(...a),
+  saveClientApproves: (...a: unknown[]) => saveClientApproves(...a),
 }));
 
 import { answerConfirm } from "@/test/productionConfirm";
@@ -58,7 +62,7 @@ import {
 
 const NOW = new Date("2026-11-10T12:00:00Z");
 const board = (id: string, extra: Partial<ApprovalBoard> = {}): ApprovalBoard => ({
-  id, client_slug: "glow", board_type: "creators", token: `tok-${id}`, expires_at: null, revoked: false,
+  id, client_slug: "glow", board_type: "creators", reviewer: "client", token: `tok-${id}`, expires_at: null, revoked: false,
   created_at: "2026-11-06T00:00:00Z", ...extra,
 });
 const vote = (id: string, v: "up" | "down", name: string, extra: Partial<ApprovalVote> = {}): ApprovalVote => ({
@@ -69,7 +73,7 @@ const BOARDS = [board("b1"), board("b0", { revoked: true, created_at: "2026-10-0
 const VOTES = [vote("v1", "up", "Avery Stone", { voted_by: "Sam" }), vote("v2", "up", "Blake Rivers"), vote("v3", "down", "Casey Moreno")];
 
 beforeEach(() => {
-  for (const f of [loadBrandsAndTeam, loadBoards, loadVotes, createBoard, revokeBoard, applyVotes, loadLinkStats]) f.mockReset();
+  for (const f of [loadBrandsAndTeam, loadBoards, loadVotes, createBoard, revokeBoard, applyVotes, loadLinkStats, loadClientApproves, saveClientApproves]) f.mockReset();
   loadBrandsAndTeam.mockResolvedValue({
     brands: [
       { slug: "glow", name: "Glow Co", active: true, does_creators: true },
@@ -77,7 +81,9 @@ beforeEach(() => {
     ],
     users: [],
   });
-  loadBoards.mockResolvedValue(BOARDS);
+  loadBoards.mockImplementation((_slug: string, reviewer: string = "client") => Promise.resolve(reviewer === "strategist" ? [] : BOARDS));
+  loadClientApproves.mockResolvedValue(true);
+  saveClientApproves.mockResolvedValue(undefined);
   loadVotes.mockResolvedValue(VOTES);
   createBoard.mockResolvedValue(board("b2"));
   revokeBoard.mockResolvedValue(undefined);
@@ -202,5 +208,47 @@ describe("approval boards model", () => {
     expect(splitVotes(VOTES).approved.map((v) => v.id)).toEqual(["v1", "v2"]);
     expect(votesPayload([VOTES[2]])).toEqual([{ assignment_id: "as-v3", vote: "down" }]);
     expect(approvalUrl("abc")).toBe(`${window.location.origin}/approve/abc`);
+  });
+});
+
+describe("Strategist link (US-046)", () => {
+  it("has its own section: no live strategist link yet, a button makes one for the strategist reviewer", async () => {
+    renderPage();
+    const section = await screen.findByTestId("strategist-section");
+    expect(section).toHaveTextContent("never a client decision");
+    expect(section).toHaveTextContent("No live strategist link for Glow Co.");
+    createBoard.mockResolvedValue(board("s1", { reviewer: "strategist" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Create strategist link" }));
+    await waitFor(() => expect(createBoard).toHaveBeenCalledWith("glow", "strategist"));
+    // The client link section is untouched and still asks for the client reviewer.
+    expect(loadBoards).toHaveBeenCalledWith("glow");
+    expect(loadBoards).toHaveBeenCalledWith("glow", "strategist");
+  });
+
+  it("shows a live strategist link on its own address, apart from the client link", async () => {
+    loadBoards.mockImplementation((_slug: string, reviewer: string = "client") => Promise.resolve(reviewer === "strategist" ? [board("s1", { reviewer: "strategist" })] : BOARDS));
+    renderPage();
+    const live = await screen.findByTestId("strategist-live-link");
+    expect(within(live).getByRole("link").getAttribute("href")).toBe(`${window.location.origin}/strategist-review/tok-s1`);
+    expect(live).toHaveTextContent("open until revoked");
+    expect(live).not.toHaveTextContent(/expire/i);
+    expect(within(screen.getByTestId("live-link")).getByRole("link").getAttribute("href")).toBe(`${window.location.origin}/approve/tok-b1`);
+  });
+
+  it("the client approves creators switch defaults to yes and saves a change", async () => {
+    renderPage();
+    const box = within(await screen.findByTestId("client-approves")).getByRole("checkbox");
+    expect((box as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(box);
+    await waitFor(() => expect(saveClientApproves).toHaveBeenCalledWith("glow", false));
+    expect(await screen.findByRole("status")).toHaveTextContent("does not approve creators");
+  });
+
+  it("shows the switch off for a client that does not approve", async () => {
+    loadClientApproves.mockResolvedValue(false);
+    renderPage();
+    const section = await screen.findByTestId("strategist-section");
+    await waitFor(() => expect(within(section).getByRole("checkbox")).not.toBeChecked());
+    expect(section).toHaveTextContent("straight to Client approved");
   });
 });

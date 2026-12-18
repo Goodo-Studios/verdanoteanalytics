@@ -32,7 +32,7 @@ import { castVote, getBoard, getPhoto, validTokenMisses, type BoardKind } from "
 import { getCallSheet, getLocationBoard, tickShot } from "../_shared/public-sheet.ts";
 import { getAssetBrief } from "../_shared/public-brief.ts";
 
-const BOARD_TYPES: Record<string, BoardKind> = { approval: "approval", casting: "casting" };
+const BOARD_TYPES: Record<string, BoardKind> = { approval: "approval", casting: "casting", strategist: "strategist" };
 
 // deno-lint-ignore no-explicit-any
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
