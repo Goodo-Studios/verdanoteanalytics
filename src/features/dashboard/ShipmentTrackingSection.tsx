@@ -29,6 +29,7 @@ import {
   type TrackingItem,
   type TrackingLane,
 } from "./shipmentTrackingModel";
+import { carrierErrorNote } from "./shipmentWatchModel";
 import type { StudioShipment } from "./shipmentsModel";
 
 const INPUT = "h-8 w-full rounded border border-input bg-background px-1 text-xs";
@@ -234,7 +235,7 @@ export function ShipmentTrackingSection({ lane, brands, studio, clientName }: {
                   <tr key={r.id} data-testid={`tracked-${r.id}`} data-stale={staleRow ? "true" : undefined} className={`border-b ${staleRow ? "bg-red-50" : ""}`}>
                     <td className="px-1 py-1">{clientName(r.client_slug)}</td>
                     <td className="px-1 py-1">{recipientOf(r)}</td>
-                    <td className="px-1 py-1">{contentsOf(r)}{staleRow ? <span className="block font-semibold text-red-900">No tracking for {daysWithoutTracking(r, now)} days</span> : null}</td>
+                    <td className="px-1 py-1">{contentsOf(r)}{staleRow ? <span className="block font-semibold text-red-900">No tracking for {daysWithoutTracking(r, now)} days</span> : null}{carrierErrorNote(r) ? <span className="block font-semibold text-red-900" data-testid={`carrier-error-${r.id}`}>{carrierErrorNote(r)}</span> : null}</td>
                     <td className="px-1 py-1">
                       <select aria-label={`Carrier for ${recipientOf(r)}`} className={INPUT} value={r.carrier ?? ""} onChange={(e) => void save(r, "carrier", e.target.value)}>
                         <option value="">{link?.carrier && !r.carrier ? `Detected: ${link.carrier}` : "Detect from number"}</option>

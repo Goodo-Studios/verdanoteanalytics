@@ -324,6 +324,10 @@
       "gate": "token",
       "note": "Public approval boards and casting links (parts 2 and 3 add location boards, call sheets and application forms). No login. The secret token is hashed and looked up in public_link_registry; unknown, malformed and wrong-type tokens all answer 404; revoked or expired answers 410 to a real token only. Per-address and per-token rate limits, 8 KB body cap, service-only database functions, writes only to the vote table for that link type."
     },
+    "shipment-watch": {
+      "class": "staff",
+      "note": "US-022 daily shipment check. Called once a day by pg_cron with the service role key, or by a signed-in builder or employee from the Shipments page; clients and signed-out callers are refused. Reads open shipments with a tracking number, asks the carrier tracking service (CARRIER_TRACKING_API_KEY, answers not_configured while it is unset) and saves status, ETA and delivered date through service-only database functions that never change Creator confirmed received. Posts one Slack message per status change only when SLACK_BOT_TOKEN and the shipment_watch_slack switch are set. Reports whether things are set, never their values."
+    },
     "shot-check": {
       "class": "public",
       "gate": "token",

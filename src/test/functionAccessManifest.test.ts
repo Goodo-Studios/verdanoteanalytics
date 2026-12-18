@@ -46,8 +46,8 @@ describe("function access manifest", () => {
     expect(Object.keys(manifest).sort()).toEqual(deployed);
   });
 
-  it("covers all 96 functions today", () => {
-    expect(deployed).toHaveLength(96);
+  it("covers all 97 functions today", () => {
+    expect(deployed).toHaveLength(97);
   });
 
   it("the Ad Studio functions that spend Gemini or embedding budget or fetch other sites are staff-only", () => {
