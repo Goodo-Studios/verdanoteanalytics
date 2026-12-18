@@ -38,6 +38,10 @@ export interface CreatorRecord extends RosterCreator {
   portfolio_url: string | null;
   shipping_address: string | null;
   contact_notes: string | null;
+  /** The name on the creator's contract (US-049). */
+  legal_name: string | null;
+  /** The LLC the creator contracts through, when there is one (US-049). */
+  llc_name: string | null;
   alcohol_ok: boolean;
   cbd_ok: boolean;
   thc_ok: boolean;
@@ -46,7 +50,7 @@ export interface CreatorRecord extends RosterCreator {
   updated_at: string;
 }
 
-export const CREATOR_RECORD_COLUMNS = `${ROSTER_CREATOR_COLUMNS}, website, portfolio_url, shipping_address, contact_notes, alcohol_ok, cbd_ok, thc_ok, family_inclusive_ok, import_notes, updated_at`;
+export const CREATOR_RECORD_COLUMNS = `${ROSTER_CREATOR_COLUMNS}, website, portfolio_url, shipping_address, contact_notes, legal_name, llc_name, alcohol_ok, cbd_ok, thc_ok, family_inclusive_ok, import_notes, updated_at`;
 
 // --------------------------------------------------------------- list filters
 
@@ -199,6 +203,8 @@ export interface CreatorForm {
   location: string;
   shipping_address: string;
   contact_notes: string;
+  legal_name: string;
+  llc_name: string;
   trialed: boolean;
   do_not_use_again: boolean;
   alcohol_ok: boolean;
@@ -212,12 +218,13 @@ export function creatorToForm(c: CreatorRecord): CreatorForm {
     name: c.name, email: c.email ?? "", website: c.website ?? "", portfolio_url: c.portfolio_url ?? "", gender: c.gender ?? "",
     scale: c.scale === null ? "" : String(c.scale), categories: [...c.categories], age_range: c.age_range.join(", "),
     location: c.location ?? "", shipping_address: c.shipping_address ?? "", contact_notes: c.contact_notes ?? "",
+    legal_name: c.legal_name ?? "", llc_name: c.llc_name ?? "",
     trialed: c.trialed, do_not_use_again: c.do_not_use_again, alcohol_ok: c.alcohol_ok, cbd_ok: c.cbd_ok, thc_ok: c.thc_ok,
     family_inclusive_ok: c.family_inclusive_ok,
   };
 }
 
-export type CreatorPatch = Omit<CreatorForm, "email" | "website" | "portfolio_url" | "gender" | "scale" | "age_range" | "location" | "shipping_address" | "contact_notes"> & {
+export type CreatorPatch = Omit<CreatorForm, "email" | "website" | "portfolio_url" | "gender" | "scale" | "age_range" | "location" | "shipping_address" | "contact_notes" | "legal_name" | "llc_name"> & {
   email: string | null;
   website: string | null;
   portfolio_url: string | null;
@@ -227,6 +234,8 @@ export type CreatorPatch = Omit<CreatorForm, "email" | "website" | "portfolio_ur
   location: string | null;
   shipping_address: string | null;
   contact_notes: string | null;
+  legal_name: string | null;
+  llc_name: string | null;
 };
 
 /** Form values to a row patch, or an error message. A name is required; scale is 1 to 5 or blank. */
@@ -244,6 +253,7 @@ export function creatorFormToPatch(f: CreatorForm): { patch: CreatorPatch } | { 
       name, email: blankToNull(f.email), website: blankToNull(f.website), portfolio_url: blankToNull(f.portfolio_url),
       gender: blankToNull(f.gender), scale, categories: [...f.categories], age_range: parseList(f.age_range),
       location: blankToNull(f.location), shipping_address: blankToNull(f.shipping_address), contact_notes: blankToNull(f.contact_notes),
+      legal_name: blankToNull(f.legal_name), llc_name: blankToNull(f.llc_name),
       trialed: f.trialed, do_not_use_again: f.do_not_use_again, alcohol_ok: f.alcohol_ok, cbd_ok: f.cbd_ok, thc_ok: f.thc_ok,
       family_inclusive_ok: f.family_inclusive_ok,
     },

@@ -51,13 +51,17 @@ export interface TrackingRow {
   created_at: string;
   /** Shipments linked to this row (US-021); a linked product or prop fills its tracking cells. */
   shipment_tracking?: { item: string }[] | null;
+  /** The linked creator's names, for the payee (US-049). */
+  dashboard_creators?: { legal_name: string | null; llc_name: string | null } | null;
+  /** Who the contract and payment are with: the LLC, else the legal name, else the creator name (US-049). Worked out on load. */
+  payee_name?: string | null;
 }
 
 export const TRACKING_COLUMNS =
-  "id, month, client_slug, clickup_task_id, asset_name, creator_id, creator_name, creator_email, shipping_address, contract_link, contract_start, contract_stage, gusto_status, theme, product, product_tracking, product_eta, product_stage, prop, prop_tracking, brief_sent, upload_link, upload_link_sent, upload_link_sent_at, brief_opened_at, footage_due, footage_received, reminder_3d, reminder_1d, reminder_today, status, payment, completed, position, created_at, shipment_tracking(item)";
+  "id, month, client_slug, clickup_task_id, asset_name, creator_id, creator_name, creator_email, shipping_address, contract_link, contract_start, contract_stage, gusto_status, theme, product, product_tracking, product_eta, product_stage, prop, prop_tracking, brief_sent, upload_link, upload_link_sent, upload_link_sent_at, brief_opened_at, footage_due, footage_received, reminder_3d, reminder_1d, reminder_today, status, payment, completed, position, created_at, shipment_tracking(item), dashboard_creators(legal_name, llc_name)";
 
 export type Field = Exclude<keyof TrackingRow, "id" | "month" | "position" | "created_at" | "creator_id" | "clickup_task_id" | "brief_opened_at">;
-export type Kind = "text" | "link" | "date" | "select" | "check" | "reminder" | "client" | "asset";
+export type Kind = "readonly" | "text" | "link" | "date" | "select" | "check" | "reminder" | "client" | "asset";
 
 export interface ColumnDef {
   field: Field;
@@ -79,6 +83,8 @@ export const COLUMNS: ColumnDef[] = [
   { field: "asset_name", label: "Asset Name", kind: "asset", frozen: true, width: 180 },
   { field: "creator_name", label: "Creator", kind: "text", frozen: true, width: 150 },
   { field: "creator_email", label: "Creator email", kind: "text", width: 200 },
+  // US-049: read only. Set the legal name and LLC on the creator page.
+  { field: "payee_name", label: "Payee (contract and payment)", kind: "readonly", width: 200 },
   { field: "shipping_address", label: "Shipping address", kind: "text", width: 220 },
   { field: "contract_link", label: "Contract Link", kind: "text", width: 180 },
   { field: "contract_start", label: "Contract Start", kind: "date", width: 140 },
@@ -170,6 +176,17 @@ export function cellTone(r: TrackingRow, field: Field, today: string): Tone {
     default:
       return "done";
   }
+}
+
+/** The name a creator is paid and contracted under: their LLC when they have one, else their legal name, else the name on the row. */
+export function payeeName(creator: { legal_name: string | null; llc_name: string | null } | null | undefined, creatorName: string | null): string | null {
+  const pick = (v: string | null | undefined) => (v && v.trim() ? v.trim() : null);
+  return pick(creator?.llc_name) ?? pick(creator?.legal_name) ?? pick(creatorName);
+}
+
+/** A loaded row with its payee filled in. */
+export function withPayee(r: TrackingRow): TrackingRow {
+  return { ...r, payee_name: payeeName(r.dashboard_creators, r.creator_name) };
 }
 
 export const STATUS_FIELDS = COLUMNS.filter((c) => c.status).map((c) => c.field);

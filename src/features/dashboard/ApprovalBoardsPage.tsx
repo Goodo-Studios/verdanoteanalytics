@@ -16,11 +16,12 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingState, PageHeader, PageShell, useConfirm } from "@/components/page-kit";
 import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
-import { applyVotes, createBoard, loadBoards, loadLinkStats, loadVotes, revokeBoard } from "./approvalBoardsApi";
+import { applyVotes, createBoard, loadBoards, loadClientApproves, loadLinkStats, loadVotes, revokeBoard, saveClientApproves } from "./approvalBoardsApi";
 import { describeActivity, lastResponse, type LinkStat } from "@/features/public-links/linkStats";
 import {
   activeBoard,
   approvalUrl,
+  strategistUrl,
   boardState,
   splitVotes,
   voteCreatorName,
@@ -59,6 +60,8 @@ export default function ApprovalBoardsPage() {
   const brand = useSelectedClientSlug();
   const [brands, setBrands] = useState<BrandOption[] | null>(null);
   const [boards, setBoards] = useState<ApprovalBoard[] | null>(null);
+  const [strategistBoards, setStrategistBoards] = useState<ApprovalBoard[]>([]);
+  const [clientApproves, setClientApproves] = useState(true);
   const [votes, setVotes] = useState<ApprovalVote[]>([]);
   const [stats, setStats] = useState<Record<string, LinkStat>>({});
   const [busy, setBusy] = useState(false);
@@ -78,11 +81,13 @@ export default function ApprovalBoardsPage() {
       return;
     }
     try {
-      const b = await loadBoards(brand);
+      const [b, sb, approves] = await Promise.all([loadBoards(brand), loadBoards(brand, "strategist"), loadClientApproves(brand)]);
       setBoards(b);
+      setStrategistBoards(sb);
+      setClientApproves(approves);
       const live = activeBoard(b);
       setVotes(live ? await loadVotes(live.id) : []);
-      setStats(await loadLinkStats(b.map((x) => x.id)).catch(() => ({})));
+      setStats(await loadLinkStats([...b, ...sb].map((x) => x.id)).catch(() => ({})));
       setLoadError(null);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Could not load approval boards.");
@@ -105,6 +110,7 @@ export default function ApprovalBoardsPage() {
   const live = boards ? activeBoard(boards) : null;
   const past = (boards ?? []).filter((b) => b.id !== live?.id);
   const responses = splitVotes(votes);
+  const strategistLive = activeBoard(strategistBoards);
 
   const run = async (fn: () => Promise<string>) => {
     setBusy(true);
@@ -123,6 +129,18 @@ export default function ApprovalBoardsPage() {
     void run(async () => {
       await createBoard(brand);
       return `New link created for ${brandName}.`;
+    });
+  };
+  const createStrategist = () => {
+    void run(async () => {
+      await createBoard(brand, "strategist");
+      return `New strategist link created for ${brandName}.`;
+    });
+  };
+  const toggleClientApproves = (value: boolean) => {
+    void run(async () => {
+      await saveClientApproves(brand, value);
+      return value ? `${brandName} approves creators.` : `${brandName} does not approve creators: a strategist yes goes straight to Client approved.`;
     });
   };
   const revoke = async (b: ApprovalBoard) => {
@@ -180,6 +198,29 @@ export default function ApprovalBoardsPage() {
                 <Button type="button" size="sm" variant="outline" disabled={busy} onClick={create}>Create link</Button>
               </div>
             )}
+          </section>
+
+          <section aria-label="Strategist link" className="rounded-lg border p-3 text-sm" data-testid="strategist-section">
+            <h2 className="font-semibold">Strategist link</h2>
+            <p className="text-xs text-muted-foreground">For the strategist to say yes or no on creators. It records Strategist approved or Passed and never a client decision.</p>
+            {strategistLive ? (
+              <div className="mt-1 flex flex-wrap items-center gap-2" data-testid="strategist-live-link">
+                <a href={strategistUrl(strategistLive.token)} target="_blank" rel="noopener noreferrer" className="break-all underline">{strategistUrl(strategistLive.token)}</a>
+                <span className="text-xs text-muted-foreground">open until revoked</span>
+                <Button type="button" size="sm" variant="outline" onClick={() => copy(strategistUrl(strategistLive.token))}>Copy link</Button>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void revoke(strategistLive)}>Revoke</Button>
+              </div>
+            ) : (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground">No live strategist link for {brandName}.</span>
+                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={createStrategist}>Create strategist link</Button>
+              </div>
+            )}
+            <label className="mt-2 flex items-center gap-2" data-testid="client-approves">
+              <input type="checkbox" checked={clientApproves} disabled={busy} onChange={(e) => toggleClientApproves(e.target.checked)} />
+              Client approves creators
+            </label>
+            {!clientApproves && <p className="text-xs text-muted-foreground">A strategist yes moves the creator straight to Client approved.</p>}
           </section>
 
           {live && (

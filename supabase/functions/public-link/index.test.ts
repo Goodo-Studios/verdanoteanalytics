@@ -18,6 +18,17 @@ const LOCATIONS = {
   locations: [{ location_id: UUID, name: "Loft", neighborhood: "Mission", rental_type: "house", rooms: ["Kitchen"], attributes: ["Bright"], listing_url: "https://www.airbnb.com/rooms/1",
     photos: [{ id: UUID, caption: "Front", path: "loc/1.jpg", storage_path: "loc/1.jpg" }] }],
 };
+// What the database function returns for a talent page, plus fields that must never get out even
+// if the function ever added them by mistake.
+const TALENT = {
+  status: "ok", first_name: "Ada", person_number: 2, client_name: "Glow Co", shoot_date: "2026-12-01", call_time: "09:00:00",
+  wrap_time_estimate: "5 pm", wardrobe: "Blue denim", talent_notes: "Bring sneakers", updated_at: "2026-12-01T10:42:00Z",
+  rate_note: "RATE-800", internal_note: "INTERNAL-NOTE", phone: "555-0100", email: "ada@example.test",
+  crew: [{ name: "CREWPERSON", phone: "555-0111" }], other_talent: [{ name: "OTHERACTOR" }],
+  location: { name: "Loft", address: "1 Main St", entry_instructions: "Ring twice", parking_instructions: "Street", nearest_hospital: "General", wifi: "WIFIPASS", contact: "HOSTCONTACT" },
+  assets: [{ name: "Asset One", script: "Say hi", brief_token: "b".repeat(48), clickup_task_id: "private-task" }],
+  schedule: [{ label: "Hair", start_time: "08:00:00", end_time: "09:00:00", location: "Trailer", notes: "Wash first", talent: [{ name: "OTHERACTOR" }], crew: [{ name: "CREWPERSON" }] }],
+};
 const SHEET = {
   status: "ok", call_time: "08:00:00", wrap_time_estimate: "5 pm", general_notes: "Bring ID", shoot_date: "2026-12-01", shoot_location: "Loft", client_name: "Glow Co",
   talent: [{ name: "Ada", phone: "555-0100", email: "ada@example.test", notes: "private", rate_note: "RATE-800", internal_note: "INTERNAL-NOTE",
@@ -54,6 +65,8 @@ interface FakeOpts {
   media?: Record<string, unknown>;
   /** Answer of the null-argument token probe on public_board_vote. */
   probe?: string;
+  /** What the strategist board says about whether the client approves creators. */
+  clientApproves?: boolean;
   /** Extra keys on the public_asset_brief_get answer. */
   brief?: Record<string, unknown>;
   /** Answer of public_call_sheet_shot_tick (default ok; invalid when the shot id is null). */
@@ -86,6 +99,11 @@ function fakeDb(opts: FakeOpts = {}) {
         if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
         return Promise.resolve({ data: name === "public_call_sheet_get" ? SHEET : LOCATIONS, error: null });
       }
+      if (name === "public_talent_page_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({ data: TALENT, error: null });
+      }
       if (name === "public_asset_brief_get") {
         const status = opts.status ?? "ok";
         if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
@@ -109,6 +127,21 @@ function fakeDb(opts: FakeOpts = {}) {
       }
       if (name === "public_call_sheet_shot_tick") {
         return Promise.resolve({ data: opts.tick ?? (args.p_shot_id === null ? "invalid" : "ok"), error: null });
+      }
+      if (name === "public_strategist_board_get") {
+        const status = opts.status ?? "ok";
+        if (status !== "ok") return Promise.resolve({ data: { status }, error: null });
+        return Promise.resolve({
+          data: { status: "ok", client_name: "Glow Co", client_approves_creators: opts.clientApproves ?? true, expires_at: null, people: opts.people ?? [] },
+          error: null,
+        });
+      }
+      if (name === "public_strategist_board_vote") {
+        const answer = args.p_assignment_id === null && opts.probe ? opts.probe : opts.voteAnswer ?? "ok";
+        return Promise.resolve({ data: answer, error: null });
+      }
+      if (name === "public_strategist_board_media") {
+        return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
       }
       if (name === "public_board_media") {
         return Promise.resolve({ data: opts.media ?? { status: "ok", bucket: "creator-family-pet-photos", path: "c1/p1.jpg" }, error: null });
@@ -306,6 +339,32 @@ Deno.test("location board: allowed keys only, listing link, photos signed, no st
   assertEquals(db.calls.find((c) => c.name === "public_location_board_get")!.args.p_token_hash, await sha256Hex(TOKEN));
 });
 
+Deno.test("talent page (US-055): only the person's own details, nothing about crew, others, rates or contacts", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "talent", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  for (const bad of ["RATE-800", "INTERNAL-NOTE", "555-0100", "ada@example.test", "CREWPERSON", "OTHERACTOR", "WIFIPASS", "HOSTCONTACT", "private-task", "555-0111"]) {
+    assert(!text.includes(bad), bad);
+  }
+  const body = JSON.parse(text);
+  assertEquals(body.first_name, "Ada");
+  assertEquals(body.call_time, "09:00:00");
+  assertEquals(body.wardrobe, "Blue denim");
+  assertEquals(body.location.parking_instructions, "Street");
+  assertEquals(body.assets, [{ name: "Asset One", script: "Say hi", brief_token: "b".repeat(48) }]);
+  assertEquals(body.schedule, [{ label: "Hair", start_time: "08:00:00", end_time: "09:00:00", location: "Trailer", notes: "Wash first" }]);
+  assertEquals(Object.keys(body).sort(), ["assets", "call_time", "client_name", "first_name", "location", "person_number", "schedule", "shoot_date", "talent_notes", "updated_at", "wardrobe", "wrap_time_estimate"]);
+  assertEquals(db.calls.find((c) => c.name === "public_talent_page_get")!.args.p_token_hash, await sha256Hex(TOKEN));
+});
+
+Deno.test("talent page: unknown, revoked and bad tokens answer like every other link", async () => {
+  assertEquals((await mod.handler(req({ type: "talent", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "talent", action: "get", token: TOKEN }), fakeDb({ status: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "talent", action: "get", token: "short" }), fakeDb())).status, 404);
+  assertEquals((await mod.handler(req({ type: "talent", action: "tick", token: TOKEN }), fakeDb())).status, 400);
+});
+
 Deno.test("call sheet: explicit keys only, no private notes or rates", async () => {
   const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb());
   assertEquals(res.status, 200);
@@ -499,4 +558,68 @@ Deno.test("brief link: rate limited, and a database error says nothing", async (
   const res = await mod.handler(req({ type: "brief", action: "get", token: TOKEN }), db);
   assertEquals(res.status, 500);
   assert(!(await res.text()).includes("secret detail"));
+});
+
+// US-046: the strategist link has its own database functions and never touches the client ones.
+const STRATEGIST_FNS = ["public_strategist_board_get", "public_strategist_board_vote", "public_strategist_board_media"];
+const CLIENT_FNS = ["public_board_get", "public_board_vote", "public_board_media"];
+
+Deno.test("strategist get uses only the strategist function, hashes the token and reports the client setting", async () => {
+  const db = fakeDb({ clientApproves: false });
+  const res = await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  const body = await res.json();
+  assertEquals(body.kind, "strategist");
+  assertEquals(body.client_approves_creators, false);
+  assert(db.calls.some((c) => c.name === "public_strategist_board_get"));
+  assert(!db.calls.some((c) => CLIENT_FNS.includes(c.name)));
+  const call = db.calls.find((c) => c.name === "public_strategist_board_get")!;
+  assertEquals(call.args.p_token_hash, await sha256Hex(TOKEN));
+  assert(!JSON.stringify(db.calls).includes(TOKEN));
+});
+
+Deno.test("a client approval link never calls the strategist functions", async () => {
+  const db = fakeDb();
+  await mod.handler(req({ type: "approval", action: "get", token: TOKEN }), db);
+  await mod.handler(req({ type: "approval", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), db);
+  await mod.handler(req({ type: "approval", action: "photo", token: TOKEN, kind: "photo", id: UUID }), db);
+  assert(!db.calls.some((c) => STRATEGIST_FNS.includes(c.name)));
+  const res = await mod.handler(req({ type: "approval", action: "get", token: TOKEN }), fakeDb());
+  assert(!("client_approves_creators" in (await res.json())));
+});
+
+Deno.test("strategist vote goes to the strategist function with the typed name, never the client vote", async () => {
+  const db = fakeDb();
+  const res = await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "down", voted_by: "Sam" }), db);
+  assertEquals(res.status, 200);
+  const call = db.calls.find((c) => c.name === "public_strategist_board_vote")!;
+  assertEquals(call.args.p_vote, "down");
+  assertEquals(call.args.p_voted_by, "Sam");
+  assert(!db.calls.some((c) => c.name === "public_board_vote"));
+});
+
+Deno.test("strategist vote: bad value is 400, revoked 410, unknown 404, refused creator 400", async () => {
+  const db = fakeDb();
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "maybe" }), db)).status, 400);
+  assertEquals(db.calls.find((c) => c.name === "public_strategist_board_vote")?.args.p_assignment_id, null);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), fakeDb({ voteAnswer: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), fakeDb({ voteAnswer: "not_found" }))).status, 404);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "vote", token: TOKEN, assignment_id: UUID, vote: "up" }), fakeDb({ voteAnswer: "invalid" }))).status, 400);
+});
+
+Deno.test("strategist photo uses the strategist media function and a missing photo on a real token is not a miss", async () => {
+  const ok = fakeDb();
+  const res = await mod.handler(req({ type: "strategist", action: "photo", token: TOKEN, kind: "photo", id: UUID }), ok);
+  assertEquals(res.status, 200);
+  assert(ok.calls.some((c) => c.name === "public_strategist_board_media"));
+  assert(!ok.calls.some((c) => c.name === "public_board_media"));
+  const db = fakeDb({ media: { status: "not_found" }, probe: "invalid" });
+  const missing = await mod.handler(req({ type: "strategist", action: "photo", token: TOKEN, kind: "photo", id: UUID }), db);
+  assertEquals(missing.status, 404);
+  assertEquals(missCount(db), 0);
+});
+
+Deno.test("a revoked strategist link is 410 and a wrong one 404 with no board data", async () => {
+  assertEquals((await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), fakeDb({ status: "revoked" }))).status, 410);
+  assertEquals((await mod.handler(req({ type: "strategist", action: "get", token: TOKEN }), fakeDb({ status: "not_found" }))).status, 404);
 });

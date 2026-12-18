@@ -7,12 +7,23 @@ import { DashboardError, db, unwrap, unwrapOne } from "./api";
 import type { LinkStat } from "@/features/public-links/linkStats";
 import { CREATOR_BOARD_TYPE, generateBoardToken, type ApprovalBoard, type ApprovalVote } from "./approvalBoardsModel";
 
-const BOARD_COLUMNS = "id, client_slug, board_type, token, expires_at, revoked, created_at";
+const BOARD_COLUMNS = "id, client_slug, board_type, reviewer, token, expires_at, revoked, created_at";
 
-export function loadBoards(slug: string): Promise<ApprovalBoard[]> {
+export function loadBoards(slug: string, reviewer: "client" | "strategist" = "client"): Promise<ApprovalBoard[]> {
   return unwrap(
-    db.from("approval_boards").select<ApprovalBoard[]>(BOARD_COLUMNS).eq("client_slug", slug).eq("board_type", CREATOR_BOARD_TYPE).order("created_at", { ascending: false }),
+    db.from("approval_boards").select<ApprovalBoard[]>(BOARD_COLUMNS).eq("client_slug", slug).eq("board_type", CREATOR_BOARD_TYPE).eq("reviewer", reviewer).order("created_at", { ascending: false }),
   );
+}
+
+/** The per-client switch: when off, a strategist approval moves the creator straight to Client approved. */
+export async function loadClientApproves(slug: string): Promise<boolean> {
+  const row = await unwrapOne(db.from("clients").select<{ client_approves_creators: boolean }[]>("client_approves_creators").eq("slug", slug).maybeSingle());
+  return row?.client_approves_creators !== false;
+}
+
+export async function saveClientApproves(slug: string, value: boolean): Promise<void> {
+  const row = await unwrapOne(db.from("clients").update({ client_approves_creators: value }).eq("slug", slug).select("slug").maybeSingle());
+  if (!row) throw new DashboardError({ message: "The setting was not saved." });
 }
 
 export function loadVotes(boardId: string): Promise<ApprovalVote[]> {
@@ -24,10 +35,10 @@ export function loadVotes(boardId: string): Promise<ApprovalVote[]> {
   );
 }
 
-export async function createBoard(slug: string): Promise<ApprovalBoard> {
+export async function createBoard(slug: string, reviewer: "client" | "strategist" = "client"): Promise<ApprovalBoard> {
   const row = await unwrapOne(
     db.from("approval_boards")
-      .insert<ApprovalBoard[]>({ client_slug: slug, board_type: CREATOR_BOARD_TYPE, token: generateBoardToken() })
+      .insert<ApprovalBoard[]>({ client_slug: slug, board_type: CREATOR_BOARD_TYPE, reviewer, token: generateBoardToken() })
       .select(BOARD_COLUMNS)
       .maybeSingle(),
   );

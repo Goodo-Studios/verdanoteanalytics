@@ -73,6 +73,7 @@ const PublicVaultItemPage = lazy(() => import("./pages/PublicVaultItemPage"));
 const PublicBoardPage = lazy(() => import("./features/public-links/PublicBoardPage"));
 const PublicLocationBoardPage = lazy(() => import("./features/public-links/PublicLocationBoardPage"));
 const PublicCallSheetPage = lazy(() => import("./features/public-links/PublicCallSheetPage"));
+const PublicTalentPage = lazy(() => import("./features/public-links/PublicTalentPage"));
 const PublicAssetBriefPage = lazy(() => import("./features/public-links/PublicAssetBriefPage"));
 const PublicApplyPage = lazy(() => import("./features/public-links/PublicApplyPage"));
 const PublicCrewApplyPage = lazy(() => import("./features/public-links/PublicCrewApplyPage"));
@@ -300,6 +301,11 @@ const App = () => {
                       <PublicBoardPage type="approval" />
                     </Suspense>
                   } />
+                  <Route path="/strategist-review/:token" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicBoardPage type="strategist" />
+                    </Suspense>
+                  } />
                   <Route path="/cast/:token" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicBoardPage type="casting" />
@@ -313,6 +319,11 @@ const App = () => {
                   <Route path="/call-sheet/:token" element={
                     <Suspense fallback={<PageFallback />}>
                       <PublicCallSheetPage />
+                    </Suspense>
+                  } />
+                  <Route path="/talent-page/:token" element={
+                    <Suspense fallback={<PageFallback />}>
+                      <PublicTalentPage />
                     </Suspense>
                   } />
                   <Route path="/brief/:token" element={

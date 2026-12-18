@@ -15,9 +15,13 @@ import { jsonResponse, notFound, statusResponse } from "./public-link.ts";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = any;
 
-export type BoardKind = "approval" | "casting";
+export type BoardKind = "approval" | "casting" | "strategist";
 
-export const BOARD_TYPE: Record<BoardKind, "creators" | "actors"> = { approval: "creators", casting: "actors" };
+export const BOARD_TYPE: Record<BoardKind, "creators" | "actors"> = { approval: "creators", casting: "actors", strategist: "creators" };
+
+// A strategist link (US-046) shares the creators board table but has its own database functions, so
+// it records strategist approval and never a client decision, and a client token never opens it.
+const isStrategist = (kind: BoardKind) => kind === "strategist";
 
 const BUCKETS = {
   creators: { video: "creator-videos" },
@@ -50,11 +54,9 @@ export async function signMany(db: Db, bucket: string, paths: string[]): Promise
 
 export async function getBoard(db: Db, kind: BoardKind, tokenHash: string, countOpen: boolean): Promise<Response> {
   const type = BOARD_TYPE[kind];
-  const { data, error } = await db.rpc("public_board_get", {
-    p_token_hash: tokenHash,
-    p_board_type: type,
-    p_count_open: countOpen,
-  });
+  const { data, error } = isStrategist(kind)
+    ? await db.rpc("public_strategist_board_get", { p_token_hash: tokenHash, p_count_open: countOpen })
+    : await db.rpc("public_board_get", { p_token_hash: tokenHash, p_board_type: type, p_count_open: countOpen });
   if (error || !data || typeof data !== "object") return jsonResponse({ error: "server_error" }, 500);
   if (data.status !== "ok") return statusResponse(String(data.status));
 
@@ -114,6 +116,7 @@ export async function getBoard(db: Db, kind: BoardKind, tokenHash: string, count
   return jsonResponse({
     kind,
     client_name: str(data.client_name) ?? "",
+    ...(isStrategist(kind) ? { client_approves_creators: data.client_approves_creators !== false } : {}),
     expires_at: str(data.expires_at),
     people: shaped,
   });
@@ -127,27 +130,30 @@ export async function castVote(db: Db, kind: BoardKind, tokenHash: string, body:
     return await invalidAfterTokenCheck(db, kind, tokenHash);
   }
   const votedBy = str(body.voted_by)?.slice(0, MAX_VOTED_BY_INPUT) ?? null;
-  const { data, error } = await db.rpc("public_board_vote", {
-    p_token_hash: tokenHash,
-    p_board_type: BOARD_TYPE[kind],
-    p_assignment_id: assignmentId,
-    p_vote: vote,
-    p_voted_by: votedBy,
-  });
+  const { data, error } = isStrategist(kind)
+    ? await db.rpc("public_strategist_board_vote", { p_token_hash: tokenHash, p_assignment_id: assignmentId, p_vote: vote, p_voted_by: votedBy })
+    : await db.rpc("public_board_vote", {
+      p_token_hash: tokenHash,
+      p_board_type: BOARD_TYPE[kind],
+      p_assignment_id: assignmentId,
+      p_vote: vote,
+      p_voted_by: votedBy,
+    });
   if (error) return jsonResponse({ error: "server_error" }, 500);
   if (data === "ok") return jsonResponse({ ok: true });
   if (data === "invalid") return jsonResponse({ error: "invalid" }, 400);
   return statusResponse(String(data));
 }
 
+/** A vote with nothing in it: the database answers only about the token. */
+function tokenProbe(db: Db, kind: BoardKind, tokenHash: string) {
+  return isStrategist(kind)
+    ? db.rpc("public_strategist_board_vote", { p_token_hash: tokenHash, p_assignment_id: null, p_vote: null, p_voted_by: null })
+    : db.rpc("public_board_vote", { p_token_hash: tokenHash, p_board_type: BOARD_TYPE[kind], p_assignment_id: null, p_vote: null, p_voted_by: null });
+}
+
 async function invalidAfterTokenCheck(db: Db, kind: BoardKind, tokenHash: string): Promise<Response> {
-  const { data, error } = await db.rpc("public_board_vote", {
-    p_token_hash: tokenHash,
-    p_board_type: BOARD_TYPE[kind],
-    p_assignment_id: null,
-    p_vote: null,
-    p_voted_by: null,
-  });
+  const { data, error } = await tokenProbe(db, kind, tokenHash);
   if (error) return jsonResponse({ error: "server_error" }, 500);
   if (data === "invalid" || data === "ok") return jsonResponse({ error: "invalid" }, 400);
   return statusResponse(String(data));
@@ -166,23 +172,14 @@ export async function getPhoto(db: Db, kind: BoardKind, tokenHash: string, body:
   const mediaKind = str(body.kind);
   const id = str(body.id);
   if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !mediaKind) return notFound();
-  const { data, error } = await db.rpc("public_board_media", {
-    p_token_hash: tokenHash,
-    p_board_type: BOARD_TYPE[kind],
-    p_kind: mediaKind,
-    p_id: id,
-  });
+  const { data, error } = isStrategist(kind)
+    ? await db.rpc("public_strategist_board_media", { p_token_hash: tokenHash, p_kind: mediaKind, p_id: id })
+    : await db.rpc("public_board_media", { p_token_hash: tokenHash, p_board_type: BOARD_TYPE[kind], p_kind: mediaKind, p_id: id });
   if (error || !data) return jsonResponse({ error: "server_error" }, 500);
   if (data.status === "not_found") {
     // The database answers not_found for an unknown token and for a photo that is not on the board.
     // Only the first is a guess at a token, so ask the same token check the vote path uses.
-    const { data: probe, error: probeError } = await db.rpc("public_board_vote", {
-      p_token_hash: tokenHash,
-      p_board_type: BOARD_TYPE[kind],
-      p_assignment_id: null,
-      p_vote: null,
-      p_voted_by: null,
-    });
+    const { data: probe, error: probeError } = await tokenProbe(db, kind, tokenHash);
     if (!probeError && (probe === "invalid" || probe === "ok")) return photoMissing();
     return notFound();
   }
