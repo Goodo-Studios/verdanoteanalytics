@@ -164,6 +164,14 @@ describe("Creator tracking page", () => {
     expect(screen.getByRole("columnheader", { name: "Payee (contract and payment)" })).toBeTruthy();
   });
 
+  it("links the creator on a row to the creator page, and only when the row has a creator (US-050)", async () => {
+    api.loadTracking.mockResolvedValue([{ ...LATE, creator_id: "c-late" }, GREEN]);
+    renderAt();
+    const link = await screen.findByTestId("creator-link-late");
+    expect(link.getAttribute("href")).toMatch(/\/creators\/c-late$/);
+    expect(screen.queryByTestId("creator-link-green")).toBeNull();
+  });
+
   it("picks out the row a calendar link names (?row=)", async () => {
     renderAt("?row=late");
     const tr = await screen.findByTestId("tracking-row-late");

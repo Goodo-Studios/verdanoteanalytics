@@ -21,6 +21,7 @@ const h = vi.hoisted(() => ({
   commentError: null as null | { message: string },
   role: undefined as string | undefined,
   shootNotes: [] as unknown[],
+  creators: [] as unknown[],
   deliveries: [] as { kind: string; state: string }[],
 }));
 
@@ -33,6 +34,7 @@ vi.mock("@/integrations/supabase/client", () => {
       },
       not: () => b,
       order: () => b,
+      range: () => b,
       maybeSingle: () => chain(() => ({ data: null, error: null })),
       then: (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(result()).then(res, rej),
     };
@@ -41,7 +43,7 @@ vi.mock("@/integrations/supabase/client", () => {
   return {
     supabase: {
       from: (table: string) => ({
-        select: () => chain(() => ({ data: table === "app_users" ? h.staff : [], error: null })),
+        select: () => chain(() => ({ data: table === "app_users" ? h.staff : table === "creator_productions" ? h.creators : [], error: null })),
         update: (values: Record<string, unknown>) => {
           const w = { table, values } as { table: string; values: Record<string, unknown>; filter?: string };
           h.writes.push(w);
@@ -559,5 +561,57 @@ describe("task modal: brief link (US-007)", () => {
     await screen.findByTestId("task-panel-brief");
     expect(screen.queryByTestId("task-panel-brief-link")).toBeNull();
     h.role = undefined;
+  });
+});
+
+describe("task modal: creator link (US-050)", () => {
+  beforeEach(() => {
+    h.detail = DETAIL;
+    h.staff = STAFF;
+    h.rpcs = [];
+  });
+
+  it("shows the creator as a link to the creator page, once per creator, and leaves the asset name alone", async () => {
+    h.role = "employee";
+    h.creators = [
+      { creator_id: "c1", creator_name: "Avery", dashboard_creators: { name: "Avery Stone" } },
+      { creator_id: "c1", creator_name: "Avery", dashboard_creators: { name: "Avery Stone" } },
+    ];
+    try {
+      renderPanel();
+      const section = await screen.findByTestId("task-panel-creators");
+      expect(within(section).getByRole("heading", { name: "Creator" })).toBeInTheDocument();
+      const link = within(section).getByRole("link", { name: "Avery Stone" });
+      expect(link).toHaveAttribute("href", "/employee/creators/c1");
+      expect(within(section).getAllByRole("link")).toHaveLength(1);
+      expect(h.writes.filter((w) => w.values && "task_name" in w.values || w.values && "title" in w.values)).toHaveLength(0);
+    } finally {
+      h.role = undefined;
+      h.creators = [];
+    }
+  });
+
+  it("shows no creator section when the asset has no tracking row with a creator", async () => {
+    h.role = "employee";
+    try {
+      renderPanel();
+      await screen.findByTestId("task-panel-brief-link");
+      expect(screen.queryByTestId("task-panel-creators")).toBeNull();
+    } finally {
+      h.role = undefined;
+    }
+  });
+
+  it("is staff only", async () => {
+    h.role = "client";
+    h.creators = [{ creator_id: "c1", creator_name: "Avery", dashboard_creators: null }];
+    try {
+      renderPanel();
+      await screen.findByTestId("task-panel-brief");
+      expect(screen.queryByTestId("task-panel-creators")).toBeNull();
+    } finally {
+      h.role = undefined;
+      h.creators = [];
+    }
   });
 });
