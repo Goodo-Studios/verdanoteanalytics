@@ -50,6 +50,7 @@ import {
 import { errorText, formatDay, todayValue } from "./model";
 import { monthGrid, monthLabel, shiftMonth } from "./productionModel";
 import { ShipmentTrackingSection } from "./ShipmentTrackingSection";
+import { ShipmentWatchPanel } from "./ShipmentWatchPanel";
 
 const STATUS_KEY: Record<string, string> = { not_shipped: "draft", in_transit: "in_progress", stuck: "blocked", delivered: "done", footage_due: "waiting", footage_overdue: "late" };
 
@@ -345,6 +346,7 @@ export default function ShipmentsPage() {
         <Button type="button" size="sm" variant="outline" onClick={() => { setEditing("new"); setError(null); setNotice(null); }}>Add studio shipment</Button>
       ))}
 
+      {view === "table" && <ShipmentWatchPanel />}
       {view === "table" && <ShipmentTrackingSection lane={filters.lane === "creators" ? "creator" : "studio"} brands={brands} studio={data?.studio ?? []} clientName={clientName} />}
 
       <FilterBar search={{ value: filters.search, onChange: (v) => set({ search: v }), label: "Search shipments", placeholder: "Search recipient, contents, carrier, tracking, notes" }}>

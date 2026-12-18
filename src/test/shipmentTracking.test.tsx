@@ -101,6 +101,16 @@ describe("Tracking box on Shipments", () => {
     expect(screen.getByText(/1 with no tracking for more than 3 days/)).toBeTruthy();
   });
 
+  it("shows a carrier error on the shipment it belongs to (US-022)", async () => {
+    api.loadTracked.mockResolvedValue([
+      tracked("bad", { status: "In transit", tracking_number: "BAD1", carrier_check_error: "Carrier service did not answer (network or timeout)" }),
+      tracked("ok", { status: "In transit", tracking_number: "OK1" }),
+    ]);
+    renderBox();
+    expect(await screen.findByTestId("carrier-error-bad")).toHaveTextContent("Carrier check failed: Carrier service did not answer");
+    expect(screen.queryByTestId("carrier-error-ok")).toBeNull();
+  });
+
   it("copies the product request with the client's no-login tracking link, making the link when there is none (US-047)", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

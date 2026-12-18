@@ -36,12 +36,15 @@ export interface TrackedShipment {
   client_token?: string | null;
   /** When the client entered the number through that link. */
   client_added_at?: string | null;
+  /** US-022: when the daily carrier check last looked, and the error it logged if the lookup failed. */
+  carrier_checked_at?: string | null;
+  carrier_check_error?: string | null;
   creator_productions: { creator_name: string | null; asset_name: string | null; month: string } | null;
   studio_shipments: { description: string } | null;
 }
 
 export const TRACKED_COLUMNS =
-  "id, lane, client_slug, creator_production_id, item, studio_shipment_id, description, carrier, tracking_number, status, eta, delivered_at, status_changed_at, created_at, client_token, client_added_at, creator_productions(creator_name, asset_name, month), studio_shipments(description)";
+  "id, lane, client_slug, creator_production_id, item, studio_shipment_id, description, carrier, tracking_number, status, eta, delivered_at, status_changed_at, created_at, client_token, client_added_at, carrier_checked_at, carrier_check_error, creator_productions(creator_name, asset_name, month), studio_shipments(description)";
 
 export type TrackedField = "carrier" | "tracking_number" | "status" | "eta" | "delivered_at";
 
