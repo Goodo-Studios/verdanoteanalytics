@@ -27,7 +27,8 @@ INSERT INTO public.creator_productions (id, month, client_slug, asset_name, clic
   ('b4500000-0000-4000-8000-0000000000b5', '2027-01', 'as-alpha', 'Task not synced', 'as-task-gone');
 
 -- ---------------------------------------------------------------- the mapping
-SELECT is((SELECT count(*) FROM public.creator_asset_status_map), 6::bigint, 'the mapping has its six rows');
+-- Six creator Tracking states (US-045) plus 'shoot footage uploaded' for the shoot button (US-024).
+SELECT is((SELECT count(*) FROM public.creator_asset_status_map), 7::bigint, 'the mapping has its six creator rows and the shoot footage row');
 SELECT is((SELECT count(*) FROM public.creator_asset_status_map WHERE asset_status IN ('contract sent', 'product shipped', 'brief sent', 'payment logged', 'invoice received', 'filming', 'footage uploaded')), 0::bigint, 'and none of them is a creator sub-stage');
 SELECT throws_ok($$INSERT INTO public.creator_asset_status_map (tracking_state, asset_status) VALUES ('x', 'contract sent')$$, '23514', NULL, 'a sub-stage cannot be added to the mapping');
 SELECT is(public.creator_asset_status_for('Shooting', NULL), 'shooting client', 'Shooting maps to shooting client');
