@@ -60,6 +60,8 @@ interface FakeOpts {
   brief?: Record<string, unknown>;
   /** Answer of public_call_sheet_shot_tick (default ok; invalid when the shot id is null). */
   tick?: string;
+  /** Answer of public_call_sheet_run_of_show (default: nothing published). */
+  runOfShow?: Record<string, unknown>;
 }
 
 function fakeDb(opts: FakeOpts = {}) {
@@ -102,6 +104,9 @@ function fakeDb(opts: FakeOpts = {}) {
           { id: UUID, item: "Notepad", quantity: 2, asset_id: UUID, sourcing: "buy_in_person", have_it: true, prop_id: "private-prop", updated_by: "private-person" },
           { id: UUID, item: "Mug", quantity: 1, asset_id: null, sourcing: "teleport", have_it: false },
         ] }, error: null });
+      }
+      if (name === "public_call_sheet_run_of_show") {
+        return Promise.resolve({ data: opts.runOfShow ?? { status: "ok", published: false, items: [] }, error: null });
       }
       if (name === "public_call_sheet_gear") {
         return Promise.resolve({ data: { status: "ok", reviewed: true, reviewed_by: "Ricky", gear: [
@@ -321,6 +326,37 @@ Deno.test("location board: allowed keys only, listing link, photos signed, no st
   assertEquals(JSON.parse(text).locations[0].listing_url, "https://www.airbnb.com/rooms/1");
   assertEquals(JSON.parse(text).locations[0].photos[0].url, "https://signed.example/location-photos/loc/1.jpg");
   assertEquals(db.calls.find((c) => c.name === "public_location_board_get")!.args.p_token_hash, await sha256Hex(TOKEN));
+});
+
+Deno.test("call sheet (US-059): the run of show shows only once published, with explicit keys", async () => {
+  const unpublished = await (await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb())).json();
+  assertEquals(unpublished.run_of_show, { published: false, items: [] });
+  const items = [
+    { block: "talent", text: "Kitchen wide", minutes: 15, location: "Kitchen", kind: "talking", setup: "dolly", shot_id: "private-shot", asset: "private-asset", updated_by: "private-person" },
+    { block: "optional", text: "Product B-roll", minutes: null, location: null, kind: "broll" },
+    { block: "nonsense", text: "Odd", minutes: "10" },
+  ];
+  const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), fakeDb({ runOfShow: { status: "ok", published: true, items, updated_at: "2026-12-18T00:00:00Z" } }));
+  const text = await res.text();
+  for (const bad of ["private-shot", "private-asset"]) assert(!text.includes(bad), bad);
+  assert(!JSON.stringify(JSON.parse(text).run_of_show).includes("dolly"), "setup stays staff only");
+  assertEquals(JSON.parse(text).run_of_show, {
+    published: true,
+    items: [
+      { block: "talent", text: "Kitchen wide", minutes: 15, location: "Kitchen", kind: "talking" },
+      { block: "optional", text: "Product B-roll", minutes: null, location: null, kind: "broll" },
+      { block: "talent", text: "Odd", minutes: null, location: null, kind: "broll" },
+    ],
+  });
+});
+
+Deno.test("call sheet (US-059): a failed run of show read still shows the sheet", async () => {
+  const db = fakeDb();
+  const rpc = db.rpc.bind(db);
+  db.rpc = (name: string, args: Record<string, unknown>) => (name === "public_call_sheet_run_of_show" ? Promise.resolve({ data: null, error: { message: "down" } }) : rpc(name, args));
+  const res = await mod.handler(req({ type: "call-sheet", action: "get", token: TOKEN }), db);
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).run_of_show, { published: false, items: [] });
 });
 
 Deno.test("call sheet: explicit keys only, no private notes or rates", async () => {
