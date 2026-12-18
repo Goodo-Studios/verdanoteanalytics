@@ -74,6 +74,7 @@ vi.mock("@/features/dashboard/ProductionCalendarPage", () => pageMock("productio
 vi.mock("@/features/dashboard/ProductionOverviewPage", () => pageMock("production-overview"));
 vi.mock("@/features/dashboard/CastingPage", () => pageMock("casting"));
 vi.mock("@/features/dashboard/CallSheetsPage", () => pageMock("call-sheets"));
+vi.mock("@/features/dashboard/PreProPage", () => pageMock("pre-pro"));
 vi.mock("@/features/dashboard/ApplicationsPage", () => pageMock("applications"));
 vi.mock("@/features/dashboard/ApplicationDetailPage", () => pageMock("applicationDetail"));
 vi.mock("@/features/dashboard/ActorsPage", () => pageMock("actors"));
@@ -189,6 +190,7 @@ const STAFF_PAGES: Array<{ path: string; marker: string; builderOnly?: boolean; 
   { path: "/production-calendar", marker: "production-calendar" },
   { path: "/casting", marker: "casting" },
   { path: "/call-sheets", marker: "call-sheets" },
+  { path: "/production/pre-pro", marker: "pre-pro" },
   { path: "/applications", marker: "applications" },
   { path: "/applications/creators/de5a0000-0000-4000-8000-000000000700", marker: "applicationDetail" },
   { path: "/actors", marker: "actors" },
@@ -215,7 +217,7 @@ const STAFF_PAGES: Array<{ path: string; marker: string; builderOnly?: boolean; 
 
 /** The marker each tab's page renders in these tests. A tab whose page has no marker fails below. */
 const PAGE_MARKER: Record<string, string> = {
-  productionCalendar: "production-calendar", productionOverview: "production-overview", callSheets: "call-sheets", casting: "casting", crew: "crew", crewApplications: "crew-applications", invoices: "invoices", locations: "locations",
+  productionCalendar: "production-calendar", productionOverview: "production-overview", callSheets: "call-sheets", preProIntake: "pre-pro", casting: "casting", crew: "crew", crewApplications: "crew-applications", invoices: "invoices", locations: "locations",
   props: "props", productInventory: "products", bins: "bins", shipments: "shipments", creators: "creators", actors: "actors", applications: "applications",
   creatorPipeline: "creator-pipeline", creatorTracking: "creator-tracking", creatorCalendar: "creator-calendar", actorApplications: "applications", approvalBoards: "approval-boards", overview: "overview",
   agencyDashboard: "agency", creatives: "creatives", creativeLibrary: "creative-library", analytics: "analytics", matrix: "matrix",
