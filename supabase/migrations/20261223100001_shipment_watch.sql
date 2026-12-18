@@ -168,7 +168,7 @@ SELECT cron.schedule(
   '0 15 * * *',
   $$
     select net.http_post(
-      url     := 'https://gwyxaqoaldnaavkjqquv.supabase.co/functions/v1/shipment-watch',
+      url     := public.edge_function_url('shipment-watch'),
       headers := json_build_object(
         'Authorization',
         'Bearer ' || (
