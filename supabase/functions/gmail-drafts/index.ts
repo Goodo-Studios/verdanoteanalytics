@@ -8,6 +8,8 @@
 //   POST { action: "auth_url", return_path }   the Google consent URL for the caller
 //   POST { action: "disconnect" }    forget the caller's connection
 //   POST { action: "preview", ... }  the rendered drafts with their gaps; nothing is created
+//   POST { action: "creator_preview" }  US-052: the creator stage drafts waiting (nothing is created)
+//   POST { action: "creator_create" }   US-052: create them; each is logged on its tracking row
 //   POST { action: "create", ... }   create the drafts (blocked while gaps remain unless
 //                                    accept_gaps is true); logs each draft, and for kind
 //                                    "availability" logs "availability asked" per actor
@@ -36,6 +38,15 @@ import {
 } from "../_shared/draft-engine.ts";
 import { GmailError, accountEmail, consentUrl, createDraft, exchangeCode, refreshAccessToken, type Fetch } from "../_shared/gmail-client.ts";
 import { DEFAULT_SITE_URL } from "../_shared/shoot-calendar.ts";
+import {
+  STAGE_LABEL,
+  isStage,
+  pendingStages,
+  stageInput,
+  type CreatorContext,
+  type StageKey,
+  type StageRef,
+} from "../_shared/creator-drafts.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const MAX_PEOPLE = 100;
@@ -62,7 +73,7 @@ export interface LogRow {
   created_by: string;
   template_id: string | null;
   kind: string;
-  person_type: "actor" | "talent";
+  person_type: "actor" | "talent" | "creator";
   person_id: string;
   shoot_id: string | null;
   to_email: string;
@@ -84,7 +95,17 @@ export interface DraftStore {
   logAsk(row: { actor_id: string; shoot_id: string | null; client_slug: string | null; tentative_date: string | null; draft_log_id: string; asked_by: string }): Promise<void>;
 }
 
+/** US-052: the creator stage reads and writes. Tests pass a stand-in. */
+export interface CreatorStore {
+  stagesReached(today: string): Promise<StageRef[]>;
+  logged(productionIds: string[]): Promise<StageRef[]>;
+  context(productionIds: string[]): Promise<CreatorContext[]>;
+  templates(): Promise<Map<StageKey, TemplateRow>>;
+  recordEvent(row: { production_id: string; stage_key: StageKey; status: "drafted" | "skipped"; draft_log_id: string | null; note: string | null }): Promise<void>;
+}
+
 export interface Deps {
+  creator?: CreatorStore;
   env?: (name: string) => string | undefined;
   store?: DraftStore;
   fetch?: Fetch;
@@ -177,6 +198,34 @@ export function supabaseStore(sb: Sb): DraftStore {
   };
 }
 
+export function supabaseCreatorStore(sb: Sb): CreatorStore {
+  const must = (r: QueryResult, what: string) => {
+    if (r.error) throw new Error(`${what}: ${r.error.message}`);
+    return r.data;
+  };
+  return {
+    async stagesReached(today) {
+      const rows = (must(await sb.rpc("creator_stages_reached", { p_today: today }), "stages") as { production_id: string; stage_key: string }[]) ?? [];
+      return rows.filter((r) => isStage(r.stage_key)) as StageRef[];
+    },
+    async logged(ids) {
+      if (!ids.length) return [];
+      return ((must(await sb.from("creator_draft_events").select("production_id, stage_key").in("production_id", ids), "events") as StageRef[]) ?? []);
+    },
+    async context(ids) {
+      if (!ids.length) return [];
+      return ((must(await sb.rpc("creator_draft_context", { p_ids: ids }), "context") as CreatorContext[]) ?? []);
+    },
+    async templates() {
+      const rows = (must(await sb.from("email_templates").select("id, kind, subject, body, stage_key").not("stage_key", "is", null), "templates") as (TemplateRow & { stage_key: string })[]) ?? [];
+      return new Map(rows.filter((t) => isStage(t.stage_key)).map((t) => [t.stage_key as StageKey, { id: t.id, kind: t.kind, subject: t.subject, body: t.body }]));
+    },
+    async recordEvent(row) {
+      must(await sb.from("creator_draft_events").upsert(row, { onConflict: "production_id,stage_key", ignoreDuplicates: true }), "record event");
+    },
+  };
+}
+
 // --------------------------------------------------------------------------- helpers
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? "";
@@ -263,6 +312,82 @@ async function resolve(body: Record<string, unknown>, userId: string, store: Dra
   return { drafts: renderAll(template, people, shared), template, shootId, clientSlug, tentativeDate: tentativeDate && /^\d{4}-\d{2}-\d{2}$/.test(tentativeDate) ? tentativeDate : null, personType };
 }
 
+// --------------------------------------------------------------------------- creator stages (US-052)
+
+const laDate = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+
+async function creatorStages(
+  create: boolean,
+  body: Record<string, unknown>,
+  userId: string,
+  ctx: { env: (n: string) => string | undefined; now: () => number; store: DraftStore; creator: CreatorStore; fetch?: Fetch; siteUrl: string },
+): Promise<Response> {
+  const { store, creator } = ctx;
+  const reached = await creator.stagesReached(laDate(ctx.now()));
+  const ids = [...new Set(reached.map((r) => r.production_id))];
+  const { pending, superseded } = pendingStages(reached, await creator.logged(ids));
+  // The caller can narrow to some stages; the rest stay pending.
+  const only = Array.isArray(body.only) ? (body.only as unknown[]).filter((o): o is { production_id: string; stage_key: string } => !!o && typeof o === "object") : null;
+  const chosen = only ? pending.filter((p) => only.some((o) => o.production_id === p.production_id && o.stage_key === p.stage_key)) : pending;
+  const contexts = new Map((await creator.context([...new Set(chosen.map((p) => p.production_id))])).map((c) => [c.production_id, c]));
+  const templates = await creator.templates();
+  const sender = await store.senderName(userId);
+  const acceptGaps = body.accept_gaps === true;
+
+  const items = chosen.flatMap((p) => {
+    const c = contexts.get(p.production_id);
+    const t = templates.get(p.stage_key);
+    if (!c || !t) return [];
+    const input = stageInput(p.stage_key, c, ctx.siteUrl);
+    const draft = renderAll(t, [{ id: p.production_id, name: input.name, email: input.to, fields: { ...input.fields, sender_name: sender } }])[0];
+    return [{ ref: p, template: t, draft, creator_name: c.creator_name, client_name: c.client_name, client_slug: c.client_slug, label: STAGE_LABEL[p.stage_key] }];
+  });
+  const creatable = (i: (typeof items)[number]) => !!i.draft.to && (i.draft.gaps.length === 0 || acceptGaps);
+  const view = items.map((i) => ({
+    production_id: i.ref.production_id, stage_key: i.ref.stage_key, label: i.label, creator_name: i.creator_name, client_name: i.client_name, client_slug: i.client_slug,
+    to: i.draft.to, subject: i.draft.subject, body: i.draft.body, gaps: i.draft.gaps, ready: creatable(i),
+  }));
+
+  const connection = await store.getConnection(userId);
+  if (!create) {
+    return json({ items: view, older_reminders_skipped: superseded.length, connected: !!connection, email: connection?.email ?? null });
+  }
+  if (!connection) return json({ error: "not_connected" }, 409);
+  const todo = items.filter(creatable);
+  if (!todo.length) return json({ status: "ok", created: [], held: view.filter((v) => !v.ready).length, email: connection.email });
+
+  const key = ctx.env("GMAIL_TOKEN_KEY")!.trim();
+  let access: string;
+  try {
+    access = await refreshAccessToken(oauthConfig(ctx.env), await decryptToken(connection.refresh_token_enc, key), ctx.fetch);
+  } catch (e) {
+    if (e instanceof GmailError) return json({ error: "google_error", step: e.step, google_status: e.status }, 502);
+    return json({ error: "reconnect_needed" }, 409);
+  }
+  const created: { production_id: string; stage_key: StageKey; draft_id: string }[] = [];
+  for (const i of todo) {
+    try {
+      const made = await createDraft(access, buildRawMessage(i.draft.to!, i.draft.subject, i.draft.body), ctx.fetch);
+      const logId = await store.logDraft({
+        created_by: userId, template_id: i.template.id, kind: `creator_${i.ref.stage_key}`, person_type: "creator", person_id: i.ref.production_id,
+        shoot_id: null, to_email: i.draft.to!, subject: i.draft.subject, gmail_draft_id: made.draftId, gmail_thread_id: made.threadId,
+      });
+      await creator.recordEvent({ production_id: i.ref.production_id, stage_key: i.ref.stage_key, status: "drafted", draft_log_id: logId, note: null });
+      created.push({ production_id: i.ref.production_id, stage_key: i.ref.stage_key, draft_id: made.draftId });
+    } catch (e) {
+      if (e instanceof GmailError) return json({ error: "google_error", step: e.step, google_status: e.status, created }, 502);
+      console.error("gmail-drafts creator log failed:", e instanceof Error ? e.message : "unknown");
+      return json({ error: "server_error", created }, 500);
+    }
+  }
+  // Older reminders of a row that got its latest one are passed over, so they never draft late.
+  const drafted = new Set(created.map((c) => c.production_id));
+  for (const s of superseded.filter((x) => drafted.has(x.production_id))) {
+    await creator.recordEvent({ production_id: s.production_id, stage_key: s.stage_key, status: "skipped", draft_log_id: null, note: "a later reminder was drafted" });
+  }
+  return json({ status: "ok", created, held: items.length - todo.length, email: connection.email });
+}
+
 // --------------------------------------------------------------------------- handler
 
 export async function handler(req: Request, deps: Deps = {}): Promise<Response> {
@@ -336,6 +461,11 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
     if (action === "disconnect") {
       await store.deleteConnection(who.userId);
       return json({ ok: true });
+    }
+
+    if (action === "creator_preview" || action === "creator_create") {
+      if (missing.length) return json({ configured: false, missing }, 503);
+      return await creatorStages(action === "creator_create", body, who.userId, { env, now, store, creator: deps.creator ?? supabaseCreatorStore(service()), fetch: deps.fetch, siteUrl });
     }
 
     if (action !== "preview" && action !== "create") return json({ error: "bad_request", detail: "action" }, 400);

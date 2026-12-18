@@ -25,6 +25,7 @@ import { loadBrandsAndTeam, type BrandOption } from "./api";
 import { addRow, deleteRow, loadClientAssets, loadTracking, saveCell, type AssetChoice } from "./creatorTrackingApi";
 import { CreatorWhitelistingView } from "./CreatorWhitelistingView";
 import { TrackingNudges } from "./TrackingNudges";
+import { CreatorDraftsPanel } from "./CreatorDraftsPanel";
 import { useTrackingError } from "./useTrackingError";
 import { ProductManager, ProductCell } from "./TrackingProducts";
 import { useTrackingProducts } from "./useTrackingProducts";
@@ -355,6 +356,7 @@ function ProductionView({ tabs, clientSlug, month, clientName }: {
     <PageShell wide data-testid="creator-tracking-page">
       <PageHeader title="Creator tracking" description="Every creator's progress after client approval, one row per creator per asset, like Ellie's sheet. Edit any cell in place." />
       {tabs}
+      <CreatorDraftsPanel />
       <TrackingNudges clientSlug={clientSlug} clientName={clientName} />
       <ProductManager clientSlug={clientSlug} catalog={catalog} />
       {clientSlug && <ProductLookup clientSlug={clientSlug} products={catalog.products} onOpen={(row) =>
