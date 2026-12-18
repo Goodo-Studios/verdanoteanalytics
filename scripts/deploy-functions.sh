@@ -81,6 +81,7 @@ FUNCTIONS=(
   clickup-connection
   run-slack-jobs
   shoot-calendar-sync
+  gmail-drafts
   fireflies-transcript
   push-brief-to-clickup
   clickup-folders

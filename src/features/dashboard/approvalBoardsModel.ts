@@ -15,6 +15,8 @@ export interface ApprovalBoard {
   id: string;
   client_slug: string;
   board_type: string;
+  /** Who the link is for: the client, or the Goodo strategist (US-046). Strategist links never record a client decision. */
+  reviewer: "client" | "strategist";
   token: string;
   /** Null for every open link. Links never expire (US-005); only Revoke stops one. Nothing reads it. */
   expires_at: string | null;
@@ -42,6 +44,11 @@ export function generateBoardToken(random: (n: number) => Uint8Array = (n) => cr
   let token = "";
   for (const b of bytes) token += TOKEN_ALPHABET[b & 63];
   return token;
+}
+
+/** The public link a strategist opens. It never records a client decision. */
+export function strategistUrl(token: string): string {
+  return publicLinkUrl("strategist", token);
 }
 
 /** The public link a client opens. It opens on this site. */

@@ -16,6 +16,7 @@ import { useRolePrefix } from "@/hooks/useRolePath";
 import { DashboardError, loadBrandsAndTeam, type BrandOption } from "./api";
 import { addToBrand, bulkMarkDoNotUse, createActor, loadActorRoster, type ActorCasting } from "./rosterApi";
 import { AgeBandMenu, GapChecks, RosterBulkBar } from "./RosterBulkControls";
+import { DraftEmailsDialog } from "./DraftEmailsDialog";
 import {
   ACTOR_SORT_DIRS,
   addToBrandSummary,
@@ -54,6 +55,7 @@ export default function ActorsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  const [availabilityOpen, setAvailabilityOpen] = useState(false);
   const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async () => {
@@ -245,6 +247,7 @@ export default function ActorsPage() {
             onAddToBrand={(slug) => void addSelected(slug)}
             onMarkDoNotUse={() => void markSelected()}
             message={bulkMsg}
+            extraActions={<Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setAvailabilityOpen(true)}>Availability check</Button>}
           />
           {visible.length === 0 ? (
             <EmptyState title="No actors match these filters." />
@@ -263,6 +266,15 @@ export default function ActorsPage() {
       <RecordModal open={!!openId} label="Actor" onClose={() => { navigate(hrefFor(null), { replace: true, preventScrollReset: true }); void load(); }}>
         {openId ? <ActorDetailPage actorId={openId} embedded /> : null}
       </RecordModal>
+      <DraftEmailsDialog
+        open={availabilityOpen}
+        onClose={() => setAvailabilityOpen(false)}
+        kind="availability"
+        title="Availability check"
+        actorIds={[...selected]}
+        returnPath={`${window.location.pathname}${window.location.search}`}
+        onCreated={(n) => setBulkMsg(`${n} availability draft${n === 1 ? "" : "s"} created in Gmail.`)}
+      />
       {dialog}
     </PageShell>
   );

@@ -3,7 +3,7 @@
 // AddToBrandDialog.tsx and creatorsBulkActions.ts): an age-band multi-select,
 // the profile-gap checkboxes and the selection bar with "Add to brand" and
 // "Mark do not use".
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/page-kit";
 import type { BrandOption } from "./api";
@@ -60,9 +60,11 @@ interface BulkBarProps {
   onAddToBrand: (slug: string) => void;
   onMarkDoNotUse: () => void;
   message: string | null;
+  /** More buttons for the selection (for example "Availability check"). Shown only while something is selected. */
+  extraActions?: ReactNode;
 }
 
-export function RosterBulkBar({ noun, selectedCount, pageIds, selected, onSelectPage, onClear, brands, busy, onAddToBrand, onMarkDoNotUse, message }: BulkBarProps) {
+export function RosterBulkBar({ noun, selectedCount, pageIds, selected, onSelectPage, onClear, brands, busy, onAddToBrand, onMarkDoNotUse, message, extraActions }: BulkBarProps) {
   const [brand, setBrand] = useState("");
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
   const someOnPage = pageIds.some((id) => selected.has(id));
@@ -94,6 +96,7 @@ export function RosterBulkBar({ noun, selectedCount, pageIds, selected, onSelect
           />
           <Button type="button" size="sm" variant="outline" disabled={busy || !brand} onClick={() => onAddToBrand(brand)}>Add to brand</Button>
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onMarkDoNotUse}>Mark do not use</Button>
+          {extraActions}
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onClear}>Clear selection</Button>
         </>
       )}
