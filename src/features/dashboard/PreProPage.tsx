@@ -28,6 +28,11 @@ function FieldInput({ f, value, onChange }: { f: IntakeField; value: string; onC
   return <TextField {...common} type={f.type === "number" ? "number" : "text"} min={f.type === "number" ? 0 : undefined} value={value} onChange={(e) => onChange(e.target.value)} data-testid={`intake-${f.key}`} />;
 }
 
+/** Shown while a question list is a draft its owner has not confirmed yet. */
+function DraftTag({ asker }: { asker: string }) {
+  return <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs font-medium text-amber-900" title={`${asker} has not confirmed this list yet`}>Draft: {asker} to confirm</span>;
+}
+
 function MeetingView({ answers }: { answers: IntakeAnswers }) {
   return (
     <div className="grid gap-4 md:grid-cols-2" data-testid="meeting-view">
@@ -35,7 +40,7 @@ function MeetingView({ answers }: { answers: IntakeAnswers }) {
         const s = sectionStatus(answers, section.id);
         return (
           <section key={section.id} aria-label={section.title} className="rounded-lg border p-3">
-            <h3 className="font-semibold">{section.title}{s.missing > 0 && <span className="ml-2 rounded bg-red-100 px-1.5 text-xs font-medium text-red-800">{s.missing} missing</span>}</h3>
+            <h3 className="font-semibold">{section.title}{section.draft && <DraftTag asker={section.asker} />}{s.missing > 0 && <span className="ml-2 rounded bg-red-100 px-1.5 text-xs font-medium text-red-800">{s.missing} missing</span>}</h3>
             <dl className="mt-2 space-y-2 text-sm">
               {section.fields.map((f) => (
                 <div key={f.key}>
@@ -188,7 +193,7 @@ export default function PreProPage() {
               <form className="space-y-6" onSubmit={(e) => { e.preventDefault(); void save(); }}>
                 {INTAKE_FORM.map((section) => (
                   <fieldset key={section.id} className="space-y-3 rounded-lg border p-3">
-                    <legend className="px-1 font-semibold">{section.title}</legend>
+                    <legend className="px-1 font-semibold">{section.title}{section.draft && <DraftTag asker={section.asker} />}</legend>
                     <div className="grid gap-3 md:grid-cols-2">
                       {section.fields.map((f) => (
                         <div key={f.key} className={f.type === "longtext" || f.type === "links" ? "md:col-span-2" : ""}>

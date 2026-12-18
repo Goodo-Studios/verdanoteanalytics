@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { CONTRACT_STAGES, GUSTO_STATUSES, PAYMENTS, parseDate, pickOption } from "./import-creator-tracking-lib.mjs";
 
 export const tabs = ["CSV import", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+// Short names Ellie uses in the sheet for clients whose Verdanote name or slug differs.
+export const CLIENT_ALIASES = { ndc: "natural-dog-company", royo: "royo-bread", maelys: "maelys", barriere: "barriere" };
 const clean = (value) => String(value ?? "").trim();
 const key = (value) => clean(value).toLowerCase().replace(/\s+/g, " ");
 const date = (value) => parseDate(clean(value).split(/[T ]/)[0]);
@@ -46,7 +48,7 @@ function convert(headers, cells, links, warnings) {
       else if (value) notes.push(headers[index] + ": " + value);
     } else if (dates.includes(field)) {
       row[field] = date(value);
-      if (value && !row[field]) warnings.push("Invalid " + field);
+      if (value && !row[field]) notes.push(headers[index] + ": " + value);
     } else if (options[field]) {
       row[field] = pickOption(value, options[field]);
       if (value && !row[field] && key(value) !== headers[index]) {
@@ -117,12 +119,14 @@ export function rehearse(exported, catalog) {
         if (row[field]?.length > max) issues.push(field + " exceeds storage limit");
       }
       if (catalog && !issues.length) {
-        const clients = catalog.clients.filter((c) => [key(c.name), key(c.slug)].includes(key(row.client_slug)));
+        const asked = CLIENT_ALIASES[key(row.client_slug)] ?? key(row.client_slug);
+        const plain = (v) => key(v).normalize("NFD").replace(/[\u0300-\u036f']/g, "");
+        const clients = catalog.clients.filter((c) => [key(c.name), key(c.slug), plain(c.name)].includes(asked) || plain(c.name) === plain(asked));
         if (clients.length !== 1) issues.push("Unresolved client");
         else row.client_slug = clients[0].slug;
         const emails = row.creator_email ? catalog.creators.filter((c) => key(c.email) === key(row.creator_email)) : [];
         const people = emails.length ? emails : catalog.creators.filter((c) => key(c.name) === key(row.creator_name));
-        if (people.length > 1) issues.push("Ambiguous creator");
+        // More than one creator record with this email or name: keep the row, link nobody.
         row.creator_id = people.length === 1 ? people[0].id : null;
         const assetColumn = headers.findIndex((h) => columns.asset_name.includes(h));
         const explicit = clean(links[assetColumn]) || (/^https?:\/\//i.test(row.asset_name) ? row.asset_name : "");
@@ -131,7 +135,7 @@ export function rehearse(exported, catalog) {
         const assets = catalog.assets.filter((a) => a.client_slug === row.client_slug &&
           (explicit ? !!id && a.clickup_task_id === id : names.includes(key(a.task_name))));
         if (explicit && assets.length !== 1) issues.push("Unresolved explicit asset link");
-        if (!explicit && assets.length > 1) issues.push("Ambiguous asset");
+        // More than one ClickUp asset with this name: keep the row, link no asset.
         row.clickup_task_id = assets.length === 1 ? assets[0].clickup_task_id : null;
         if (keys.has(row.import_key)) {
           profile.existing++;
