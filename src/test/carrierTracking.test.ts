@@ -4,7 +4,7 @@
  * ones in Ellie's sheet (shipment-tracking-options.md); every number here is made up.
  */
 import { describe, expect, it } from "vitest";
-import { detectCarrier, extractTracking, knownCarrier, trackingLink, universalTrackingUrl } from "@/lib/carrierTracking";
+import { detectCarrier, extractTracking, knownCarrier, lookupLink, trackingLink, universalTrackingUrl } from "@/lib/carrierTracking";
 
 const UPS = "1Z999AA10123456784";
 const USPS = "9400111899223344556677";
@@ -85,5 +85,26 @@ describe("extractTracking", () => {
     expect(trackingLink(FEDEX, "DHL")?.carrier).toBe("DHL");
     expect(trackingLink(FEDEX, "Other")?.carrier).toBe("FedEx");
     expect(trackingLink("12", null)).toBeNull();
+  });
+});
+
+describe("lookupLink (a typed number is never plain text)", () => {
+  it("links a recognised number straight to its carrier", () => {
+    expect(lookupLink(UPS)?.carrier).toBe("UPS");
+    expect(lookupLink(UPS)?.url).toMatch(/^https:\/\/www\.ups\.com\/track/);
+  });
+
+  it("sends an unrecognised or short number to the free universal lookup", () => {
+    expect(lookupLink("ZZ99887766554433")?.url).toBe(universalTrackingUrl("ZZ99887766554433"));
+    expect(lookupLink(" 12345 ")?.url).toBe(universalTrackingUrl("12345"));
+    expect(lookupLink("12345", "FedEx")?.carrier).toBe("FedEx");
+  });
+
+  it("gives nothing for blank text or text with no digit", () => {
+    expect(lookupLink(null)).toBeNull();
+    expect(lookupLink("   ")).toBeNull();
+    expect(lookupLink("1")).toBeNull();
+    expect(lookupLink("N/A")).toBeNull();
+    expect(lookupLink("Delivered")).toBeNull();
   });
 });

@@ -7,7 +7,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const api = vi.hoisted(() => ({ loadStatusEvents: vi.fn(), runShipmentWatch: vi.fn() }));
+const api = vi.hoisted(() => ({ loadStatusEvents: vi.fn(), loadWatchConfigured: vi.fn(), runShipmentWatch: vi.fn() }));
 vi.mock("@/features/dashboard/shipmentWatchApi", () => api);
 
 import { ShipmentWatchPanel } from "@/features/dashboard/ShipmentWatchPanel";
@@ -20,6 +20,7 @@ const EVENT: StatusEvent = {
 
 beforeEach(() => {
   api.loadStatusEvents.mockReset().mockResolvedValue([EVENT]);
+  api.loadWatchConfigured.mockReset().mockResolvedValue(true);
   api.runShipmentWatch.mockReset();
 });
 
@@ -39,6 +40,23 @@ describe("shipment watch model", () => {
 });
 
 describe("ShipmentWatchPanel", () => {
+  it("shows nothing, no button and no notice, while carrier tracking is not set up, and tells the page", async () => {
+    api.loadWatchConfigured.mockResolvedValue(false);
+    const onConfigured = vi.fn();
+    const { container } = render(<ShipmentWatchPanel onConfigured={onConfigured} />);
+    await waitFor(() => expect(onConfigured).toHaveBeenCalledWith(false));
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByRole("button", { name: "Check carriers now" })).toBeNull();
+    expect(api.loadStatusEvents).not.toHaveBeenCalled();
+  });
+
+  it("tells the page once carrier tracking is set up", async () => {
+    const onConfigured = vi.fn();
+    render(<ShipmentWatchPanel onConfigured={onConfigured} />);
+    await screen.findByTestId("watch-event-e1");
+    expect(onConfigured).toHaveBeenCalledWith(true);
+  });
+
   it("lists a status change with client, contents, old and new status and the Slack outcome", async () => {
     render(<ShipmentWatchPanel />);
     const row = await screen.findByTestId("watch-event-e1");

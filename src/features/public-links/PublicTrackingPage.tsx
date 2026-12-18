@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import { lookupLink } from "@/lib/carrierTracking";
 import { FAILURE_COPY, callPublicLink, type LinkFailure } from "./publicLinkApi";
 import { PublicShell } from "./PublicShell";
 
@@ -98,6 +99,7 @@ export default function PublicTrackingPage() {
   }
   if (!shipment) return <PublicShell title="Loading"><p role="status" className="text-muted-foreground">Loading your page</p></PublicShell>;
 
+  const savedLink = lookupLink(shipment.tracking_number, shipment.carrier === "Other" ? null : shipment.carrier);
   const title = shipment.client_name ? `Add tracking · ${shipment.client_name}` : "Add tracking";
   if (shipment.delivered) {
     return (
@@ -109,7 +111,7 @@ export default function PublicTrackingPage() {
   return (
     <PublicShell title={title}>
       <p className="text-muted-foreground">Please add the tracking number for the {shipment.item} you are sending. It goes straight to the Goodo team.</p>
-      {shipment.tracking_number && <p className="mt-2 text-sm" data-testid="current">Saved so far: <strong>{shipment.tracking_number}</strong>{shipment.carrier ? ` (${shipment.carrier})` : ""}. You can change it below.</p>}
+      {shipment.tracking_number && <p className="mt-2 text-sm" data-testid="current">Saved so far: <strong>{savedLink ? <a href={savedLink.url} target="_blank" rel="noopener noreferrer" className="underline">{shipment.tracking_number}</a> : shipment.tracking_number}</strong>{shipment.carrier ? ` (${shipment.carrier})` : ""}. You can change it below.</p>}
       <form className="mt-4 space-y-3" onSubmit={(e) => void submit(e)} aria-label="Add tracking">
         <label className="block text-sm">
           Tracking number

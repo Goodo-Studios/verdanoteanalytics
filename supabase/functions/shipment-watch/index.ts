@@ -1,5 +1,7 @@
 // shipment-watch (US-022): the daily shipment check.
 //
+//   POST {action:"status"}   says whether carrier tracking is set up ({ok, status: configured | not_configured}); runs nothing.
+//                             The Shipments page hides its watcher controls while it says not_configured.
 //   POST {}   run the check now (pg_cron does this once a day with the service role key; a signed-in
 //             staff user may run it from the Shipments page)
 //
@@ -204,6 +206,17 @@ export async function handler(req: Request, deps: Deps = {}): Promise<Response> 
 
   const denied = await (deps.authorize ?? ((r: Request, d: Db) => requireStaffOrServiceRole(r, d)))(req, db);
   if (denied) return denied;
+
+  let action: unknown;
+  try {
+    action = (await req.json())?.action;
+  } catch {
+    action = undefined;
+  }
+  if (action === "status") {
+    const configured = !!deps.carrier || !!get("CARRIER_TRACKING_API_KEY")?.trim();
+    return json({ ok: true, status: configured ? "configured" : "not_configured" });
+  }
 
   let carrier = deps.carrier;
   if (!carrier) {

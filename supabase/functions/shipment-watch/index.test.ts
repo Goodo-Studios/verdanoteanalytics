@@ -216,3 +216,20 @@ Deno.test("alert text names client, contents, old and new status, and cannot pin
   assertStringIncludes(text, "In transit -> Out for delivery");
   assertStringIncludes(text, "ETA: 2026-12-22");
 });
+
+const statusReq = () => new Request("https://example.test/functions/v1/shipment-watch", { method: "POST", body: JSON.stringify({ action: "status" }) });
+
+Deno.test("status action: says whether carrier tracking is set up and runs nothing", async () => {
+  const db = fakeDb({ shipments: [{ id: "s1", tracking_number: "T1", status: "In transit" }], switchOn: true });
+  const off = await handler(statusReq(), { db, env: () => undefined, authorize: allow });
+  assertEquals(await off.json(), { ok: true, status: "not_configured" });
+  const on = await handler(statusReq(), { db, env: (n) => (n === "CARRIER_TRACKING_API_KEY" ? "fake-key-for-tests" : undefined), authorize: allow });
+  assertEquals(await on.json(), { ok: true, status: "configured" });
+  assertEquals(db.log.length, 0);
+  assertEquals(db.rpcs.length, 0);
+});
+
+Deno.test("status action still needs the staff or service gate", async () => {
+  const deny = () => Promise.resolve(new Response("{}", { status: 403 }));
+  assertEquals((await handler(statusReq(), { db: fakeDb({}), env: () => undefined, authorize: deny })).status, 403);
+});

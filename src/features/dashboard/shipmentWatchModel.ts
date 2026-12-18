@@ -17,7 +17,7 @@ export interface StatusEvent {
 
 export interface WatchRun {
   ok?: boolean;
-  status?: "done" | "not_configured";
+  status?: "done" | "not_configured" | "configured";
   checked?: number;
   changed?: number;
   unchanged?: number;
