@@ -5,7 +5,7 @@
 -- blocked. Run with the local stack (requires Docker):  supabase test db
 
 BEGIN;
-SELECT plan(18);
+SELECT plan(20);
 
 INSERT INTO auth.users (id, email) VALUES
   ('b4500000-0000-4000-8000-000000000001', 'as-employee@example.test'),
@@ -28,11 +28,13 @@ INSERT INTO public.creator_productions (id, month, client_slug, asset_name, clic
 
 -- ---------------------------------------------------------------- the mapping
 -- Six creator Tracking states (US-045) plus 'shoot footage uploaded' for the shoot button (US-024).
-SELECT is((SELECT count(*) FROM public.creator_asset_status_map), 7::bigint, 'the mapping has its six creator rows and the shoot footage row');
+SELECT is((SELECT count(*) FROM public.creator_asset_status_map), 5::bigint, 'the mapping has its four creator rows and the shoot footage row');
 SELECT is((SELECT count(*) FROM public.creator_asset_status_map WHERE asset_status IN ('contract sent', 'product shipped', 'brief sent', 'payment logged', 'invoice received', 'filming', 'footage uploaded')), 0::bigint, 'and none of them is a creator sub-stage');
 SELECT throws_ok($$INSERT INTO public.creator_asset_status_map (tracking_state, asset_status) VALUES ('x', 'contract sent')$$, '23514', NULL, 'a sub-stage cannot be added to the mapping');
 SELECT is(public.creator_asset_status_for('Shooting', NULL), 'shooting client', 'Shooting maps to shooting client');
-SELECT is(public.creator_asset_status_for(NULL, '2027-01-05'), 'ready to edit', 'a footage received date maps to ready to edit');
+SELECT is(public.creator_asset_status_for(NULL, '2027-01-05'), NULL, 'a footage received date leaves the asset where it is');
+SELECT is(public.creator_asset_status_for('needs review', NULL), NULL, 'needs review leaves it too: only an approved review reaches the editing queue');
+SELECT is((SELECT count(*) FROM public.creator_asset_status_map WHERE asset_status = 'ready to edit'), 0::bigint, 'and nothing maps to ready to edit');
 SELECT is(public.creator_asset_status_for('Stuck/reshoot', NULL), NULL, 'Stuck/reshoot leaves the asset alone');
 SELECT is(public.creator_asset_status_for(NULL, NULL), NULL, 'nothing set leaves it alone');
 
